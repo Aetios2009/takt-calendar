@@ -78,18 +78,19 @@ Matches Notion Calendar's exact dual behavior:
 ## 5. Surface 3: Menu Bar Popover (`NSStatusItem`)
 
 Always-available lightweight utility (runs even when the Main Window is closed):
-- **Menu Bar Title:** Next/current event pill (e.g., `| Holiday Break · All-day` or countdown).
+- **Menu Bar Title:** `14 × 14 pt` template glyph + live `.monospacedDigit()` next timed event countdown by default (`Standup in 12m`, `Design Review · 4m left`) within a **`1 hour`** lookahead threshold (configurable `30m` / `1h` / `2h` or `Icon only` in `Settings → General`). **All-Day events stay inside the popover only** and never occupy the top macOS menu bar title.
 - **Popover Content (Read-Only Upcoming List):**
-  - Relative time header (e.g., `Ending in 1 day 5 h 4 min` or `Starting in 15 min`).
-  - Upcoming events grouped by day (`Tomorrow`, `Sat Jan 2, 2027`, etc.) with colored vertical calendar bars, start time, and title.
-  - Bottom actions: `Open Takt`, `Settings...`, `Quit Takt Completely`.
-- *Excluded from MVP:* Quick-add input, inline join buttons, or separate Today's Agenda tabs.
+  - Relative-time header when an active or upcoming timed event exists (e.g., `Starting in 12 min`, `Design Review · 4m left`, or `Ending in 1 day 5 h 4 min`); minimal `No upcoming events` header when none.
+  - Upcoming events grouped by day (`Today`, `Tomorrow`, `Sat Jan 2, 2027`, etc.) with colored vertical calendar bars, start time, and title (`No upcoming events` empty state when the upcoming horizon is empty).
+  - Bottom actions: `Open Takt` (`⌘O`), `Settings…` (`⌘,`), `Quit Takt Completely` (`⌘Q`).
+- **Local Reminders (MVP):** Basic local `UNUserNotificationCenter` notification banners (`10 min before` / custom offset from the Event Inspector's `Reminders` field) when Takt is running, using subtle macOS default sound (`UNNotificationSound.default`) and strictly respecting macOS Focus / Do Not Disturb (`active` interruption level).
+- *Excluded from MVP (Milestone 2):* Quick-add input, inline join buttons, actionable notification categories (**Join Meeting**, **Snooze**), opt-in `timeSensitive` alerts, and global hotkeys (see [FUTURE_FEATURES.md](./FUTURE_FEATURES.md)).
 
 ---
 
 ## 6. Surface 4: Settings Window (`Cmd+,`)
 
 Compact, native macOS `Settings` window (`540 × 440 pt`) with **3 focused tabs**:
-1. **General:** 4×2 curated Theme Picker (`Takt Dark`, `Takt Light`, `Catppuccin`, `Gruvbox`, `Nord`, `Rosé Pine`, `Solarized`, `Tokyo Night`) + `Match macOS Light/Dark` toggle, start of week, default view, default event duration, grid density (*Compact / Default / Comfortable*), Dock & Menu Bar visibility, launch at login, diagnostics (`Export Redacted Debug Logs…` / `Reset Local Cache`).
+1. **General:** 4×2 curated Theme Picker (`Takt Dark`, `Takt Light`, `Catppuccin`, `Gruvbox`, `Nord`, `Rosé Pine`, `Solarized`, `Tokyo Night`) + `Match macOS Light/Dark` toggle, start of week, default view, default event duration, grid density (*Compact / Default / Comfortable*), Dock & Menu Bar visibility + menu bar countdown (`Icon + Countdown` / `Icon only` & `30m` / `1h` / `2h` lookahead), launch at login, diagnostics (`Export Redacted Debug Logs…` / `Reset Local Cache`).
 2. **Accounts:** Connect/disconnect **multiple Google accounts** (two-way sync), import/export `.ics` calendar files & manage local calendars, sync status, and collapsed `Advanced` disclosure for custom Google OAuth Client ID (`client_secret_*.json`).
 3. **Shortcuts (Minimal MVP):** Read-only 2-column keycap reference of MVP-active shortcuts (full custom hotkey editor, `Cmd+F`/`Cmd+G`, and global hotkeys deferred to [FUTURE_FEATURES.md](./FUTURE_FEATURES.md)).

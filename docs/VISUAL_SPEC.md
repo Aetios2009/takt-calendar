@@ -382,15 +382,16 @@ Padding: `16 pt` horizontal, `10 pt` vertical section spacing, `1 px` `border.su
 
 ## 10. Menu Bar Companion & Popover (Strict Read-Only MVP)
 
-- **Menu Bar Item (`NSStatusItem`):** `14 × 14 pt` template glyph ([`assets/menubar-icon.svg`](../assets/menubar-icon.svg), `isTemplate = true`) + `5 pt` gap + live `.monospacedDigit()` countdown (`Standup in 12m`, `Design Review · 4m left`, or icon-only outside lookahead).
+- **Menu Bar Item (`NSStatusItem`):** `14 × 14 pt` template glyph ([`assets/menubar-icon.svg`](../assets/menubar-icon.svg), `isTemplate = true`) + `5 pt` gap + live `.monospacedDigit()` countdown (`Standup in 12m`, `Design Review · 4m left`) by default for timed events within a **`1 hour`** lookahead threshold (configurable `30m` / `1h` / `2h` or `Icon only` in `Settings → General`; icon-only outside lookahead). **All-Day events stay inside the popover only** and never occupy the top macOS menu bar title.
 - **Popover (`320 pt` wide × max `440 pt` tall):**
   - `cornerRadius: 12 pt`, `NSVisualEffectView(.popover)` + `bg.sidebar`, `1 px` `border.strong`.
-  - **Relative-Time Header (`38 pt`):** Current/next event summary & countdown (`Ending in 1 day 5 h 4 min` or `Starting in 12 min`, `12.5 pt` `Semibold` `.monospacedDigit()` `text.primary`).
+  - **Relative-Time Header (`38 pt`):** Current/next timed event summary & countdown (`Starting in 12 min`, `Design Review · 4m left`, or `Ending in 1 day 5 h 4 min`, `12.5 pt` `Semibold` `.monospacedDigit()` `text.primary`). When no active or upcoming timed event exists, displays `No upcoming events` (`12.5 pt` `Medium` `text.muted`).
   - **Read-Only Grouped Upcoming List:**
     - Day subheaders (`Today`, `Tomorrow`, `Sat Jan 2, 2027`, `10.5 pt` `Semibold` `text.muted`).
-    - Event rows (`32 pt` height): `3 pt` vertical color bar (`baseAccent`), `.monospacedDigit()` start time (`12 pt` `text.secondary`), and single-line title (`12.5 pt` `text.primary`; past events at `0.45` opacity).
+    - Event rows (`32 pt` height): `3 pt` vertical color bar (`baseAccent`), `.monospacedDigit()` start time (`12 pt` `text.secondary` or `All-day`), and single-line title (`12.5 pt` `text.primary`; past events at `0.45` opacity).
+    - **Empty State:** When no upcoming events exist across the horizon, shows a minimal `No upcoming events` row (`12.5 pt` `text.muted`).
   - **Footer Actions (`36 pt`, `1 px` top `border.subtle`):** `Open Takt` (`⌘O`) · `Settings…` (`⌘,`) · `Quit Takt Completely` (`⌘Q`).
-- *Deferred to Post-MVP (Milestone 2):* Quick-add input and inline `Join Meeting` button inside the Menu Bar popover (see [FUTURE_FEATURES.md](./FUTURE_FEATURES.md)).
+- *Deferred to Post-MVP (Milestone 2):* Quick-add input, inline `Join Meeting` button inside the Menu Bar popover, and actionable notification buttons (see [FUTURE_FEATURES.md](./FUTURE_FEATURES.md)).
 
 ---
 
@@ -409,7 +410,7 @@ Fixed `540 × 440 pt` native macOS `Settings` `NSWindow` with **3 tabs only** (`
 2. **Calendar Preferences:**
    - `Start week on` (`Monday` / `Sunday`), `Default view` (`Week` / `Day` / `9 Days` / `Month` / `Agenda`), `Default event duration` (`30 min` / `45 min` / `60 min`), `Time format` (`System` / `12-hour` / `24-hour`), `Grid density` (`Compact 40 pt` / `Default 52 pt` / `Comfortable 68 pt`).
 3. **System & Diagnostics:**
-   - `Dock & Menu Bar` mode (`Show in Dock & Menu Bar` / `Hide Dock Icon When Window Closed` + `Show Menu Bar Icon`), `Launch at login` (`SMAppService.mainApp`), and compact `Export Redacted Debug Logs…` / `Reset Local Cache…` buttons.
+   - `Dock & Menu Bar` mode (`Show in Dock & Menu Bar` / `Hide Dock Icon When Window Closed` + `Show Menu Bar Icon`), `Menu bar countdown` (`Icon + Countdown` default / `Icon only`; lookahead `30 min` / `1 hour` default / `2 hours`), `Launch at login` (`SMAppService.mainApp`), and compact `Export Redacted Debug Logs…` / `Reset Local Cache…` buttons.
 
 ### 11.2 Tab 2 — `Accounts`
 - **Google Accounts:** List of connected accounts (`28 pt` avatar, email, last-synced timestamp, sync status badge / `Reconnect` button if `needsReauth`, `Sign Out`) + `+ Add Google Account` button.

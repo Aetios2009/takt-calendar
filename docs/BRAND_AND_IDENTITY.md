@@ -39,7 +39,8 @@ Takt behaves like a **precision measuring instrument**—somewhere between a Die
 | **Welcome Actions** | `Connect Google Calendar` · `Import .ics File…` · `Start Locally` |
 | **Empty Day / Agenda** | `No events` |
 | **Empty Search (`Cmd+F`, Post-MVP)** | `No matching events` |
-| **Menu Bar Title** | `Standup in 12m` · `Design Review · 4m left` *(icon-only outside lookahead)* |
+| **Menu Bar Title** | `Standup in 12m` · `Design Review · 4m left` *(timed events within `1h` default lookahead; icon-only outside lookahead; All-Day events in popover only)* |
+| **Menu Bar Popover Empty State** | `No upcoming events` |
 | **Menu Bar Footer** | `Open Takt` (`⌘O`) · `Settings…` (`⌘,`) · `Quit` (`⌘Q`) |
 | **Settings Tabs** | `General` *(incl. Theme Picker)* · `Accounts` · `Shortcuts` |
 | **Settings Labels** | `Grid density` (`Compact` / `Default` / `Comfortable`) · `Launch at login` |
@@ -82,7 +83,7 @@ Takt behaves like a **precision measuring instrument**—somewhere between a Die
 
 - **Format:** `16 × 16` viewBox rendered at **`14 × 14 pt`** as a macOS template image (`NSImage.isTemplate = true`).
 - **Visual alignment:** Matches Apple SF Symbols stroke weight (`1.35 pt`) and rounded corners (`rx="2.2"`) so it blends naturally beside macOS Wi-Fi, Battery, and Control Center—while echoing Takt's signature anchor dot + now-line inside the frame.
-- **Pairing:** Sits immediately to the left of the `.monospacedDigit()` countdown (`Standup in 12m`), with `5 pt` spacing.
+- **Pairing:** Sits immediately to the left of the `.monospacedDigit()` countdown (`Standup in 12m`) by default when a timed event is within the `1 hour` lookahead window (configurable `30m` / `1h` / `2h`, or icon-only in Settings; All-Day events stay inside the popover only), with `5 pt` spacing.
 
 ---
 
