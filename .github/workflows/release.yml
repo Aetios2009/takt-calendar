@@ -23,6 +23,9 @@ jobs:
   package-and-release:
     name: Build, Sign ($0 Ad-Hoc), Package & Release
     runs-on: macos-latest
+    env:
+      HAS_SPARKLE_KEY: ${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY != '' }}
+      HAS_HOMEBREW_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
 
     steps:
       - name: Checkout repository
@@ -94,7 +97,7 @@ jobs:
           echo "zip_sha256=${ZIP_SHA256}" >> "$GITHUB_OUTPUT"
 
       - name: Generate Sparkle EdDSA appcast.xml (optional)
-        if: ${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY != '' }}
+        if: ${{ env.HAS_SPARKLE_KEY == 'true' }}
         env:
           SPARKLE_EDDSA_PRIVATE_KEY: ${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY }}
         run: |
@@ -135,7 +138,7 @@ jobs:
             dist/appcast.xml
 
       - name: Checkout Aetios2009/homebrew-tap
-        if: ${{ secrets.HOMEBREW_TAP_TOKEN != '' && (github.event_name != 'workflow_dispatch' || inputs.dry_run == false) }}
+        if: ${{ env.HAS_HOMEBREW_TOKEN == 'true' && (github.event_name != 'workflow_dispatch' || inputs.dry_run == false) }}
         uses: actions/checkout@v4
         with:
           repository: Aetios2009/homebrew-tap
@@ -143,7 +146,7 @@ jobs:
           path: homebrew-tap
 
       - name: Update Homebrew Cask formula
-        if: ${{ secrets.HOMEBREW_TAP_TOKEN != '' && (github.event_name != 'workflow_dispatch' || inputs.dry_run == false) }}
+        if: ${{ env.HAS_HOMEBREW_TOKEN == 'true' && (github.event_name != 'workflow_dispatch' || inputs.dry_run == false) }}
         run: |
           mkdir -p homebrew-tap/Casks
           cat <<'EOF' > homebrew-tap/Casks/takt.rb
@@ -169,7 +172,7 @@ jobs:
           EOF
 
       - name: Open PR to Aetios2009/homebrew-tap
-        if: ${{ secrets.HOMEBREW_TAP_TOKEN != '' && (github.event_name != 'workflow_dispatch' || inputs.dry_run == false) }}
+        if: ${{ env.HAS_HOMEBREW_TOKEN == 'true' && (github.event_name != 'workflow_dispatch' || inputs.dry_run == false) }}
         uses: peter-evans/create-pull-request@v7
         with:
           path: homebrew-tap

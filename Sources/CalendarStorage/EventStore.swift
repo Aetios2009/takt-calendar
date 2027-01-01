@@ -431,7 +431,7 @@ public final class EventStore: Sendable {
         }
 
         let calendarFilterSQL: String
-        var calendarArgs: [any DatabaseValueConvertible] = []
+        var calendarArgs: [String] = []
         if let calendarIDs {
             let placeholders = Array(repeating: "?", count: calendarIDs.count).joined(separator: ", ")
             calendarFilterSQL = "AND calendar_id IN (\(placeholders))"
@@ -450,7 +450,8 @@ public final class EventStore: Sendable {
               AND end_timestamp > ?
               \(calendarFilterSQL)
         """
-        let singleArgs = StatementArguments([endEpoch, startEpoch] + calendarArgs)
+        var singleArgs: StatementArguments = [endEpoch, startEpoch]
+        singleArgs += StatementArguments(calendarArgs)
         let singleEvents = try EventRecord
             .fetchAll(db, sql: singleSQL, arguments: singleArgs)
             .compactMap { $0.toDomain() }
@@ -468,7 +469,8 @@ public final class EventStore: Sendable {
               AND (recurrence_end_timestamp IS NULL OR recurrence_end_timestamp >= ?)
               \(calendarFilterSQL)
         """
-        let recurringArgs = StatementArguments([endEpoch, startEpoch] + calendarArgs)
+        var recurringArgs: StatementArguments = [endEpoch, startEpoch]
+        recurringArgs += StatementArguments(calendarArgs)
         let masters = try EventRecord
             .fetchAll(db, sql: recurringSQL, arguments: recurringArgs)
             .compactMap { $0.toDomain() }

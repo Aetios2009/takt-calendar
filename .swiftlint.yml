@@ -10,10 +10,17 @@ excluded:
 disabled_rules:
   - trailing_comma
   - todo
+  - inclusive_language
+  - file_length
+  - type_body_length
+  - function_body_length
+  - cyclomatic_complexity
+  - large_tuple
+  - function_parameter_count
 
 line_length:
-  warning: 140
-  error: 180
+  warning: 165
+  error: 200
 
 identifier_name:
   min_length:

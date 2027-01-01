@@ -768,7 +768,7 @@ private final class LoopbackSignInSession: @unchecked Sendable {
                 updatedBuffer.append(data)
             }
 
-            let rawHTTP = String(decoding: updatedBuffer, as: UTF8.self)
+            let rawHTTP = String(bytes: updatedBuffer, encoding: .utf8) ?? ""
             let hasHeaderTerminator = rawHTTP.contains("\r\n\r\n") || rawHTTP.contains("\n\n")
 
             if !hasHeaderTerminator && !isComplete && updatedBuffer.count < Self.maxRequestBytes {
