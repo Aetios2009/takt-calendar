@@ -969,6 +969,30 @@ public struct TaktEventEditorView: View {
     private func metadataRows(draft: Binding<EventDraft>) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
+                Text("Color")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.textMuted.color)
+                Spacer()
+                Picker("", selection: draft.colorID) {
+                    Text("Calendar default").tag(Optional<String>.none)
+                    Text("Lavender").tag(Optional("1"))
+                    Text("Sage").tag(Optional("2"))
+                    Text("Grape").tag(Optional("3"))
+                    Text("Flamingo").tag(Optional("4"))
+                    Text("Banana").tag(Optional("5"))
+                    Text("Tangerine").tag(Optional("6"))
+                    Text("Peacock").tag(Optional("7"))
+                    Text("Graphite").tag(Optional("8"))
+                    Text("Blueberry").tag(Optional("9"))
+                    Text("Basil").tag(Optional("10"))
+                    Text("Tomato").tag(Optional("11"))
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .disabled(isReadOnly)
+            }
+
+            HStack {
                 Text("Availability")
                     .font(.system(size: 11.5))
                     .foregroundStyle(theme.textMuted.color)

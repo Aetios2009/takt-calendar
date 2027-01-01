@@ -207,6 +207,9 @@ public final class TimeGridCanvasView: NSView {
     private let dragPreviewLayer = CALayer()
     private let dragLabelLayer = CATextLayer()
     private let dragGhostLayer = CAShapeLayer()
+    private var multiDayDragLayers: [CALayer] = []
+    private var createDragStartPoint: CGPoint?
+    private var didDragCreate = false
     private let currentTimeLayer = CALayer()
     private let currentTimeDotLayer = CALayer()
     private var nonTodayNowLayers: [CALayer] = []
@@ -1304,9 +1307,15 @@ public final class TimeGridCanvasView: NSView {
                 dayDurationMinutes: dayDuration
             )
             if isAvailabilityMode || event.modifierFlags.contains(.shift) {
+                createDragStartPoint = nil
+                didDragCreate = false
                 interaction = .selectingAvailability(dayIndex: dayIdx, anchorMinute: range.start, currentMinute: range.end)
             } else {
+                createDragStartPoint = point
+                didDragCreate = false
                 interaction = .creating(anchorDay: dayIdx, anchorMinute: range.start, currentDay: dayIdx, currentMinute: range.end)
+                hideDragPreviewLayer()
+                return
             }
         }
 
@@ -1317,6 +1326,17 @@ public final class TimeGridCanvasView: NSView {
         guard isInteracting else { return }
         autoscroll(with: event)
         let point = convert(event.locationInWindow, from: nil)
+        if case .creating = interaction, !didDragCreate {
+            if let start = createDragStartPoint {
+                let dist = hypot(point.x - start.x, point.y - start.y)
+                let startDay = currentGeometry.dayIndex(forX: start.x + panOffsetX)
+                let curDay = currentGeometry.dayIndex(forX: point.x + panOffsetX)
+                if dist < 6 && curDay == startDay {
+                    return
+                }
+            }
+            didDragCreate = true
+        }
         applyDragUpdate(at: point, modifiers: event.modifierFlags)
     }
 
@@ -1334,8 +1354,11 @@ public final class TimeGridCanvasView: NSView {
     }
 
     public override func mouseUp(with event: NSEvent) {
+        let shouldCreate = didDragCreate
         defer {
             interaction = .idle
+            createDragStartPoint = nil
+            didDragCreate = false
             hideDragPreviewLayer()
             NSCursor.arrow.set()
             didSetNonArrowCursor = false
@@ -1349,6 +1372,7 @@ public final class TimeGridCanvasView: NSView {
             break
 
         case .creating(let anchorDay, let anchorMin, let currentDay, let currentMin):
+            guard shouldCreate else { break }
             let durations = visibleDayDurationsMinutes(geom: geom)
             let span = Self.clampedCreateSpan(
                 anchorDay: anchorDay,
@@ -1435,6 +1459,8 @@ public final class TimeGridCanvasView: NSView {
         let wasInteracting = isInteracting
         if wasInteracting {
             interaction = .idle
+            createDragStartPoint = nil
+            didDragCreate = false
             hideDragPreviewLayer()
             NSCursor.arrow.set()
             didSetNonArrowCursor = false
@@ -1554,6 +1580,10 @@ public final class TimeGridCanvasView: NSView {
         case .idle:
             previewSpec = nil
         case .creating(let anchorDay, let anchor, let currentDay, let current):
+            guard didDragCreate else {
+                hideDragPreviewLayer()
+                return
+            }
             let span = Self.clampedCreateSpan(
                 anchorDay: anchorDay,
                 anchorMinute: anchor,
@@ -1608,14 +1638,6 @@ public final class TimeGridCanvasView: NSView {
             return
         }
 
-        let x = CGFloat(spec.startDay) * geom.dayColumnWidth - panOffsetX + TaktMetrics.eventHorizontalInset
-        let daySpan = max(1, spec.endDay - spec.startDay + 1)
-        let width = max(12, CGFloat(daySpan) * geom.dayColumnWidth - TaktMetrics.eventHorizontalInset * 2)
-        let topMin = spec.startDay == spec.endDay ? spec.startMin : min(spec.startMin, spec.endMin)
-        let bottomMin = spec.startDay == spec.endDay ? spec.endMin : max(spec.startMin, spec.endMin)
-        let y = (CGFloat(topMin) / 60.0) * hourHeight
-        let height = max(18, (CGFloat(bottomMin - topMin) / 60.0) * hourHeight)
-
         let rangeStr = TimeGridRenderCache.timeRange(
             start: spec.labelStart,
             end: spec.labelEnd,
@@ -1623,7 +1645,6 @@ public final class TimeGridCanvasView: NSView {
             timeZone: primaryTimeZone
         )
         let rangeText = "\(spec.prefix) · \(rangeStr)"
-
         let tokens = theme.eventCardTokens(forBaseColor: spec.color)
 
         CATransaction.begin()
@@ -1647,14 +1668,82 @@ public final class TimeGridCanvasView: NSView {
             dragGhostLayer.isHidden = true
         }
 
-        dragPreviewLayer.isHidden = false
-        dragPreviewLayer.opacity = 0.85
-        dragPreviewLayer.frame = CGRect(x: x, y: y, width: width, height: height)
-        dragPreviewLayer.backgroundColor = tokens.fillSelected.cgColor
-        dragPreviewLayer.borderColor = tokens.borderSelected.cgColor
-        dragLabelLayer.foregroundColor = tokens.textTitle.cgColor
-        dragLabelLayer.string = rangeText
-        dragLabelLayer.frame = CGRect(x: 7, y: 4, width: max(0, width - 14), height: 15)
+        if spec.startDay < spec.endDay {
+            dragPreviewLayer.isHidden = true
+            let sliceCount = spec.endDay - spec.startDay + 1
+            let durations = visibleDayDurationsMinutes(geom: geom)
+            let radius = TaktMetrics.eventCornerRadius
+            let scale = window?.backingScaleFactor ?? 2.0
+
+            while multiDayDragLayers.count < sliceCount {
+                let sliceLayer = CALayer()
+                sliceLayer.borderWidth = 1.5
+                sliceLayer.contentsScale = scale
+                layer?.addSublayer(sliceLayer)
+                multiDayDragLayers.append(sliceLayer)
+            }
+
+            for (idx, sliceLayer) in multiDayDragLayers.enumerated() {
+                guard idx < sliceCount else {
+                    sliceLayer.isHidden = true
+                    continue
+                }
+                let dayIdx = spec.startDay + idx
+                let dayDur = durations.indices.contains(dayIdx) ? durations[dayIdx] : 1440
+                let isFirst = idx == 0
+                let isLast = idx == sliceCount - 1
+                let sliceStart = isFirst ? spec.startMin : 0
+                let sliceEnd = isLast ? max(15, spec.endMin) : dayDur
+
+                let sx = CGFloat(dayIdx) * geom.dayColumnWidth - panOffsetX + TaktMetrics.eventHorizontalInset
+                let sWidth = max(12, geom.dayColumnWidth - TaktMetrics.eventHorizontalInset * 2)
+                let sy = (CGFloat(sliceStart) / 60.0) * hourHeight
+                let sHeight = max(18, (CGFloat(max(15, sliceEnd - sliceStart)) / 60.0) * hourHeight)
+
+                sliceLayer.isHidden = false
+                sliceLayer.opacity = 0.85
+                sliceLayer.frame = CGRect(x: sx, y: sy, width: sWidth, height: sHeight)
+                sliceLayer.backgroundColor = tokens.fillSelected.cgColor
+                sliceLayer.borderColor = tokens.borderSelected.cgColor
+                sliceLayer.cornerRadius = (isFirst || isLast) ? radius : 0
+                if isFirst && !isLast {
+                    sliceLayer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+                } else if isLast && !isFirst {
+                    sliceLayer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+                } else {
+                    sliceLayer.maskedCorners = []
+                }
+
+                if isFirst {
+                    dragLabelLayer.removeFromSuperlayer()
+                    sliceLayer.addSublayer(dragLabelLayer)
+                    dragLabelLayer.foregroundColor = tokens.textTitle.cgColor
+                    dragLabelLayer.string = rangeText
+                    dragLabelLayer.frame = CGRect(x: 7, y: 4, width: max(0, sWidth - 14), height: 15)
+                }
+            }
+        } else {
+            for sliceLayer in multiDayDragLayers {
+                sliceLayer.isHidden = true
+            }
+            if dragLabelLayer.superlayer !== dragPreviewLayer {
+                dragLabelLayer.removeFromSuperlayer()
+                dragPreviewLayer.addSublayer(dragLabelLayer)
+            }
+            let x = CGFloat(spec.startDay) * geom.dayColumnWidth - panOffsetX + TaktMetrics.eventHorizontalInset
+            let width = max(12, geom.dayColumnWidth - TaktMetrics.eventHorizontalInset * 2)
+            let y = (CGFloat(spec.startMin) / 60.0) * hourHeight
+            let height = max(18, (CGFloat(spec.endMin - spec.startMin) / 60.0) * hourHeight)
+
+            dragPreviewLayer.isHidden = false
+            dragPreviewLayer.opacity = 0.85
+            dragPreviewLayer.frame = CGRect(x: x, y: y, width: width, height: height)
+            dragPreviewLayer.backgroundColor = tokens.fillSelected.cgColor
+            dragPreviewLayer.borderColor = tokens.borderSelected.cgColor
+            dragLabelLayer.foregroundColor = tokens.textTitle.cgColor
+            dragLabelLayer.string = rangeText
+            dragLabelLayer.frame = CGRect(x: 7, y: 4, width: max(0, width - 14), height: 15)
+        }
         CATransaction.commit()
     }
 
@@ -1663,6 +1752,9 @@ public final class TimeGridCanvasView: NSView {
         CATransaction.setDisableActions(true)
         dragPreviewLayer.isHidden = true
         dragGhostLayer.isHidden = true
+        for sliceLayer in multiDayDragLayers {
+            sliceLayer.isHidden = true
+        }
         CATransaction.commit()
     }
 

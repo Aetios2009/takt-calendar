@@ -767,9 +767,10 @@ public final class CalendarAppState {
 
     public func color(for event: Event) -> TaktColor {
         let calendar = calendar(forID: event.calendarID)
-        if let eventColorID = event.colorID {
+        if let rawColorID = event.colorID?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawColorID.isEmpty {
             return resolvedTheme.resolveColor(
-                googleColorID: eventColorID,
+                googleColorID: rawColorID,
                 isEvent: true,
                 originalHex: calendar?.colorHex,
                 useOriginalGoogleColors: preferences.useOriginalGoogleColors
