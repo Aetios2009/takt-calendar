@@ -151,6 +151,7 @@ Combines Horin Calendar's ultra-clean vertical rhythm with Cron's `220 pt` densi
     - *Hidden:* Transparent fill, `1.5 px` stroke in calendar color at `0.65` opacity; label dims to `0.45` opacity.
   - **Gap:** `9 pt` between swatch and label.
   - **Hover:** Full-row rounded highlight (`cornerRadius: 5 pt`, `bg.hover`, `-6 pt` horizontal bleed).
+  - **Right-Click Context Menu:** `Show Only This Calendar` *(flips to `Show All Calendars` when isolated)*, `Hide / Show Calendar`, separator, `Export .ics…`, `Copy Calendar ID`, plus `Rename…` and `Delete Calendar…` *(for `LOCAL` calendars only)*.
 - **Footer Action (`+ Add account`):** Subtle `24 pt` row pinned above bottom padding (`16 pt`) opening Google OAuth or `.ics` import.
 
 ---
@@ -182,16 +183,20 @@ Combines Horin Calendar's ultra-clean vertical rhythm with Cron's `220 pt` densi
 ### 7.1 Day (`D` / `1`), Week (`W`), and 2–9 Day (`2`–`9`) Time-Grid Views
 All multi-day and day views share the single AppKit `TimeGridView` engine (`columnCount = 1...9`):
 
-- **Day Column Header (`34 pt` height):**
+- **Day Column Header (`34 pt` height; `52 pt` when `Working Location` is present):**
   - **Primary Time Gutter (`54 pt` wide):** Shows primary local timezone acronym (`PST`) in `10 pt` `Semibold` `text.muted`.
   - **Day Columns:** Equal-width columns separated by `1 px` `border.gridVertical`.
     - Weekday (`Mon`) + `5 pt` gap + Day number (`28`). Weekend columns show clean `Sat 2` / `Sun 3` (no `(off)` label).
     - **Today Header:** Day number inside a `26 × 22 pt` rounded pill (`cornerRadius: 6 pt`), fill `accent.todayPill`, text `accent.todayText`.
+    - **Working Location Pill (`eventType == "workingLocation"`):** Slim, muted chip tucked below the date (`18 pt` height, `cornerRadius: 4 pt`, `bg.elevated` fill, `10 pt` `house.fill` / `building.2.fill` / `mappin` icon + `10.5 pt` `Medium` label in `text.secondary`). Keeps the All-Day strip strictly for actual all-day events; header remains `34 pt` when no visible calendar has a Working Location in the active week.
     - **Header Click & Hover Semantics:** Subtle `bg.hover` pill on hover. **Single-click** selects that date (syncs mini-month selection ring without leaving the view); **double-click** switches to **Day** view (`D`) focused on that date.
 - **All-Day / Multi-Day Strip (Collapsible, `0 pt` when empty):**
   - `24 pt` per row (max 3 visible rows before `+N more` pill in `10.5 pt` `text.muted`), `4 pt` vertical padding, `1 px` bottom border `border.subtle`.
-- **Hour Height & Gridlines:**
+- **Hour Height, Time Format & Gridlines:**
   - `52 pt` default (user-selectable density: **Compact** `40 pt`, **Default** `52 pt`, **Comfortable** `68 pt`).
+  - **Time Format (`12h / 24h`):** Follows the macOS system `12h / 24h` preference automatically by default, with an explicit override (`System` / `12-hour` / `24-hour`) in `Settings → General`.
+  - **Initial Launch Scroll Anchor:** Opens at `now - 2h` clamped between `07:00` and `15:00` so Today's current-time line and upcoming workday sit comfortably in view without opening to empty late-night hours (`T` / `Today` scrolls Today's now-line into view).
+  - **Declined Events Visibility:** Rendered struck-through at `0.40` opacity by default, with a persisted **`View → Show Declined Events`** menu toggle (`ON` by default).
   - **Hour Lines:** `1 px` solid `border.gridHour`.
   - **Half-Hour Lines:** `1 px` solid `border.gridHalfHour`.
   - **Vertical Day Dividers:** `1 px` solid `border.gridVertical`.
@@ -283,6 +288,9 @@ Clean chronological list optimized for scanning titles, times, and locations acr
 - **Left Accent Bar:** `3 pt` wide solid strip along the left edge, clipped to the card's `5 pt` left corners.
 - **Standard Padding (`>= 45 min`):** `5 pt` top/bottom, `8 pt` left (after the `3 pt` bar), `6 pt` right.
 - **Compact Padding (`15–30 min`):** `0 pt` top/bottom, `6 pt` left/right, single-line vertically centered.
+- **Micro-Badges (Card Content):**
+  - **Compact cards (`<= 30 min`) & narrow `9-Day` fallback:** Strictly single-line `Title` + `10.5 pt` start time—zero trailing icons.
+  - **Standard cards (`>= 45 min`):** At most 1–2 tiny `10 pt` trailing SF Symbols in `card.textMeta` (`0.72` opacity) on the title line for **Video Call (`video.fill`)** and **Private (`lock.fill`)**. Recurring (`repeat`) and Location (`mappin`) icons are intentionally omitted from grid cards to keep the canvas calm (details remain in the Inspector/Popover and hover tooltip).
 
 ### 8.2 Color-Family Derivation Formula
 Every calendar color (`baseAccent` hex) derives its card tokens deterministically over `bg.canvas`:
@@ -299,7 +307,7 @@ Every calendar color (`baseAccent` hex) derives its card tokens deterministicall
 | `card.textTitle` | `baseAccent` mixed `78%` toward `#FFFFFF` | `baseAccent` mixed `65%` toward `#111214` |
 | `card.textMeta` | `card.textTitle` @ `72%` opacity | `card.textTitle` @ `72%` opacity |
 
-### 8.3 All 9 Event Card Visual States
+### 8.3 All 11 Event Card Visual States
 
 | State | Visual Specification |
 | :--- | :--- |
@@ -308,10 +316,25 @@ Every calendar color (`baseAccent` hex) derives its card tokens deterministicall
 | **3. Selected** | `card.fillSelected`, `1.5 px` `card.borderSelected` focus ring, shadow `0 2px 8px rgba(0,0,0,0.28)` |
 | **4. Past / Dimmed** | Entire card opacity `0.48` (recedes completed events into background) |
 | **5. Tentative / Unresponded** | `45°` diagonal stripe pattern (`2 pt` stripe, `6 pt` pitch, `baseAccent` @ `10%` opacity) + `3 pt` bar at `50%` opacity |
-| **6. Declined** | Transparent fill, `1 px` `card.borderDefault`, `40%` card opacity, `strikethrough` on title |
+| **6. Declined** | Transparent fill, `1 px` `card.borderDefault`, `40%` card opacity, `strikethrough` on title (hideable via `View → Show Declined Events`) |
 | **7. All-Day** | `20 pt` height pill, `cornerRadius: 4 pt`, `3 pt` left bar, single-line `11.5 pt` `Medium` title |
-| **8. Overlapping** | Greedy interval-coloring split (`width = colWidth / N`, `2 pt` inner gutter) |
+| **8. Overlapping** | **Notion Hybrid Stagger:** When 2 events overlap with distinct start times, the earlier card spans full column width and the later card indents `~24%` from the left (`zIndex + 1`) with a `1.5 px` `bg.canvas` cutout border; simultaneous starts (`50/50`) and `3+` concurrent clusters use greedy interval-coloring equal columns (`width = colWidth / N`, `2 pt` inner gutter) |
 | **9. Dragging / Resizing** | `0.85` opacity card + `1.5 px` dashed origin ghost (`baseAccent` @ `40%`) + floating `10.5 pt` `.monospacedDigit()` time-range pill at cursor |
+| **10. Focus Time (`focusTime`)** | Leading `10.5 pt` `headphones` glyph + softer `baseAccent` @ `12%` fill + `1 px` dashed `card.borderDefault` + `3 pt` `card.bar` so meetings visually pop over focus blocks |
+| **11. Out of Office (`outOfOffice`)** | Neutral muted fill (`bg.elevated` @ `65%` / `baseAccent` @ `8%`), subtle `45°` diagonal hatching (`2 pt` stripe, `8 pt` pitch, `text.muted` @ `0.08` opacity), leading `10.5 pt` `nosign` glyph, `text.secondary` title, and `3 pt` `text.muted` (`0.50`) bar |
+
+### 8.4 Event Card Right-Click Context Menu
+Native `NSMenu` on any Time Grid, All-Day, Month, or Agenda event card:
+1. `Join Meeting` *(shown only when a video link is detected)*
+2. `Copy Meeting Link` *(when video link detected)* / `Copy Event Link` *(when Google `htmlLink` exists)*
+3. *(Separator, if link items shown)*
+4. `RSVP ▸` (`Yes` / `Maybe` / `No` — *shown only when `is_self` is an attendee*)
+5. `Duplicate` *(matches `Option + Drag` onto primary writable calendar, stripping attendees)*
+6. `Move to Calendar ▸` *(or `Copy to Calendar ▸` for read-only events)*
+7. `Color ▸` *(6 theme color slots — shown for writable Google events)*
+8. `Export .ics…`
+9. *(Separator)*
+10. `Delete` *(or `Decline & Remove` for attendee-only events; omitted on read-only calendars)*
 
 ---
 
@@ -384,7 +407,7 @@ Fixed `540 × 440 pt` native macOS `Settings` `NSWindow` with **3 tabs only** (`
      - Preset name centered below (`11.5 pt` `Medium` `text.primary`).
    - Compact toggle directly below grid: **`Match macOS Light/Dark`** (automatically switches between `Takt Light` and the user's chosen dark preset) + optional **`Use original Google colors`** checkbox (`OFF` by default).
 2. **Calendar Preferences:**
-   - `Start week on` (`Monday` / `Sunday`), `Default view` (`Week` / `Day` / `9 Days` / `Month` / `Agenda`), `Default event duration` (`30 min` / `45 min` / `60 min`), `Grid density` (`Compact 40 pt` / `Default 52 pt` / `Comfortable 68 pt`).
+   - `Start week on` (`Monday` / `Sunday`), `Default view` (`Week` / `Day` / `9 Days` / `Month` / `Agenda`), `Default event duration` (`30 min` / `45 min` / `60 min`), `Time format` (`System` / `12-hour` / `24-hour`), `Grid density` (`Compact 40 pt` / `Default 52 pt` / `Comfortable 68 pt`).
 3. **System & Diagnostics:**
    - `Dock & Menu Bar` mode (`Show in Dock & Menu Bar` / `Hide Dock Icon When Window Closed` + `Show Menu Bar Icon`), `Launch at login` (`SMAppService.mainApp`), and compact `Export Redacted Debug Logs…` / `Reset Local Cache…` buttons.
 

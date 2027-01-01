@@ -6,12 +6,14 @@ This document defines the user-facing features and interaction flows for the mac
 
 ## 1. Calendar Views & Time Grid (MVP)
 
-- **Day, Week & 9-Day Views (`D`, `W`, `9`):** Shared AppKit `TimeGridView` (`1`, `7`, or `9` columns; 9-Day defaults to `Today − 1` through `Today + 7`).
+- **Day, Week & 2–9 Day Views (`D` / `1`, `W`, `2`–`9`):** Shared AppKit `TimeGridView` (`1`–`9` columns; `9-Day` defaults to `Today − 1` through `Today + 7`, `2–8 Day` anchors on selected date/Today, with continuous two-finger trackpad panning).
 - **Month View (`M`):** Full-month grid with multi-day spanning bars, compact timed rows, dynamic `+N more` day popover, and keyboard navigation.
 - **Agenda / List View (`A`):** Chronological upcoming schedule grouped by day with sticky headers and `Day N of M` multi-day badges.
 - **All-Day & Multi-Day Header:** Collapsible top strip above the hourly grid for all-day events and multi-day spans, keeping the time grid uncluttered.
-- **Current-Time Indicator:** Crisp horizontal hairline + time badge across today's column, updating every minute.
-- **Past-Time Dimming:** Subtle opacity reduction on past events/hours so the eye immediately lands on what is next.
+- **Google Special Event Types:** `Working Location` renders as a slim pill in the Day Column Header (never bloating the All-Day strip); `Focus Time` uses a softer headphones-badged card; `Out of Office` uses a muted hatched block.
+- **Current-Time Indicator & Launch Anchor:** Crisp horizontal hairline + time badge across today's column, updating every minute. On launch, the grid scrolls to `now - 2h` (clamped between `07:00` and `15:00`).
+- **Time Format & Declined Events:** Automatically follows macOS `12h / 24h` (overridable in `Settings → General`). Past events dim cleanly; declined events render struck-through at `0.40` opacity by default and can be hidden via `View → Show Declined Events`.
+- **Event Card Micro-Badges:** Standard cards (`>= 45 min`) surface only high-signal trailing badges (`Video Call`, `Private`); compact cards (`<= 30 min`) remain strictly `Title + start time`.
 
 ---
 
@@ -19,7 +21,8 @@ This document defines the user-facing features and interaction flows for the mac
 
 - **Click & Drag to Create (MVP):** Drag vertically across any 15-minute (or 5-minute with `Option`) snap interval to create an event with live time-range preview.
 - **Drag to Move & Resize (MVP):** Drag event blocks across days/hours or drag top/bottom edges to resize; hold `Option` at drag-start on an existing event to duplicate, or hold `Option` during drag/resize for 5-minute fine snapping.
-- **Overlapping Event Layout (MVP):** Deterministic column-packing algorithm so concurrent events divide column width cleanly with readable titles and zero overlap clipping.
+- **Overlapping Event Layout (MVP):** Notion Calendar–style hybrid layout: when 2 events overlap with distinct start times, the later card indents subtly over the earlier card with a crisp `bg.canvas` cutout border for maximum title legibility; simultaneous starts and `3+` concurrent events split into deterministic equal-width columns.
+- **Event Context Menu (MVP):** Right-clicking any event offers `Join Meeting` / `Copy Meeting Link` (when present), `Copy Event Link`, `RSVP`, `Duplicate`, `Move/Copy to Calendar`, `Color`, `Export .ics…`, and `Delete` (or `Decline & Remove`).
 - **Drag-to-Copy Availability *(Post-MVP — Milestone 2)*:** Hold `Shift+Option` (or toggle Availability Mode) and drag across open slots to copy formatted free times to the clipboard (e.g., `"Thu, Jan 2: 2:00 PM – 4:00 PM EST"`), replacing hosted booking links with a zero-server workflow.
 
 ---
@@ -58,7 +61,7 @@ This document defines the user-facing features and interaction flows for the mac
 
 - **Left Sidebar (MVP, Collapsible):**
   - Mini-month navigator
-  - Account & calendar tree (`GOOGLE` + `LOCAL` / `.ics`) with color visibility toggles
+  - Account & calendar tree (`GOOGLE` + `LOCAL` / `.ics`) with color visibility toggles and right-click context menu (`Show Only This Calendar`, `Hide / Show`, `Export .ics…`, `Copy Calendar ID`, plus `Rename…` / `Delete Calendar…` for local calendars)
 - **Calendar Set Presets *(Post-MVP — Milestone 2)*:** Quick calendar set presets (e.g., *Work*, *Personal*, *Focus*) switchable via the sidebar preset switcher, `View → Calendar Sets`, or `Ctrl+1`–`Ctrl+9` shortcuts.
 - **Unified Multi-Provider View *(Post-MVP — Milestone 3)*:** Mix Apple `EventKit` calendars, direct Google Calendar accounts, and CalDAV accounts seamlessly in one grid.
 
