@@ -219,7 +219,7 @@ public enum ICSParser {
 
         for (index, rawSub) in physicalLines.enumerated() {
             let line = String(rawSub)
-            if let first = line.first, (first == " " || first == "\t"), !result.isEmpty {
+            if let first = line.first, first == " " || first == "\t", !result.isEmpty {
                 result[result.count - 1] = UnfoldedLine(
                     lineNumber: result[result.count - 1].lineNumber,
                     text: result[result.count - 1].text + String(line.dropFirst())

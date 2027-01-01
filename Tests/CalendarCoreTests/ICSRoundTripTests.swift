@@ -361,13 +361,11 @@ struct ICSRoundTripTests {
     @Test("Attendees, organizer, VALARM reminders, and calendar export round-trip")
     func attendeesOrganizerAndAlarmsRoundTrip() throws {
         let start = try #require(TimezoneMath.makeDate(year: 2026, month: 11, day: 12, hour: 15, in: "UTC"))
-        let remindersJSON = String(
-            decoding: try JSONEncoder().encode([
-                ICSReminder(method: "popup", minutes: 15),
-                ICSReminder(method: "email", minutes: 60),
-            ]),
-            as: UTF8.self
-        )
+        let encodedReminders = try JSONEncoder().encode([
+            ICSReminder(method: "popup", minutes: 15),
+            ICSReminder(method: "email", minutes: 60),
+        ])
+        let remindersJSON = try #require(String(data: encodedReminders, encoding: .utf8))
         let event = Event(
             calendarID: calendarID,
             iCalUID: "invite-1@takt.local",

@@ -383,13 +383,6 @@ public enum ICSExporter {
             return array
         }
         // Compatibility fallback with GoogleEventReminders JSON shape ({useDefault, overrides: [{method, minutes}]})
-        struct GoogleLikeReminders: Decodable {
-            struct Override: Decodable {
-                let method: String?
-                let minutes: Int?
-            }
-            let overrides: [Override]?
-        }
         if let wrapped = try? JSONDecoder().decode(GoogleLikeReminders.self, from: data),
            let overrides = wrapped.overrides {
             return overrides.compactMap { item in
@@ -399,4 +392,13 @@ public enum ICSExporter {
         }
         return []
     }
+}
+
+private struct GoogleLikeReminderOverride: Decodable {
+    let method: String?
+    let minutes: Int?
+}
+
+private struct GoogleLikeReminders: Decodable {
+    let overrides: [GoogleLikeReminderOverride]?
 }
