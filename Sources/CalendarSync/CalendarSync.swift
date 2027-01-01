@@ -5,6 +5,6 @@ import CalendarStorage
 /// (`KeychainStore`, `GoogleOAuthClient`, `GoogleSyncActor`, `NetworkPathMonitor`,
 /// and `SyncCoordinator`), followed by EventKit, CalDAV, and Notion in Milestone 3.
 public enum CalendarSyncModule {
-    public static let version = "0.2.0"
+    public static let version = "0.3.0"
     public static let targetMilestone = "0.5"
 }

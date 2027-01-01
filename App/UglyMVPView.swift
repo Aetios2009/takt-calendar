@@ -30,8 +30,11 @@ final class UglyMVPViewModel: ObservableObject {
     @Published var showLogDrawer: Bool = true
 
     // Editor form state
+    @Published var selectedItemID: String?
     @Published var selectedEventID: UUID?
     @Published var selectedEventSnapshot: Event?
+    @Published var selectedOccurrenceStart: Date?
+    @Published var selectedOccurrenceEnd: Date?
     @Published var draftCalendarID: UUID?
     @Published var draftTitle: String = ""
     @Published var draftLocation: String = ""
@@ -137,7 +140,7 @@ final class UglyMVPViewModel: ObservableObject {
             return "Recurrence Override"
         }
         if event.rrule != nil {
-            return "Recurring Master"
+            return selectedOccurrenceStart != nil ? "Recurring Occurrence" : "Recurring Master"
         }
         if accountProvider == .local || event.remoteID == nil {
             return event.isDirty ? "Pending Remote Create" : "Local Only"
@@ -398,23 +401,34 @@ final class UglyMVPViewModel: ObservableObject {
 
     // MARK: - Event CRUD
 
-    func loadEventIntoEditor(_ event: Event) {
+    func loadItemIntoEditor(_ item: DebugEventItem) {
+        let event = item.event
+        selectedItemID = item.id
         selectedEventID = event.id
         selectedEventSnapshot = event
+        selectedOccurrenceStart = item.isExpandedOccurrence ? item.occurrenceStart : nil
+        selectedOccurrenceEnd = item.isExpandedOccurrence ? item.occurrenceEnd : nil
         draftCalendarID = event.calendarID
         draftTitle = event.title
         draftLocation = event.location ?? ""
         draftNotes = event.notes ?? ""
         draftRRule = event.rrule ?? ""
-        draftStartDate = event.startDate
-        draftEndDate = event.endDate
+        draftStartDate = item.occurrenceStart ?? event.startDate
+        draftEndDate = item.occurrenceEnd ?? event.endDate
         draftIsAllDay = event.isAllDay
-        recurrenceScope = event.recurringMasterID != nil ? .this : .all
+        recurrenceScope = (event.recurringMasterID != nil || item.isExpandedOccurrence) ? .this : .all
+    }
+
+    func loadEventIntoEditor(_ event: Event) {
+        loadItemIntoEditor(DebugEventItem(event: event, sortDate: event.startDate))
     }
 
     func clearEditor() {
+        selectedItemID = nil
         selectedEventID = nil
         selectedEventSnapshot = nil
+        selectedOccurrenceStart = nil
+        selectedOccurrenceEnd = nil
         draftTitle = ""
         draftLocation = ""
         draftNotes = ""
@@ -448,6 +462,28 @@ final class UglyMVPViewModel: ObservableObject {
 
         let existing = selectedEvent
         let operation: MutationOperation = existing == nil ? .create : .update
+        let effectiveScope: RecurrenceEditScope = (existing?.rrule != nil || existing?.recurringMasterID != nil || rruleValue != nil)
+            ? recurrenceScope
+            : .all
+        let originalOccStart = selectedOccurrenceStart ?? existing?.recurrenceID ?? existing?.startDate
+        let originalOccEnd = selectedOccurrenceEnd ?? existing?.endDate
+
+        // If editing "All events" from an expanded occurrence without changing the time pickers,
+        // keep the master's original start/end dates so renaming doesn't shift the whole series.
+        let finalStart: Date
+        let finalEnd: Date
+        if let existing,
+           effectiveScope == .all,
+           let occStart = selectedOccurrenceStart,
+           abs(draftStartDate.timeIntervalSince(occStart)) < 1.0,
+           abs(endDate.timeIntervalSince(originalOccEnd ?? occStart)) < 1.0 {
+            finalStart = existing.startDate
+            finalEnd = existing.endDate
+        } else {
+            finalStart = draftStartDate
+            finalEnd = endDate
+        }
+
         let event = Event(
             id: existing?.id ?? UUID(),
             calendarID: calendarID,
@@ -457,8 +493,8 @@ final class UglyMVPViewModel: ObservableObject {
             notes: draftNotes.isEmpty ? nil : draftNotes,
             location: draftLocation.isEmpty ? nil : draftLocation,
             meetingURL: existing?.meetingURL,
-            startDate: draftStartDate,
-            endDate: endDate,
+            startDate: finalStart,
+            endDate: finalEnd,
             timeZoneID: existing?.timeZoneID ?? TimeZone.current.identifier,
             isAllDay: draftIsAllDay,
             rrule: rruleValue,
@@ -486,17 +522,14 @@ final class UglyMVPViewModel: ObservableObject {
 
         Task {
             do {
-                let effectiveScope: RecurrenceEditScope = (event.rrule != nil || event.recurringMasterID != nil)
-                    ? recurrenceScope
-                    : .all
                 let payload = PendingMutationPayload(
                     calendarID: calendar.id,
                     remoteID: existing?.remoteID,
                     expectedETag: existing?.eTag,
                     sendUpdates: sendUpdates,
                     recurrenceScope: effectiveScope,
-                    splitStartDate: effectiveScope == .thisAndFollowing ? draftStartDate : nil,
-                    occurrenceOriginalStart: existing?.recurrenceID ?? existing?.startDate,
+                    splitStartDate: effectiveScope == .thisAndFollowing ? finalStart : nil,
+                    occurrenceOriginalStart: originalOccStart,
                     eventSnapshot: event
                 )
                 try await coordinator.enqueueEventMutation(
@@ -528,6 +561,12 @@ final class UglyMVPViewModel: ObservableObject {
         let effectiveScope: RecurrenceEditScope = (event.rrule != nil || event.recurringMasterID != nil)
             ? recurrenceScope
             : .all
+        let originalOccStart = selectedOccurrenceStart ?? event.recurrenceID ?? event.startDate
+        var deleteEventSnapshot = event
+        if let occStart = selectedOccurrenceStart, let occEnd = selectedOccurrenceEnd {
+            deleteEventSnapshot.startDate = occStart
+            deleteEventSnapshot.endDate = occEnd
+        }
 
         Task {
             do {
@@ -537,18 +576,18 @@ final class UglyMVPViewModel: ObservableObject {
                     expectedETag: event.eTag,
                     sendUpdates: sendUpdates,
                     recurrenceScope: effectiveScope,
-                    splitStartDate: effectiveScope == .thisAndFollowing ? event.startDate : nil,
-                    occurrenceOriginalStart: event.recurrenceID ?? event.startDate,
-                    eventSnapshot: event
+                    splitStartDate: effectiveScope == .thisAndFollowing ? originalOccStart : nil,
+                    occurrenceOriginalStart: originalOccStart,
+                    eventSnapshot: deleteEventSnapshot
                 )
                 try await coordinator.enqueueEventMutation(
                     accountID: calendar.accountID,
-                    event: event,
+                    event: deleteEventSnapshot,
                     operation: .delete,
                     payload: payload,
                     flushImmediately: true
                 )
-                statusMessage = "Delete queued/sent (sendUpdates=\(sendUpdates.rawValue))"
+                statusMessage = "Delete queued/sent (scope=\(effectiveScope.displayName), sendUpdates=\(sendUpdates.rawValue))"
                 clearEditor()
                 await reloadFromDatabase()
             } catch {
@@ -706,7 +745,7 @@ struct UglyMVPView: View {
     private var topControlsBar: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                Text("Takt 0.2 (Ugly MVP)")
+                Text("Takt 0.3 (Ugly MVP)")
                     .font(.headline)
 
                 Divider().frame(height: 18)
@@ -864,12 +903,15 @@ struct UglyMVPView: View {
                                 }
                             }
                         }
-                        HStack(spacing: 8) {
+                        HStack(spacing: 6) {
                             Text("role=\(cal.accessRole.rawValue)")
-                            Text("colorId=\(cal.colorID ?? "-")")
-                            Text("syncTokLen=\(cal.syncToken?.count ?? 0)")
+                                .lineLimit(1)
+                            Text("c=\(cal.colorID ?? "-")")
+                                .lineLimit(1)
+                            Text("tok=\(cal.syncToken?.count ?? 0)")
+                                .lineLimit(1)
                             Spacer()
-                            Button("Clear Token") {
+                            Button("Clear Tok") {
                                 vm.clearSyncToken(for: cal)
                             }
                             .controlSize(.mini)
@@ -963,15 +1005,17 @@ struct UglyMVPView: View {
                 .frame(maxWidth: .infinity)
             } else {
                 List(vm.eventItems, selection: Binding(
-                    get: { vm.selectedEventID },
+                    get: { vm.selectedItemID },
                     set: { id in
-                        if let id, let item = vm.eventItems.first(where: { $0.event.id == id }) {
-                            vm.loadEventIntoEditor(item.event)
+                        if let id, let item = vm.eventItems.first(where: { $0.id == id }) {
+                            vm.loadItemIntoEditor(item)
                         }
                     }
                 )) { item in
                     let event = item.event
                     let calTitle = vm.calendars.first(where: { $0.id == event.calendarID })?.title ?? "?"
+                    let displayStart = item.occurrenceStart ?? event.startDate
+                    let displayEnd = item.occurrenceEnd ?? event.endDate
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 4) {
                             Text(event.title.isEmpty ? "(No title)" : event.title)
@@ -981,25 +1025,20 @@ struct UglyMVPView: View {
                             if event.isDirty {
                                 Text("DIRTY").font(.caption2.monospaced()).foregroundStyle(.orange)
                             }
-                            if event.rrule != nil {
-                                Text("RECUR").font(.caption2.monospaced()).foregroundStyle(.blue)
-                            } else if event.recurringMasterID != nil && event.status != .cancelled {
+                            if item.isDetachedOverride || (event.recurringMasterID != nil && event.status != .cancelled) {
                                 Text("OVERRIDE").font(.caption2.monospaced()).foregroundStyle(.purple)
+                            } else if item.isExpandedOccurrence {
+                                Text("OCC").font(.caption2.monospaced()).foregroundStyle(.teal)
+                            } else if event.rrule != nil {
+                                Text("RECUR").font(.caption2.monospaced()).foregroundStyle(.blue)
                             }
                             Text(event.status.rawValue)
                                 .font(.caption2.monospaced())
                                 .foregroundStyle(event.status == .cancelled ? .red : .secondary)
                         }
-                        if let nextStart = item.nextOccurrenceStart, event.rrule != nil {
-                            let nextText = nextStart.formatted(date: .abbreviated, time: event.isAllDay ? .omitted : .shortened)
-                            Text("Next: \(nextText) · \(calTitle) (master: \(formatDateRange(event)))")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        } else {
-                            Text("\(formatDateRange(event)) · \(calTitle)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                        Text("\(formatDateRange(event, start: displayStart, end: displayEnd)) · \(calTitle)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         Text(
                             "master=\(event.recurringMasterID?.uuidString.prefix(8) ?? "-") " +
                                 "recID=\(event.recurrenceID.map { String(Int($0.timeIntervalSince1970)) } ?? "-") " +
@@ -1009,7 +1048,7 @@ struct UglyMVPView: View {
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
                     }
-                    .tag(event.id)
+                    .tag(item.id)
                 }
             }
         }
@@ -1029,10 +1068,19 @@ struct UglyMVPView: View {
                 }
 
                 if let selected = vm.selectedEvent {
+                    if let occStart = vm.selectedOccurrenceStart, let occEnd = vm.selectedOccurrenceEnd {
+                        HStack {
+                            Text("Occurrence")
+                            Spacer()
+                            Text(formatDateRange(selected, start: occStart, end: occEnd))
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     HStack {
-                        Text("Stored Range")
+                        Text(vm.selectedOccurrenceStart != nil ? "Series Start" : "Stored Range")
                         Spacer()
-                        Text(formatDateRange(selected))
+                        Text(formatDateRange(selected, start: selected.startDate, end: selected.endDate))
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
                     }
@@ -1129,13 +1177,15 @@ struct UglyMVPView: View {
         }
     }
 
-    private func formatDateRange(_ event: Event) -> String {
-        let tzAbbr = (TimeZone(identifier: event.timeZoneID) ?? .current).abbreviation(for: event.startDate) ?? event.timeZoneID
+    private func formatDateRange(_ event: Event, start: Date, end: Date) -> String {
         if event.isAllDay {
-            return "\(event.startDate.formatted(date: .abbreviated, time: .omitted)) (all-day)"
+            return "\(start.formatted(date: .abbreviated, time: .omitted)) (all-day)"
         }
-        let start = event.startDate.formatted(date: .abbreviated, time: .shortened)
-        let end = event.endDate.formatted(date: .omitted, time: .shortened)
-        return "\(start) – \(end) \(tzAbbr)"
+        let localTZ = TimeZone.current
+        let localAbbr = localTZ.abbreviation(for: start) ?? localTZ.identifier
+        let startText = start.formatted(date: .abbreviated, time: .shortened)
+        let endText = end.formatted(date: .omitted, time: .shortened)
+        let tzNote = event.timeZoneID != localTZ.identifier ? " [src: \(event.timeZoneID)]" : ""
+        return "\(startText) – \(endText) \(localAbbr)\(tzNote)"
     }
 }

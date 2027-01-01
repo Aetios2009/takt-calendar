@@ -25,6 +25,7 @@ public enum RecurrenceEngine {
 
         let effectiveOverrides = overrides.filter { $0.recurringMasterID == master.id }
         var occurrences: [EventOccurrence] = []
+        var matchedOverrideIDs: Set<UUID> = []
 
         var cal = TimezoneMath.calendar(for: master.timeZoneID)
         cal.firstWeekday = rule.weekStart.calendarWeekday
@@ -56,29 +57,47 @@ public enum RecurrenceEngine {
 
             // Check if a RECURRENCE-ID override exists for this slot
             if let override = matchingOverride(for: start, in: effectiveOverrides) {
-                if override.status != .cancelled {
-                    let overrideInterval = DateInterval(start: override.startDate, end: override.endDate)
-                    if overrideInterval.intersects(window) {
-                        occurrences.append(
-                            EventOccurrence(
-                                masterEvent: override,
-                                occurrenceStart: override.startDate,
-                                occurrenceEnd: override.endDate,
-                                isDetachedOverride: true
-                            )
+                matchedOverrideIDs.insert(override.id)
+                if override.status != .cancelled && intersects(
+                    start: override.startDate,
+                    end: override.endDate,
+                    window: window
+                ) {
+                    occurrences.append(
+                        EventOccurrence(
+                            masterEvent: override,
+                            occurrenceStart: override.startDate,
+                            occurrenceEnd: override.endDate,
+                            isDetachedOverride: true
                         )
-                    }
+                    )
                 }
                 continue
             }
 
-            if end > window.start && start < window.end {
+            if intersects(start: start, end: end, window: window) {
                 occurrences.append(
                     EventOccurrence(
                         masterEvent: master,
                         occurrenceStart: start,
                         occurrenceEnd: end,
                         isDetachedOverride: false
+                    )
+                )
+            }
+        }
+
+        // Include rescheduled overrides whose original occurrence slot fell outside `window`
+        // (for example, an occurrence pulled earlier from after `window.end`).
+        for override in effectiveOverrides
+        where !matchedOverrideIDs.contains(override.id) && override.status != .cancelled {
+            if intersects(start: override.startDate, end: override.endDate, window: window) {
+                occurrences.append(
+                    EventOccurrence(
+                        masterEvent: override,
+                        occurrenceStart: override.startDate,
+                        occurrenceEnd: override.endDate,
+                        isDetachedOverride: true
                     )
                 )
             }
@@ -95,13 +114,10 @@ public enum RecurrenceEngine {
         }
 
         let duration = max(0, master.endDate.timeIntervalSince(master.startDate))
-
-        if let until = rule.until {
-            return until.addingTimeInterval(duration)
-        }
+        let untilEnd = rule.until?.addingTimeInterval(duration)
 
         guard let count = rule.count else {
-            return nil
+            return untilEnd
         }
 
         var cal = TimezoneMath.calendar(for: master.timeZoneID)
@@ -113,13 +129,14 @@ public enum RecurrenceEngine {
             rule: rule,
             calendar: cal,
             timeComponents: timeComponents,
-            windowEnd: Date.distantFuture,
+            windowEnd: rule.until ?? Date.distantFuture,
             limitCount: count
         )
-        guard let lastStart = starts.prefix(count).last else {
-            return master.endDate
+        let countEnd = starts.prefix(count).last?.addingTimeInterval(duration) ?? master.endDate
+        if let untilEnd {
+            return min(untilEnd, countEnd)
         }
-        return lastStart.addingTimeInterval(duration)
+        return countEnd
     }
 
     // MARK: - Candidate Generation
@@ -353,6 +370,13 @@ public enum RecurrenceEngine {
 
     private static func isExcluded(_ date: Date, exdates: [Date]) -> Bool {
         exdates.contains { abs($0.timeIntervalSince(date)) < 1.0 }
+    }
+
+    private static func intersects(start: Date, end: Date, window: DateInterval) -> Bool {
+        if end == start {
+            return start >= window.start && start < window.end
+        }
+        return end > window.start && start < window.end
     }
 
     private static func matchingOverride(for occurrenceStart: Date, in overrides: [Event]) -> Event? {

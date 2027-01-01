@@ -195,7 +195,7 @@ struct EventStoreTests {
         #expect(titles.contains("Weekly Sync"))
         #expect(!titles.contains("Old Past Event"))
         #expect(!titles.contains("Hidden Calendar Event"))
-        #expect(upcoming.items.count == 3)
+        #expect(upcoming.items.count == 6) // 1 "test" + 1 "Mom Birthday" + 4 "Weekly Sync" (Jan 8, 15, 22, 29; Jan 1 cancelled)
 
         // 3. Search filters directly to "test"
         let searchQuery = DebugEventQuery(
@@ -228,5 +228,123 @@ struct EventStoreTests {
         )
         let newest = try await store.fetchDebugEventItems(query: newestQuery)
         #expect(newest.items.first?.event.title == "test")
+    }
+
+    @Test("Debug upcoming view expands all COUNT=5 occurrences, hides cancelled one, and skips exhausted masters")
+    func debugExpandsOccurrencesAndSkipsExhausted() async throws {
+        let (store, calID) = try await makeSeededStore(inMemory: true)
+        let tz = "America/Los_Angeles"
+        let refDate = try #require(TimezoneMath.makeDate(year: 2026, month: 12, day: 31, hour: 12, in: tz))
+        let seriesStart = try #require(TimezoneMath.makeDate(year: 2026, month: 12, day: 31, hour: 23, minute: 44, in: tz))
+        let jan1 = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 1, hour: 23, minute: 44, in: tz))
+
+        let daily5 = Event(
+            calendarID: calID,
+            remoteID: "series-5",
+            title: "offline-test-0.2",
+            startDate: seriesStart,
+            endDate: seriesStart.addingTimeInterval(1800),
+            timeZoneID: tz,
+            rrule: "FREQ=DAILY;COUNT=5"
+        )
+        let exhaustedStart = try #require(TimezoneMath.makeDate(year: 2026, month: 9, day: 11, hour: 11, minute: 30, in: tz))
+        let exhausted = Event(
+            calendarID: calID,
+            remoteID: "debate",
+            title: "Debate Club",
+            startDate: exhaustedStart,
+            endDate: exhaustedStart.addingTimeInterval(2700),
+            timeZoneID: tz,
+            rrule: "FREQ=WEEKLY;WKST=MO;UNTIL=20270115T075959Z;INTERVAL=2;BYDAY=FR"
+        )
+        let exhaustedCancel = Event(
+            calendarID: calID,
+            remoteID: "debate_20270101T193000Z",
+            title: "",
+            startDate: jan1.addingTimeInterval(-12 * 3600 - 14 * 60),
+            endDate: jan1.addingTimeInterval(-12 * 3600 - 14 * 60 + 2700),
+            timeZoneID: tz,
+            recurringMasterID: exhausted.id,
+            status: .cancelled,
+            recurrenceID: TimezoneMath.makeDate(year: 2027, month: 1, day: 1, hour: 11, minute: 30, in: tz)
+        )
+        let timecardAllDay = Event(
+            calendarID: calID,
+            remoteID: "tc-allday",
+            title: "Timecard Friday",
+            startDate: try #require(TimezoneMath.makeDate(year: 2026, month: 9, day: 11, hour: 0, in: tz)),
+            endDate: try #require(TimezoneMath.makeDate(year: 2026, month: 9, day: 12, hour: 0, in: tz)),
+            timeZoneID: tz,
+            isAllDay: true,
+            rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=FR"
+        )
+        let timecardTimed = Event(
+            calendarID: calID,
+            remoteID: "tc-timed",
+            title: "Timecard Friday",
+            startDate: try #require(TimezoneMath.makeDate(year: 2026, month: 9, day: 11, hour: 20, minute: 15, in: tz)),
+            endDate: try #require(TimezoneMath.makeDate(year: 2026, month: 9, day: 11, hour: 20, minute: 15, in: tz)),
+            timeZoneID: tz,
+            rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=FR"
+        )
+        try await store.upsertEvents([daily5, exhausted, exhaustedCancel, timecardAllDay, timecardTimed])
+
+        let query = DebugEventQuery(dateFilter: .upcoming, calendarIDs: [calID], referenceDate: refDate)
+        let before = try await store.fetchDebugEventItems(query: query)
+        #expect(before.items.filter { $0.event.title == "offline-test-0.2" }.count == 5)
+        #expect(before.items.filter { $0.event.title == "Debate Club" }.isEmpty)
+        #expect(before.items.filter { $0.event.title == "Timecard Friday" }.count == 4) // 2 masters × (Jan 1, Jan 15)
+        #expect(Set(before.items.map(\.id)).count == before.items.count) // Unique Identifiable IDs
+
+        // Delete ONLY the Dec 31 occurrence (first instance) -> 4 remaining occurrences must stay visible!
+        let cancelFirst = Event(
+            calendarID: calID,
+            remoteID: "series-5_first",
+            title: "offline-test-0.2",
+            startDate: seriesStart,
+            endDate: seriesStart.addingTimeInterval(1800),
+            timeZoneID: tz,
+            recurringMasterID: daily5.id,
+            status: .cancelled,
+            recurrenceID: seriesStart
+        )
+        try await store.upsertEvents([cancelFirst])
+
+        let after = try await store.fetchDebugEventItems(query: query)
+        let remaining = after.items.filter { $0.event.title == "offline-test-0.2" }
+        #expect(remaining.count == 4)
+        #expect(remaining.first?.occurrenceStart == jan1)
+    }
+
+    @Test("Deleting a recurring master removes its child overrides and exceptions")
+    func deletingMasterCascadesChildren() async throws {
+        let (store, calID) = try await makeSeededStore(inMemory: true)
+        let start = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 1, hour: 9, in: "UTC"))
+        let master = Event(
+            calendarID: calID,
+            remoteID: "m1",
+            title: "Series",
+            startDate: start,
+            endDate: start.addingTimeInterval(3600),
+            timeZoneID: "UTC",
+            rrule: "FREQ=DAILY;COUNT=3"
+        )
+        let child = Event(
+            calendarID: calID,
+            remoteID: "m1_child",
+            title: "Series",
+            startDate: start.addingTimeInterval(86_400),
+            endDate: start.addingTimeInterval(90_000),
+            timeZoneID: "UTC",
+            recurringMasterID: master.id,
+            status: .cancelled,
+            recurrenceID: start.addingTimeInterval(86_400)
+        )
+        try await store.upsertEvents([master, child])
+        try await store.deleteEvent(id: master.id)
+
+        #expect(try await store.fetchEvent(id: master.id) == nil)
+        #expect(try await store.fetchEvent(id: child.id) == nil)
+        #expect(try await store.countAllEvents() == 0)
     }
 }

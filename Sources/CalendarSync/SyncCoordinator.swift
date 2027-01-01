@@ -373,7 +373,17 @@ public actor SyncCoordinator {
         payload: PendingMutationPayload,
         flushImmediately: Bool = true
     ) async throws {
-        if operation == .create || operation == .update {
+        let shouldOverwriteLocalRow: Bool
+        switch operation {
+        case .create:
+            shouldOverwriteLocalRow = true
+        case .update:
+            let isRecurringMaster = event.rrule != nil && event.recurringMasterID == nil
+            shouldOverwriteLocalRow = !isRecurringMaster || payload.recurrenceScope == .all
+        case .delete:
+            shouldOverwriteLocalRow = false
+        }
+        if shouldOverwriteLocalRow {
             var dirtyEvent = event
             dirtyEvent.isDirty = true
             dirtyEvent.updatedAt = Date()

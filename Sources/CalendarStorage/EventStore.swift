@@ -47,15 +47,36 @@ public struct DebugEventQuery: Sendable, Equatable {
 }
 
 public struct DebugEventItem: Identifiable, Sendable, Equatable {
-    public var id: UUID { event.id }
+    public let id: String
     public let event: Event
     public let sortDate: Date
     public let nextOccurrenceStart: Date?
+    public let occurrenceStart: Date?
+    public let occurrenceEnd: Date?
+    public let isExpandedOccurrence: Bool
+    public let isDetachedOverride: Bool
 
-    public init(event: Event, sortDate: Date, nextOccurrenceStart: Date? = nil) {
+    public init(
+        event: Event,
+        sortDate: Date,
+        nextOccurrenceStart: Date? = nil,
+        occurrenceStart: Date? = nil,
+        occurrenceEnd: Date? = nil,
+        isExpandedOccurrence: Bool = false,
+        isDetachedOverride: Bool = false
+    ) {
+        if let occurrenceStart {
+            self.id = "\(event.id.uuidString)@\(Int64(occurrenceStart.timeIntervalSince1970))"
+        } else {
+            self.id = event.id.uuidString
+        }
         self.event = event
         self.sortDate = sortDate
         self.nextOccurrenceStart = nextOccurrenceStart
+        self.occurrenceStart = occurrenceStart
+        self.occurrenceEnd = occurrenceEnd
+        self.isExpandedOccurrence = isExpandedOccurrence
+        self.isDetachedOverride = isDetachedOverride
     }
 }
 
@@ -276,58 +297,129 @@ public final class EventStore: Sendable {
                 .fetchAll(db, sql: sql, arguments: args)
                 .compactMap { $0.toDomain() }
 
-            let overridesByMaster = Dictionary(
-                grouping: rawEvents.filter { $0.recurringMasterID != nil },
-                by: { $0.recurringMasterID }
-            )
+            // Load ALL overrides/exceptions (including cancelled or rescheduled outside the SQL date window)
+            // for every recurring master in `rawEvents` so recurrence expansion is 100% accurate.
+            let masterEvents = rawEvents.filter { $0.rrule != nil && $0.status != .cancelled }
+            var overridesByMaster: [UUID?: [Event]] = [:]
+            if !masterEvents.isEmpty {
+                let masterIDs = masterEvents.map { $0.id.uuidString }
+                let placeholders = Array(repeating: "?", count: masterIDs.count).joined(separator: ", ")
+                let allOverrides = try EventRecord
+                    .fetchAll(
+                        db,
+                        sql: "SELECT * FROM events WHERE recurring_master_id IN (\(placeholders))",
+                        arguments: StatementArguments(masterIDs)
+                    )
+                    .compactMap { $0.toDomain() }
+                overridesByMaster = Dictionary(grouping: allOverrides, by: { $0.recurringMasterID })
+            }
 
             let trimmedSearch = query.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let expansionWindow: DateInterval?
-            switch query.dateFilter {
-            case .upcoming:
-                let end = cal.date(byAdding: .year, value: 1, to: yesterdayStart)
-                    ?? yesterdayStart.addingTimeInterval(365 * 86_400)
-                expansionWindow = DateInterval(start: yesterdayStart, end: end)
-            case .thisMonth:
-                expansionWindow = monthInterval
-            case .allNewestFirst, .allOldestFirst:
-                expansionWindow = nil
+            let matchesSearch: (Event) -> Bool = { event in
+                guard !trimmedSearch.isEmpty else { return true }
+                let calTitle = calendarTitlesByID[event.calendarID] ?? ""
+                let haystack = [event.title, event.notes ?? "", event.location ?? "", calTitle]
+                    .joined(separator: " ")
+                    .lowercased()
+                return haystack.contains(trimmedSearch)
             }
 
             var items: [DebugEventItem] = []
             items.reserveCapacity(min(rawEvents.count, query.limit))
 
-            for event in rawEvents {
-                if !query.includeCancelled && event.status == .cancelled {
-                    continue
+            switch query.dateFilter {
+            case .upcoming, .thisMonth:
+                let expandStart: Date
+                let expandEnd: Date
+                let lookaheadEnd: Date
+                let perMasterCap: Int
+
+                if query.dateFilter == .upcoming {
+                    expandStart = yesterdayStart
+                    expandEnd = cal.date(byAdding: .day, value: 30, to: yesterdayStart)
+                        ?? yesterdayStart.addingTimeInterval(30 * 86_400)
+                    lookaheadEnd = cal.date(byAdding: .year, value: 1, to: yesterdayStart)
+                        ?? yesterdayStart.addingTimeInterval(365 * 86_400)
+                    perMasterCap = 14
+                } else {
+                    expandStart = monthInterval.start
+                    expandEnd = monthInterval.end
+                    lookaheadEnd = monthInterval.end
+                    perMasterCap = 62
                 }
-                if !trimmedSearch.isEmpty {
-                    let calTitle = calendarTitlesByID[event.calendarID] ?? ""
-                    let haystack = [event.title, event.notes ?? "", event.location ?? "", calTitle]
-                        .joined(separator: " ")
-                        .lowercased()
-                    if !haystack.contains(trimmedSearch) {
+                let primaryWindow = DateInterval(start: expandStart, end: expandEnd)
+                let fallbackWindow = DateInterval(start: expandStart, end: lookaheadEnd)
+
+                var emittedOverrideIDs: Set<UUID> = []
+
+                for event in rawEvents {
+                    if event.status == .cancelled {
+                        if query.includeCancelled && matchesSearch(event) {
+                            items.append(DebugEventItem(event: event, sortDate: event.startDate))
+                        }
                         continue
                     }
-                }
 
-                var nextOccurrence: Date?
-                if let window = expansionWindow, event.rrule != nil, event.status != .cancelled {
-                    let overrides = overridesByMaster[event.id] ?? []
-                    nextOccurrence = RecurrenceEngine.expand(
-                        master: event,
-                        in: window,
-                        overrides: overrides
-                    ).first?.occurrenceStart
-                    // For "This Month", skip recurring masters that have zero occurrences in the current month
-                    // (e.g., an annual birthday in another month or a weekday-excluded rule).
-                    if query.dateFilter == .thisMonth && nextOccurrence == nil {
+                    if event.rrule != nil {
+                        let overrides = overridesByMaster[event.id] ?? []
+                        var expanded = RecurrenceEngine.expand(
+                            master: event,
+                            in: primaryWindow,
+                            overrides: overrides
+                        )
+                        if expanded.isEmpty && query.dateFilter == .upcoming {
+                            // Keep future recurring series (e.g. birthdays >30 days away) discoverable
+                            // while skipping exhausted/fully-cancelled masters.
+                            if let nextOnly = RecurrenceEngine.expand(
+                                master: event,
+                                in: fallbackWindow,
+                                overrides: overrides
+                            ).first {
+                                expanded = [nextOnly]
+                            }
+                        }
+                        for occ in expanded.prefix(perMasterCap) {
+                            let targetEvent = occ.masterEvent
+                            if occ.isDetachedOverride {
+                                emittedOverrideIDs.insert(targetEvent.id)
+                            }
+                            guard matchesSearch(targetEvent) else { continue }
+                            items.append(
+                                DebugEventItem(
+                                    event: targetEvent,
+                                    sortDate: occ.occurrenceStart,
+                                    nextOccurrenceStart: occ.occurrenceStart,
+                                    occurrenceStart: occ.occurrenceStart,
+                                    occurrenceEnd: occ.occurrenceEnd,
+                                    isExpandedOccurrence: true,
+                                    isDetachedOverride: occ.isDetachedOverride
+                                )
+                            )
+                        }
                         continue
                     }
+
+                    if event.recurringMasterID != nil {
+                        // Detached overrides are normally emitted during master expansion above;
+                        // emit here only if their master wasn't in `rawEvents`.
+                        if let masterID = event.recurringMasterID,
+                           overridesByMaster[masterID] != nil || emittedOverrideIDs.contains(event.id) {
+                            continue
+                        }
+                    }
+
+                    guard matchesSearch(event) else { continue }
+                    items.append(DebugEventItem(event: event, sortDate: event.startDate))
                 }
 
-                let sortDate = nextOccurrence ?? event.startDate
-                items.append(DebugEventItem(event: event, sortDate: sortDate, nextOccurrenceStart: nextOccurrence))
+            case .allNewestFirst, .allOldestFirst:
+                for event in rawEvents {
+                    if !query.includeCancelled && event.status == .cancelled {
+                        continue
+                    }
+                    guard matchesSearch(event) else { continue }
+                    items.append(DebugEventItem(event: event, sortDate: event.startDate))
+                }
             }
 
             switch query.dateFilter {
@@ -347,7 +439,10 @@ public final class EventStore: Sendable {
 
     public func deleteEvent(id: UUID) async throws {
         try await databaseManager.dbWriter.write { db in
-            try db.execute(sql: "DELETE FROM events WHERE id = ?", arguments: [id.uuidString])
+            try db.execute(
+                sql: "DELETE FROM events WHERE id = ? OR recurring_master_id = ?",
+                arguments: [id.uuidString, id.uuidString]
+            )
         }
     }
 
@@ -649,10 +744,10 @@ public final class EventStore: Sendable {
               AND recurring_master_id IS NULL
               AND status != 'cancelled'
               AND start_timestamp < ?
-              AND end_timestamp > ?
+              AND (end_timestamp > ? OR (start_timestamp = end_timestamp AND start_timestamp >= ?))
               \(calendarFilterSQL)
         """
-        var singleArgs: StatementArguments = [endEpoch, startEpoch]
+        var singleArgs: StatementArguments = [endEpoch, startEpoch, startEpoch]
         singleArgs += StatementArguments(calendarArgs)
         let singleEvents = try EventRecord
             .fetchAll(db, sql: singleSQL, arguments: singleArgs)
@@ -677,7 +772,9 @@ public final class EventStore: Sendable {
             .fetchAll(db, sql: recurringSQL, arguments: recurringArgs)
             .compactMap { $0.toDomain() }
 
+        var loadedMasterIDs: Set<UUID> = []
         if !masters.isEmpty {
+            loadedMasterIDs = Set(masters.map(\.id))
             let masterIDs = masters.map { $0.id.uuidString }
             let placeholders = Array(repeating: "?", count: masterIDs.count).joined(separator: ", ")
             let overrideSQL = "SELECT * FROM events WHERE recurring_master_id IN (\(placeholders))"
@@ -696,6 +793,35 @@ public final class EventStore: Sendable {
                 )
                 occurrences.append(contentsOf: expanded)
             }
+        }
+
+        // 3. Orphan/rescheduled overrides intersecting `window` whose master wasn't loaded above
+        // (e.g., master's recurrence ended before `window.start`, or override was pulled in after master sync).
+        let overrideWindowSQL = """
+            SELECT * FROM events
+            WHERE recurring_master_id IS NOT NULL
+              AND status != 'cancelled'
+              AND start_timestamp < ?
+              AND (end_timestamp > ? OR (start_timestamp = end_timestamp AND start_timestamp >= ?))
+              \(calendarFilterSQL)
+        """
+        var overrideWindowArgs: StatementArguments = [endEpoch, startEpoch, startEpoch]
+        overrideWindowArgs += StatementArguments(calendarArgs)
+        let windowOverrides = try EventRecord
+            .fetchAll(db, sql: overrideWindowSQL, arguments: overrideWindowArgs)
+            .compactMap { $0.toDomain() }
+        for override in windowOverrides {
+            if let masterID = override.recurringMasterID, loadedMasterIDs.contains(masterID) {
+                continue
+            }
+            occurrences.append(
+                EventOccurrence(
+                    masterEvent: override,
+                    occurrenceStart: override.startDate,
+                    occurrenceEnd: override.endDate,
+                    isDetachedOverride: true
+                )
+            )
         }
 
         return occurrences.sorted { $0.occurrenceStart < $1.occurrenceStart }

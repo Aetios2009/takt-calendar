@@ -188,4 +188,141 @@ struct RecurrenceAndTimezoneTests {
         #expect(cal.component(.hour, from: draft.startDate) == 14)
         #expect(cal.component(.hour, from: draft.endDate) == 15)
     }
+
+    @Test("Rescheduled override pulled inside window from before start or after end is emitted once")
+    func rescheduledOverrideFromOutsideWindow() throws {
+        let tz = "UTC"
+        let jan1 = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 1, hour: 10, in: tz))
+        let jan2 = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 2, hour: 10, in: tz))
+        let jan5 = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 5, hour: 10, in: tz))
+        let jan10 = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 10, hour: 10, in: tz))
+        let movedEarlierStart = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 3, hour: 14, in: tz))
+        let movedLaterStart = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 4, hour: 16, in: tz))
+
+        let master = Event(
+            calendarID: calendarID,
+            title: "Daily Series",
+            startDate: jan1,
+            endDate: jan1.addingTimeInterval(3600),
+            timeZoneID: tz,
+            rrule: "FREQ=DAILY;COUNT=12"
+        )
+        let pulledEarlier = Event(
+            calendarID: calendarID,
+            title: "Daily (pulled from Jan 10)",
+            startDate: movedEarlierStart,
+            endDate: movedEarlierStart.addingTimeInterval(3600),
+            timeZoneID: tz,
+            recurringMasterID: master.id,
+            recurrenceID: jan10
+        )
+        let pushedLater = Event(
+            calendarID: calendarID,
+            title: "Daily (pushed from Jan 1)",
+            startDate: movedLaterStart,
+            endDate: movedLaterStart.addingTimeInterval(3600),
+            timeZoneID: tz,
+            recurringMasterID: master.id,
+            recurrenceID: jan1
+        )
+
+        let window = DateInterval(start: jan2, end: jan5)
+        let occs = RecurrenceEngine.expand(
+            master: master,
+            in: window,
+            overrides: [pulledEarlier, pushedLater]
+        )
+        #expect(occs.count == 5) // Jan 2, Jan 3 (regular + override), Jan 4 (regular + override)
+        #expect(occs.filter(\.isDetachedOverride).count == 2)
+        #expect(occs.contains(where: { $0.masterEvent.title == "Daily (pulled from Jan 10)" }))
+        #expect(occs.contains(where: { $0.masterEvent.title == "Daily (pushed from Jan 1)" }))
+    }
+
+    @Test("Biweekly INTERVAL=2 WKST=MO across DST suppresses cancelled occurrences and hides exhausted series")
+    func biweeklyDstAndCancelledExhaustion() throws {
+        let tz = "America/Los_Angeles"
+        let sep11 = try #require(TimezoneMath.makeDate(year: 2026, month: 9, day: 11, hour: 11, minute: 30, in: tz))
+        let jan1Cancelled = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 1, hour: 11, minute: 30, in: tz))
+        let winStart = try #require(TimezoneMath.makeDate(year: 2026, month: 12, day: 30, hour: 0, in: tz))
+        let winEnd = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 31, hour: 0, in: tz))
+
+        let debate = Event(
+            calendarID: calendarID,
+            title: "Debate Club",
+            startDate: sep11,
+            endDate: sep11.addingTimeInterval(2700),
+            timeZoneID: tz,
+            rrule: "FREQ=WEEKLY;WKST=MO;UNTIL=20270115T075959Z;INTERVAL=2;BYDAY=FR"
+        )
+        let cancelled = Event(
+            calendarID: calendarID,
+            title: "",
+            startDate: jan1Cancelled,
+            endDate: jan1Cancelled.addingTimeInterval(2700),
+            timeZoneID: tz,
+            recurringMasterID: debate.id,
+            status: .cancelled,
+            recurrenceID: jan1Cancelled
+        )
+
+        // Without cancellation, Jan 1 appears at 11:30 AM PST
+        let withoutCancel = RecurrenceEngine.expand(master: debate, in: DateInterval(start: winStart, end: winEnd))
+        #expect(withoutCancel.count == 1)
+        let cal = TimezoneMath.calendar(for: tz)
+        #expect(cal.component(.hour, from: withoutCancel[0].occurrenceStart) == 11)
+        #expect(cal.component(.minute, from: withoutCancel[0].occurrenceStart) == 30)
+
+        // With Jan 1 cancelled, no remaining occurrences exist before UNTIL
+        let withCancel = RecurrenceEngine.expand(
+            master: debate,
+            in: DateInterval(start: winStart, end: winEnd),
+            overrides: [cancelled]
+        )
+        #expect(withCancel.isEmpty)
+    }
+
+    @Test("computeRecurrenceEnd picks the earlier bound when both COUNT and UNTIL are present")
+    func computeRecurrenceEndUsesEarlierBound() throws {
+        let tz = "UTC"
+        let start = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 1, hour: 9, in: tz))
+        let countShorter = Event(
+            calendarID: calendarID,
+            title: "Count Shorter",
+            startDate: start,
+            endDate: start.addingTimeInterval(1800),
+            timeZoneID: tz,
+            rrule: "FREQ=DAILY;COUNT=3;UNTIL=20270130T090000Z"
+        )
+        let jan3End = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 3, hour: 9, minute: 30, in: tz))
+        #expect(RecurrenceEngine.computeRecurrenceEnd(master: countShorter) == jan3End)
+
+        let untilShorter = Event(
+            calendarID: calendarID,
+            title: "Until Shorter",
+            startDate: start,
+            endDate: start.addingTimeInterval(1800),
+            timeZoneID: tz,
+            rrule: "FREQ=DAILY;COUNT=30;UNTIL=20270104T090000Z"
+        )
+        let jan4End = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 4, hour: 9, minute: 30, in: tz))
+        #expect(RecurrenceEngine.computeRecurrenceEnd(master: untilShorter) == jan4End)
+    }
+
+    @Test("Zero-duration recurring event is included cleanly in window")
+    func zeroDurationRecurringEvent() throws {
+        let tz = "America/Los_Angeles"
+        let start = try #require(TimezoneMath.makeDate(year: 2026, month: 9, day: 11, hour: 20, minute: 15, in: tz))
+        let master = Event(
+            calendarID: calendarID,
+            title: "Timecard Friday",
+            startDate: start,
+            endDate: start,
+            timeZoneID: tz,
+            rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=FR"
+        )
+        let winStart = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 1, hour: 0, in: tz))
+        let winEnd = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 31, hour: 0, in: tz))
+        let occs = RecurrenceEngine.expand(master: master, in: DateInterval(start: winStart, end: winEnd))
+        #expect(occs.count == 3) // Jan 1, Jan 15, Jan 29
+    }
 }

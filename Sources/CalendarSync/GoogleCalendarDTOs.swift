@@ -747,11 +747,12 @@ public enum GoogleDateParser {
     public static func formatInstanceID(
         masterRemoteID: String,
         originalStart: Date,
-        isAllDay: Bool
+        isAllDay: Bool,
+        timeZoneID: String = TimeZone.current.identifier
     ) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = .gmt
+        formatter.timeZone = isAllDay ? (TimeZone(identifier: timeZoneID) ?? .current) : .gmt
         formatter.dateFormat = isAllDay ? "yyyyMMdd" : "yyyyMMdd'T'HHmmss'Z'"
         return "\(masterRemoteID)_\(formatter.string(from: originalStart))"
     }

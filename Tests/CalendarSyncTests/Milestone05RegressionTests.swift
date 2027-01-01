@@ -497,4 +497,216 @@ struct Milestone05RegressionTests {
         #expect(comps.hour == 0)
         #expect(GoogleDateParser.formatAllDayDate(allDay.startDate, timeZoneID: allDay.timeZoneID) == "2027-01-03")
     }
+
+    @Test("All-day instance ID and RRULE truncation preserve local calendar date east and west of UTC")
+    func allDayInstanceIDAndTruncationTimezones() throws {
+        // East of UTC (Europe/Berlin, CET = UTC+1): 2027-01-01 00:00 CET == 2026-12-31 23:00 UTC
+        let berlinJan1 = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 1, hour: 0, in: "Europe/Berlin"))
+        #expect(
+            GoogleDateParser.formatInstanceID(
+                masterRemoteID: "m-de",
+                originalStart: berlinJan1,
+                isAllDay: true,
+                timeZoneID: "Europe/Berlin"
+            ) == "m-de_20270101"
+        )
+        #expect(
+            GoogleSyncActor.truncateRRule(
+                "FREQ=DAILY",
+                before: berlinJan1,
+                isAllDay: true,
+                timeZoneID: "Europe/Berlin"
+            ) == "FREQ=DAILY;UNTIL=20261231"
+        )
+
+        // West of UTC (America/Los_Angeles, PST = UTC-8): 2027-01-01 00:00 PST == 2027-01-01 08:00 UTC
+        let laJan1 = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 1, hour: 0, in: "America/Los_Angeles"))
+        #expect(
+            GoogleDateParser.formatInstanceID(
+                masterRemoteID: "m-la",
+                originalStart: laJan1,
+                isAllDay: true,
+                timeZoneID: "America/Los_Angeles"
+            ) == "m-la_20270101"
+        )
+        #expect(
+            GoogleSyncActor.truncateRRule(
+                "FREQ=DAILY;COUNT=5",
+                before: laJan1,
+                isAllDay: true,
+                timeZoneID: "America/Los_Angeles"
+            ) == "FREQ=DAILY;UNTIL=20261231"
+        )
+    }
+
+    @Test("Editing a recurring master with scope=this preserves local master row and sends override patch")
+    func editSingleOccurrencePreservesMaster() async throws {
+        let testID = UUID().uuidString
+        defer { RegressionURLProtocol.unregister(id: testID) }
+
+        let patchedPaths = LockedList<String>()
+        RegressionURLProtocol.register(id: testID) { request in
+            let url = request.url!
+            patchedPaths.append("\(request.httpMethod ?? "GET") \(url.path)")
+            return makeJSONResponse(url: url, status: 200, body: """
+            {
+              "id": "master-x_20270102T090000Z",
+              "recurringEventId": "master-x",
+              "originalStartTime": { "dateTime": "2027-01-02T09:00:00Z", "timeZone": "UTC" },
+              "status": "confirmed",
+              "summary": "Renamed One Day",
+              "start": { "dateTime": "2027-01-02T09:00:00Z", "timeZone": "UTC" },
+              "end": { "dateTime": "2027-01-02T09:30:00Z", "timeZone": "UTC" },
+              "etag": "\\"etag-ov\\""
+            }
+            """)
+        }
+
+        let db = try DatabaseManager(inMemory: true)
+        let store = EventStore(databaseManager: db)
+        let account = Account(provider: .google, displayName: "ScopeTest")
+        try await store.saveAccount(account)
+        let cal = CalendarSource(accountID: account.id, remoteID: "primary", title: "Primary")
+        try await store.saveCalendar(cal)
+
+        let jan1 = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 1, hour: 9, in: "UTC"))
+        let jan2 = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 2, hour: 9, in: "UTC"))
+        let master = Event(
+            calendarID: cal.id,
+            remoteID: "master-x",
+            title: "Original Series",
+            startDate: jan1,
+            endDate: jan1.addingTimeInterval(1800),
+            timeZoneID: "UTC",
+            rrule: "FREQ=DAILY;COUNT=3",
+            eTag: "\"etag-m\""
+        )
+        try await store.upsertEvents([master])
+
+        let keychain = InMemoryKeychainStore(initialTokens: [
+            account.id: OAuthTokens(
+                accessToken: "valid",
+                refreshToken: "refresh",
+                expiresAt: Date().addingTimeInterval(3600),
+                clientConfig: regressionConfig
+            )
+        ])
+        let coordinator = SyncCoordinator(
+            eventStore: store,
+            keychainStore: keychain,
+            oauthClient: StubOAuthClient(),
+            networkMonitor: StaticNetworkPathMonitor(initialState: .online),
+            session: makeRegressionSession(testID: testID)
+        )
+
+        var editedOccurrence = master
+        editedOccurrence.title = "Renamed One Day"
+        editedOccurrence.startDate = jan2
+        editedOccurrence.endDate = jan2.addingTimeInterval(1800)
+
+        let payload = PendingMutationPayload(
+            calendarID: cal.id,
+            remoteID: master.remoteID,
+            expectedETag: master.eTag,
+            sendUpdates: .none,
+            recurrenceScope: .this,
+            occurrenceOriginalStart: jan2,
+            eventSnapshot: editedOccurrence
+        )
+        try await coordinator.enqueueEventMutation(
+            accountID: account.id,
+            event: editedOccurrence,
+            operation: .update,
+            payload: payload,
+            flushImmediately: true
+        )
+
+        let storedMaster = try #require(await store.fetchEvent(id: master.id))
+        #expect(storedMaster.title == "Original Series")
+        #expect(storedMaster.startDate == jan1)
+        #expect(storedMaster.isDirty == false)
+
+        let storedOverride = try #require(await store.fetchEvent(calendarID: cal.id, remoteID: "master-x_20270102T090000Z"))
+        #expect(storedOverride.title == "Renamed One Day")
+        #expect(storedOverride.recurringMasterID == master.id)
+        #expect(patchedPaths.values.contains(where: { $0.contains("PATCH") && $0.contains("master-x_20270102T090000Z") }))
+    }
+
+    @Test("Deleting with scope=all from a detached override deletes the master and child rows")
+    func deleteAllFromOverrideDeletesMaster() async throws {
+        let testID = UUID().uuidString
+        defer { RegressionURLProtocol.unregister(id: testID) }
+
+        let deletedPaths = LockedList<String>()
+        RegressionURLProtocol.register(id: testID) { request in
+            let url = request.url!
+            deletedPaths.append("\(request.httpMethod ?? "GET") \(url.path)")
+            return makeJSONResponse(url: url, status: 204, body: "")
+        }
+
+        let db = try DatabaseManager(inMemory: true)
+        let store = EventStore(databaseManager: db)
+        let account = Account(provider: .google, displayName: "DeleteAllTest")
+        try await store.saveAccount(account)
+        let cal = CalendarSource(accountID: account.id, remoteID: "primary", title: "Primary")
+        try await store.saveCalendar(cal)
+
+        let jan1 = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 1, hour: 9, in: "UTC"))
+        let jan2 = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 2, hour: 9, in: "UTC"))
+        let master = Event(
+            calendarID: cal.id,
+            remoteID: "master-del",
+            title: "Series",
+            startDate: jan1,
+            endDate: jan1.addingTimeInterval(1800),
+            timeZoneID: "UTC",
+            rrule: "FREQ=DAILY;COUNT=3",
+            eTag: "\"etag-m\""
+        )
+        let override = Event(
+            calendarID: cal.id,
+            remoteID: "master-del_20270102T090000Z",
+            title: "Series (Moved)",
+            startDate: jan2,
+            endDate: jan2.addingTimeInterval(1800),
+            timeZoneID: "UTC",
+            recurringMasterID: master.id,
+            recurrenceID: jan2
+        )
+        try await store.upsertEvents([master, override])
+
+        let keychain = InMemoryKeychainStore(initialTokens: [
+            account.id: OAuthTokens(
+                accessToken: "valid",
+                refreshToken: "refresh",
+                expiresAt: Date().addingTimeInterval(3600),
+                clientConfig: regressionConfig
+            )
+        ])
+        let coordinator = SyncCoordinator(
+            eventStore: store,
+            keychainStore: keychain,
+            oauthClient: StubOAuthClient(),
+            networkMonitor: StaticNetworkPathMonitor(initialState: .online),
+            session: makeRegressionSession(testID: testID)
+        )
+        let payload = PendingMutationPayload(
+            calendarID: cal.id,
+            remoteID: override.remoteID,
+            sendUpdates: .none,
+            recurrenceScope: .all,
+            eventSnapshot: override
+        )
+        try await coordinator.enqueueEventMutation(
+            accountID: account.id,
+            event: override,
+            operation: .delete,
+            payload: payload,
+            flushImmediately: true
+        )
+
+        #expect(deletedPaths.values.contains(where: { $0.contains("DELETE") && $0.hasSuffix("/events/master-del") }))
+        #expect(try await store.fetchEvent(id: master.id) == nil)
+        #expect(try await store.fetchEvent(id: override.id) == nil)
+    }
 }
