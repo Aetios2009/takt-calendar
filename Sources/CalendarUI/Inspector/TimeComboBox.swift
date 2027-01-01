@@ -26,9 +26,9 @@ public enum TaktTimeParser {
         biasPMForBareHour: Bool = true
     ) -> TaktParsedTime? {
         let input = rawInput
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .components(separatedBy: .whitespacesAndNewlines)
+            .joined()
             .lowercased()
-            .replacingOccurrences(of: " ", with: "")
         guard !input.isEmpty else { return nil }
 
         // Keywords
@@ -39,19 +39,39 @@ public enum TaktTimeParser {
             return TaktParsedTime(hour: 0, minute: 0)
         }
 
-        // Relative delta for end-time input (`+30m`, `+1h`, `+90`)
+        // Relative delta for end-time input (`+30m`, `+1h`, `+1.5h`, `+90`)
         if input.hasPrefix("+"), let startMinutes = referenceStartMinutes {
             let body = String(input.dropFirst())
             var deltaMinutes: Int?
-            if body.hasSuffix("h"), let hours = Double(body.dropLast()), hours > 0 {
-                deltaMinutes = Int((hours * 60.0).rounded())
-            } else if body.hasSuffix("m"), let mins = Int(body.dropLast()), mins > 0 {
-                deltaMinutes = mins
-            } else if let mins = Int(body), mins > 0 {
+            if body.hasSuffix("h") {
+                let hourStr = String(body.dropLast())
+                if !hourStr.isEmpty,
+                   hourStr.first?.isNumber == true,
+                   hourStr.allSatisfy({ $0.isNumber || $0 == "." }),
+                   let hours = Double(hourStr),
+                   hours.isFinite,
+                   hours > 0,
+                   hours <= 24 * 365 {
+                    deltaMinutes = Int((hours * 60.0).rounded())
+                }
+            } else if body.hasSuffix("m") {
+                let minStr = String(body.dropLast())
+                if !minStr.isEmpty,
+                   minStr.allSatisfy(\.isNumber),
+                   let mins = Int(minStr),
+                   mins > 0 {
+                    deltaMinutes = mins
+                }
+            } else if !body.isEmpty,
+                      body.allSatisfy(\.isNumber),
+                      let mins = Int(body),
+                      mins > 0 {
                 deltaMinutes = mins
             }
             if let deltaMinutes {
-                let total = (startMinutes + deltaMinutes) % 1440
+                let wrappedStart = ((startMinutes % 1440) + 1440) % 1440
+                let wrappedDelta = deltaMinutes % 1440
+                let total = (wrappedStart + wrappedDelta) % 1440
                 return TaktParsedTime(hour: total / 60, minute: total % 60)
             }
             return nil
@@ -76,13 +96,20 @@ public enum TaktTimeParser {
 
         guard !digitsPart.isEmpty else { return nil }
 
-        let normalized = digitsPart.replacingOccurrences(of: ".", with: ":")
+        let hasColon = digitsPart.contains(":")
+        let hasDot = digitsPart.contains(".")
+        guard !(hasColon && hasDot) else { return nil }
+
         let rawHour: Int
         let rawMinute: Int
 
-        if normalized.contains(":") {
-            let parts = normalized.split(separator: ":", omittingEmptySubsequences: false)
+        if hasColon {
+            let parts = digitsPart.split(separator: ":", omittingEmptySubsequences: false)
             guard parts.count == 2,
+                  !parts[0].isEmpty,
+                  parts[1].count == 2,
+                  parts[0].allSatisfy(\.isNumber),
+                  parts[1].allSatisfy(\.isNumber),
                   let h = Int(parts[0]),
                   let m = Int(parts[1]),
                   (0...59).contains(m) else {
@@ -90,22 +117,45 @@ public enum TaktTimeParser {
             }
             rawHour = h
             rawMinute = m
+        } else if hasDot {
+            let parts = digitsPart.split(separator: ".", omittingEmptySubsequences: false)
+            guard parts.count == 2,
+                  !parts[0].isEmpty,
+                  !parts[1].isEmpty,
+                  parts[0].allSatisfy(\.isNumber),
+                  parts[1].allSatisfy(\.isNumber),
+                  let h = Int(parts[0]) else {
+                return nil
+            }
+            if parts[1].count == 2 {
+                // Clock format (`2.30p`, `9.05`, `14.30`)
+                guard let m = Int(parts[1]), (0...59).contains(m) else { return nil }
+                rawHour = h
+                rawMinute = m
+            } else if parts[1].count == 1 {
+                // Decimal hours (`9.5` -> `09:30`, `1.5p` -> `13:30`)
+                guard let tenths = Int(parts[1]) else { return nil }
+                rawHour = h
+                rawMinute = tenths * 6
+            } else {
+                return nil
+            }
         } else {
-            guard normalized.allSatisfy(\.isNumber) else { return nil }
-            switch normalized.count {
+            guard digitsPart.allSatisfy(\.isNumber) else { return nil }
+            switch digitsPart.count {
             case 1, 2:
-                guard let h = Int(normalized) else { return nil }
+                guard let h = Int(digitsPart) else { return nil }
                 rawHour = h
                 rawMinute = 0
             case 3:
-                let hStr = String(normalized.prefix(1))
-                let mStr = String(normalized.suffix(2))
+                let hStr = String(digitsPart.prefix(1))
+                let mStr = String(digitsPart.suffix(2))
                 guard let h = Int(hStr), let m = Int(mStr), (0...59).contains(m) else { return nil }
                 rawHour = h
                 rawMinute = m
             case 4:
-                let hStr = String(normalized.prefix(2))
-                let mStr = String(normalized.suffix(2))
+                let hStr = String(digitsPart.prefix(2))
+                let mStr = String(digitsPart.suffix(2))
                 guard let h = Int(hStr), let m = Int(mStr), (0...59).contains(m) else { return nil }
                 rawHour = h
                 rawMinute = m
@@ -146,8 +196,9 @@ public enum TaktTimeParser {
 
         // Bare start-time heuristic (`1...6` bias PM only when enabled and no leading zero)
         if biasPMForBareHour,
-           !normalized.contains(":"),
-           normalized.count == 1,
+           !hasColon,
+           !hasDot,
+           digitsPart.count == 1,
            (1...6).contains(hour) {
             hour += 12
         }
