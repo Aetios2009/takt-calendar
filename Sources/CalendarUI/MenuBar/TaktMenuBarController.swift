@@ -1,0 +1,285 @@
+import AppKit
+import CalendarCore
+import SwiftUI
+
+/// AppKit `NSStatusItem` + `NSPopover` controller for Takt's lightweight Menu Bar companion.
+///
+/// Design rules (`MENU_BAR_AND_NOTIFICATIONS.md` §1, `LIFECYCLE_AND_OPERATIONS.md` §1.2):
+/// - Uses a `14 × 14 pt` template glyph (`MenuBarIcon` image asset if present, SF Symbol `calendar` fallback).
+/// - Refreshes on a low-power 30-second minute-boundary timer (plus immediately on system wake).
+/// - Enforces the zombie-state guard so Dock icon and Menu Bar icon cannot both be hidden.
+@MainActor
+public final class TaktMenuBarController: NSObject {
+    public let state: CalendarAppState
+    public weak var actionDelegate: (any CalendarUIActionDelegate)?
+
+    private let onOpenMainWindow: (() -> Void)?
+    private let onOpenSettings: (() -> Void)?
+    private let onQuit: (() -> Void)?
+    private let onPopoverDidOpen: (() -> Void)?
+    private let onSelectEvent: ((EventOccurrence) -> Void)?
+
+    private var statusItem: NSStatusItem?
+    private var popover: NSPopover?
+    private var hostingController: NSHostingController<TaktMenuBarPopoverView>?
+    private var refreshTimer: Timer?
+    private var wakeObserver: (any NSObjectProtocol)?
+
+    public private(set) var isRunning = false
+
+    public init(
+        state: CalendarAppState,
+        actionDelegate: (any CalendarUIActionDelegate)? = nil,
+        onOpenMainWindow: (() -> Void)? = nil,
+        onOpenSettings: (() -> Void)? = nil,
+        onQuit: (() -> Void)? = nil,
+        onPopoverDidOpen: (() -> Void)? = nil,
+        onSelectEvent: ((EventOccurrence) -> Void)? = nil
+    ) {
+        self.state = state
+        self.actionDelegate = actionDelegate
+        self.onOpenMainWindow = onOpenMainWindow
+        self.onOpenSettings = onOpenSettings
+        self.onQuit = onQuit
+        self.onPopoverDidOpen = onPopoverDidOpen
+        self.onSelectEvent = onSelectEvent
+        super.init()
+    }
+
+    // MARK: - Lifecycle
+
+    public func start() {
+        guard !isRunning else {
+            refresh()
+            return
+        }
+        isRunning = true
+        syncStatusItemVisibility()
+        refresh()
+        scheduleNextTick()
+        installWakeObserver()
+    }
+
+    public func stop() {
+        isRunning = false
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+            self.wakeObserver = nil
+        }
+        closePopover()
+        removeStatusItem()
+    }
+
+    /// Refreshes the status item visibility, template icon, countdown title, and open popover content.
+    public func refresh(now: Date = Date()) {
+        syncStatusItemVisibility()
+        guard let button = statusItem?.button else { return }
+
+        let content = TaktMenuBarFormatter.statusItemContent(
+            occurrences: state.occurrences,
+            now: now,
+            mode: state.preferences.menuBarTitleMode,
+            visibleCalendarIDs: state.visibleCalendarIDs
+        )
+
+        button.image = Self.makeTemplateIcon()
+        button.imagePosition = content.title == nil ? .imageOnly : .imageLeading
+        button.toolTip = content.accessibilityLabel
+        button.setAccessibilityLabel(content.accessibilityLabel)
+
+        if let title = content.title {
+            let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.menuBarFont(ofSize: 0).pointSize, weight: .regular)
+            button.attributedTitle = NSAttributedString(
+                string: " \(title)",
+                attributes: [
+                    .font: font,
+                    .foregroundColor: NSColor.labelColor
+                ]
+            )
+        } else {
+            button.title = ""
+            button.attributedTitle = NSAttributedString(string: "")
+        }
+
+        if popover?.isShown == true {
+            hostingController?.rootView = makePopoverView(now: now)
+        }
+    }
+
+    /// Applies `NSApplication.ActivationPolicy` per `DockMenuBarMode` while guarding against
+    /// hiding both the Dock icon and Menu Bar icon when all windows are closed.
+    public func applyDockPolicy(hasVisibleWindows: Bool) {
+        let desired = Self.resolvedActivationPolicy(
+            dockMenuBarMode: state.preferences.dockMenuBarMode,
+            showMenuBarIcon: state.preferences.showMenuBarIcon,
+            hasVisibleWindows: hasVisibleWindows
+        )
+        if NSApp.activationPolicy() != desired {
+            NSApp.setActivationPolicy(desired)
+        }
+    }
+
+    public static func resolvedActivationPolicy(
+        dockMenuBarMode: DockMenuBarMode,
+        showMenuBarIcon: Bool,
+        hasVisibleWindows: Bool
+    ) -> NSApplication.ActivationPolicy {
+        guard showMenuBarIcon else { return .regular }
+        if dockMenuBarMode == .hideDockWhenWindowClosed && !hasVisibleWindows {
+            return .accessory
+        }
+        return .regular
+    }
+
+    // MARK: - Popover Controls
+
+    public func togglePopover() {
+        if popover?.isShown == true {
+            closePopover()
+        } else {
+            openPopover()
+        }
+    }
+
+    public func openPopover(now: Date = Date()) {
+        guard let button = statusItem?.button else { return }
+        let popover = ensurePopover(now: now)
+        hostingController?.rootView = makePopoverView(now: now)
+        onPopoverDidOpen?()
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
+    }
+
+    public func closePopover() {
+        popover?.performClose(nil)
+    }
+
+    @objc private func handleStatusItemClick(_ sender: Any?) {
+        togglePopover()
+    }
+
+    // MARK: - Private Helpers
+
+    private func syncStatusItemVisibility() {
+        if state.preferences.showMenuBarIcon {
+            if statusItem == nil {
+                let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+                item.button?.target = self
+                item.button?.action = #selector(handleStatusItemClick(_:))
+                item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+                item.button?.image = Self.makeTemplateIcon()
+                statusItem = item
+            }
+        } else {
+            closePopover()
+            removeStatusItem()
+        }
+    }
+
+    private func removeStatusItem() {
+        if let statusItem {
+            NSStatusBar.system.removeStatusItem(statusItem)
+            self.statusItem = nil
+        }
+    }
+
+    private func ensurePopover(now: Date) -> NSPopover {
+        if let popover { return popover }
+        let host = NSHostingController(rootView: makePopoverView(now: now))
+        hostingController = host
+
+        let newPopover = NSPopover()
+        newPopover.behavior = .transient
+        newPopover.animates = true
+        newPopover.contentSize = NSSize(width: TaktMetrics.menuBarPopoverWidth, height: 320)
+        newPopover.contentViewController = host
+        popover = newPopover
+        return newPopover
+    }
+
+    private func makePopoverView(now: Date) -> TaktMenuBarPopoverView {
+        TaktMenuBarPopoverView(
+            state: state,
+            now: now,
+            onOpenMainWindow: { [weak self] in
+                self?.closePopover()
+                if let onOpenMainWindow = self?.onOpenMainWindow {
+                    onOpenMainWindow()
+                } else {
+                    self?.actionDelegate?.openMainWindow()
+                }
+            },
+            onOpenSettings: { [weak self] in
+                self?.closePopover()
+                if let onOpenSettings = self?.onOpenSettings {
+                    onOpenSettings()
+                } else {
+                    self?.actionDelegate?.openSettings(tab: .general)
+                }
+            },
+            onQuit: { [weak self] in
+                self?.closePopover()
+                if let onQuit = self?.onQuit {
+                    onQuit()
+                } else {
+                    self?.actionDelegate?.quitApp()
+                }
+            },
+            onSelectEvent: { [weak self] occurrence in
+                self?.closePopover()
+                self?.onSelectEvent?(occurrence)
+            }
+        )
+    }
+
+    private func scheduleNextTick() {
+        refreshTimer?.invalidate()
+        guard isRunning else { return }
+
+        let delay = TaktMenuBarFormatter.nextTickDelay(now: Date())
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isRunning else { return }
+                self.refresh(now: Date())
+                self.scheduleNextTick()
+            }
+        }
+        timer.tolerance = 2.0
+        RunLoop.main.add(timer, forMode: .common)
+        refreshTimer = timer
+    }
+
+    private func installWakeObserver() {
+        guard wakeObserver == nil else { return }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isRunning else { return }
+                self.refresh(now: Date())
+                self.scheduleNextTick()
+            }
+        }
+    }
+
+    /// Loads the `14 × 14 pt` template glyph from the Asset Catalog (`MenuBarIcon`), falling back to SF Symbol `calendar`.
+    public static func makeTemplateIcon() -> NSImage? {
+        let size = NSSize(width: TaktMetrics.menuBarGlyphSize, height: TaktMetrics.menuBarGlyphSize)
+        if let named = NSImage(named: NSImage.Name("MenuBarIcon")) {
+            named.size = size
+            named.isTemplate = true
+            return named
+        }
+        if let symbol = NSImage(systemSymbolName: "calendar", accessibilityDescription: "Takt") {
+            let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+            let configured = symbol.withSymbolConfiguration(config) ?? symbol
+            configured.isTemplate = true
+            return configured
+        }
+        return nil
+    }
+}
