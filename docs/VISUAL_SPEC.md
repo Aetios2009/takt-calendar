@@ -258,7 +258,7 @@ For 1:1 parity with Notion Calendar's native neutral palette:
 
 ### 12.2 Curated Theme Presets (Selectable in `Settings → Appearance`, No Custom Hex Builder)
 
-| Token | **Horin** *(Default)* | **Horin Light** | **Catppuccin** *(Mocha)* | **Gruvbox** *(Dark)* | **Nord** | **Rosé Pine** | **Solarized** *(Dark)* | **Tokyo Night** |
+| Token | **Takt Dark** *(Default)* | **Takt Light** | **Catppuccin** *(Mocha)* | **Gruvbox** *(Dark)* | **Nord** | **Rosé Pine** | **Solarized** *(Dark)* | **Tokyo Night** |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `bg.canvas` | `#161616` | `#FFFFFF` | `#1E1E2E` | `#1D2021` | `#2E3440` | `#191724` | `#002B36` | `#1A1B26` |
 | `bg.sidebar` | `#111111` | `#F5F5F7` | `#181825` | `#18191A` | `#272C36` | `#1F1D2E` | `#073642` | `#16161E` |
@@ -283,8 +283,8 @@ For 1:1 parity with Notion Calendar's native neutral palette:
 
 | Theme | Blue | Purple | Green | Amber | Red | Teal |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Horin** | `#5B82C4` | `#8970B8` | `#56996A` | `#B87D4B` | `#C25D5D` | `#569B99` |
-| **Horin Light** | `#2B6CB0` | `#6B46C1` | `#2F855A` | `#C05621` | `#C53030` | `#2C7A7B` |
+| **Takt Dark** | `#5B82C4` | `#8970B8` | `#56996A` | `#B87D4B` | `#C25D5D` | `#569B99` |
+| **Takt Light** | `#2B6CB0` | `#6B46C1` | `#2F855A` | `#C05621` | `#C53030` | `#2C7A7B` |
 | **Catppuccin** | `#89B4FA` | `#CBA6F7` | `#A6E3A1` | `#FAB387` | `#F38BA8` | `#94E2D5` |
 | **Gruvbox** | `#83A598` | `#D3869B` | `#B8BB26` | `#FE8019` | `#FB4934` | `#8EC07C` |
 | **Nord** | `#81A1C1` | `#B48EAD` | `#A3BE8C` | `#D08770` | `#BF616A` | `#88C0D0` |

@@ -9,9 +9,10 @@ Features intentionally deferred from the MVP to keep the initial release fast, m
 - **Inline Event Search (`/` or `Cmd+F`):** Expandable search field in the Top Bar backed by SQLite `events_fts` across years of history.
 - **Global Menu Bar Hotkey:** User-configurable global shortcut (e.g., `Ctrl+Opt+C`) to toggle the Menu Bar Popover from anywhere.
 
-## 2. Menu Bar & Notifications
+## 2. Menu Bar, Dock & Notifications
 - **Menu Bar Popover Actions:** One-click **Join Meeting** button for events with Zoom/Meet/Teams/FaceTime links, plus an optional single-line **Quick-Add** input.
 - **Actionable Local Notifications (`UNUserNotificationCenter`):** Meeting alerts with **Join Meeting**, **Snooze (5m / 10m)**, and **Open in Calendar** actions, smart deduplication on background sync, and opt-in `timeSensitive` interruption level.
+- **Dynamic Live-Date Dock Icon (Opt-In):** Optional preference in `Settings → General` to dynamically render the current day number inside the Dock icon tile (via `NSApp.applicationIconImage` updated at midnight/wake), while keeping the static Anodized Grid vector mark as the clean default.
 
 ## 3. Additional Calendar & Task Providers
 - **Apple `EventKit` Integration (`EventKitSyncActor`):** Native macOS Calendar & Reminders read/write (`EKEventStore` + `EKEventStoreChanged` observation + optional Reminders toggle). Works locally via Xcode/SPM without a $99 Apple Developer Program membership; only iCloud App Store distribution requires a paid account.
