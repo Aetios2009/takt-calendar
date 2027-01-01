@@ -21,6 +21,7 @@ Takt pairs a 60Hz AppKit/SwiftUI planning grid with a lightweight native menu ba
 brew tap Aetios2009/tap
 brew install --cask --no-quarantine takt
 ```
+> On Homebrew 7.0+, run `brew trust --cask aetios2009/tap/takt` once if prompted about third-party taps.
 
 ### Direct Download (GitHub Releases)
 Download the latest `.dmg` or `.zip` from [GitHub Releases](https://github.com/Aetios2009/takt-calendar/releases/latest).
