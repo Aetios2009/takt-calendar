@@ -54,4 +54,5 @@ open Calendar.xcodeproj
 - [Sync & External Integrations](docs/SYNC_AND_INTEGRATIONS.md)
 - [Security, Privacy & Permissions](docs/SECURITY_AND_PRIVACY.md)
 - [Build, CI/CD & Distribution ($0 Open-Source Pipeline)](docs/BUILD_CI_AND_DISTRIBUTION.md)
+- [macOS App Lifecycle, Background Sync & Operations](docs/LIFECYCLE_AND_OPERATIONS.md)
 - [Testing & Quality Strategy](docs/TESTING_STRATEGY.md)
