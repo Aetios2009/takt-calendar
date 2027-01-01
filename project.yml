@@ -1,0 +1,41 @@
+name: Calendar
+options:
+  bundleIdPrefix: com.aetios2009
+  deploymentTarget:
+    macOS: "14.0"
+  xcodeVersion: "16.0"
+
+packages:
+  CalendarKit:
+    path: .
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    CODE_SIGN_IDENTITY: "-"
+    ENABLE_HARDENED_RUNTIME: NO
+
+targets:
+  CalendarApp:
+    type: application
+    platform: macOS
+    sources:
+      - path: App
+    info:
+      path: App/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.aetios2009.calendar
+        PRODUCT_NAME: Calendar
+        INFOPLIST_FILE: App/Info.plist
+        MACOSX_DEPLOYMENT_TARGET: "14.0"
+    dependencies:
+      - package: CalendarKit
+        product: CalendarCore
+      - package: CalendarKit
+        product: CalendarStorage
+      - package: CalendarKit
+        product: CalendarSync
+      - package: CalendarKit
+        product: CalendarUI
