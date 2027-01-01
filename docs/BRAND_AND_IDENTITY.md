@@ -14,7 +14,9 @@
     - **App Bundle:** `Takt.app`
     - **Bundle Identifier:** `com.aetios2009.takt`
     - **Homebrew Cask:** `brew install --cask takt`
-    - **GitHub Repository:** `Aetios2009/takt` *(recommended rename from `Aetios2009/calendar`)*
+    - **GitHub Repository:** [`Aetios2009/takt-calendar`](https://github.com/Aetios2009/takt-calendar)
+    - **Local Workspace Folder:** `takt-calendar/`
+    - **License:** [MIT License](../LICENSE)
 
 ---
 
@@ -98,10 +100,9 @@ The default dark and light palettes in [`VISUAL_SPEC.md`](./VISUAL_SPEC.md) are 
 
 ---
 
-## 7. Deferred Code/Build Updates (For Implementation Phase)
+## 7. Deferred Implementation Milestones (Not Built Yet)
 
-When moving from design to code/build updates:
-1. Update `project.yml` (`name: Takt`, `PRODUCT_NAME: Takt`, `PRODUCT_BUNDLE_IDENTIFIER: com.aetios2009.takt`).
-2. Generate `AppIcon` Asset Catalog / `.icns` directly from `assets/icon.svg` and load `assets/menubar-icon.svg` as a template `NSImage`.
-3. Update `Settings → Appearance` theme enum labels to `Takt Dark` and `Takt Light`.
-4. Rename the GitHub repository slug from `Aetios2009/calendar` to `Aetios2009/takt` and update the Homebrew tap cask (`takt.rb`).
+Tracked in [`ROADMAP.md`](./ROADMAP.md) for the coding & distribution phases:
+1. **Milestone 1 (Core UI):** Export `assets/icon.svg` into an Xcode `AppIcon` Asset Catalog supporting macOS Dark, Light, and Tinted icon modes; load `assets/menubar-icon.svg` as a template `NSImage`; update `Settings → Appearance` theme names to `Takt Dark` and `Takt Light`.
+2. **Code/Build Config Alignment:** Update `project.yml` (`name: Takt`, `PRODUCT_NAME: Takt`, `PRODUCT_BUNDLE_IDENTIFIER: com.aetios2009.takt`) and `.github/workflows/` app bundle names (`Takt.app`).
+3. **Milestone 4 (Distribution):** Capture and add a single full-resolution `Takt Dark` screenshot to `README.md`, publish `release.yml` builds, and ship the `takt` Homebrew cask.

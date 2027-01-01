@@ -18,7 +18,7 @@ This roadmap breaks the project into incremental, shippable milestones. Each mil
 - **Storage & Core:** `Event`, `Calendar`, `Account` models, `RRULE` expansion, and local `.ics` import/export.
 - **Direct Google Calendar REST API (`GoogleSyncActor`):** Multi-account OAuth2 PKCE flow + macOS Keychain token storage, incremental `syncToken` sync, offline `pending_mutations` queue, native Google Meet links, Focus Time, Working Locations, and Google event color palettes.
 - **AppKit Time Grid (`TimeGridView`):** 120Hz `NSScrollView` Day/Week/9-Day/Month/Agenda views, all-day header, current-time hairline, overlapping event column layout, drag-to-create/move/resize.
-- **SwiftUI Chrome:** Welcome screen, collapsible left sidebar (mini-month + calendar visibility toggles), and hybrid right-side event inspector + floating popover.
+- **SwiftUI Chrome & Brand Assets:** Welcome screen, collapsible left sidebar (mini-month + calendar visibility toggles), hybrid right-side event inspector + floating popover, `AppIcon` Asset Catalog exported from `assets/icon.svg` (supporting macOS Dark/Light/Tinted icon modes), and `assets/menubar-icon.svg` template glyph.
 - **Menu Bar MVP & Settings:** Read-only `NSStatusItem` upcoming-events popover and 3-tab Settings window (`General`, `Accounts`, `Shortcuts`).
 
 ## Milestone 2 — "Swiss-Watch" Craft, Search & Keyboard Ergonomics
@@ -33,4 +33,4 @@ This roadmap breaks the project into incremental, shippable milestones. Each mil
 - **Notion Integration (`NotionSyncActor`):** Attach Notion pages to events + optional SQLite-cached Notion database sync (3 req/s token-bucket rate-limited).
 
 ## Milestone 4 — Public Distribution & Auto-Updates
-- **Distribution Pipeline:** `release.yml` GitHub Releases (`.zip`/`.dmg` + ad-hoc signing), `Aetios2009/homebrew-tap` Cask formula, and optional Sparkle EdDSA auto-updates.
+- **Distribution Pipeline:** `release.yml` GitHub Releases (`.zip`/`.dmg` + ad-hoc signing), `Aetios2009/homebrew-tap` Cask formula (`takt`), a clean `Takt Dark` hero screenshot in `README.md`, and optional Sparkle EdDSA auto-updates.

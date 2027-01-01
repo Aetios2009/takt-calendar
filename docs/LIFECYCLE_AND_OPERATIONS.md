@@ -51,7 +51,7 @@ Because releases are ad-hoc signed (`CODE_SIGN_IDENTITY: "-"`, no paid Developer
 2. **Ad-hoc `CDHash` rotation on upgrades:** Upgrading via `brew upgrade` or GitHub Releases replaces the `.app` with a new ad-hoc `CDHash`. macOS may notify the user (*"Login Item Added"*) or transition `status` to `.requiresApproval`.
    - When `status == .requiresApproval`, display an inline status badge (*"Requires approval in System Settings"*) and a button calling `SMAppService.openSystemSettingsLoginItems()`.
 3. **Invalid Bundle Location Guard:**
-   - Check `Bundle.main.bundleURL`: if running as a bare CLI binary (`swift run`, where `status == .notFound`) or from a read-only DMG volume / `~/Downloads`, disable or warn before registering (*"Move Calendar.app to /Applications for reliable Launch at Login"*).
+   - Check `Bundle.main.bundleURL`: if running as a bare CLI binary (`swift run`, where `status == .notFound`) or from a read-only DMG volume / `~/Downloads`, disable or warn before registering (*"Move Takt.app to /Applications for reliable Launch at Login"*).
 4. **Startup Window Behavior When Enabled:**
    - If the user explicitly enabled Launch at Login, add a simple companion option: **Open Main Window on Launch** *(Default)* vs. **Start Minimized to Menu Bar** (detected via launch-at-login heuristic or dedicated preference; if onboarding has 0 accounts/calendars, always show the Welcome Screen).
 
@@ -131,8 +131,8 @@ Consistent with [SECURITY_AND_PRIVACY.md](./SECURITY_AND_PRIVACY.md), diagnostic
 
 ### 5.1 Dual Logging Strategy
 Why `os.Logger` alone isn't enough: `OSLogStore(scope: .currentProcessIdentifier)` loses logs across crashes or restarts—meaning sleep/wake, startup, and ad-hoc upgrade issues vanish when the user reopens the app.
-- **Live System Console:** `os.Logger` (`subsystem: "com.aetios2009.calendar"`, categories: `lifecycle`, `sync`, `oauth`, `storage`, `notifications`, `ui`) using `.private` privacy annotations for any dynamic identifiers.
-- **Local Rolling File Logger (`~/Library/Logs/Calendar/`):**
+- **Live System Console:** `os.Logger` (`subsystem: "com.aetios2009.takt"`, categories: `lifecycle`, `sync`, `oauth`, `storage`, `notifications`, `ui`) using `.private` privacy annotations for any dynamic identifiers.
+- **Local Rolling File Logger (`~/Library/Logs/Takt/`):**
   - Asynchronous serial logger writing structured plain-text lines to rotating files: **5 files × 1 MB max = 5 MB total cap**.
 
 ### 5.2 Strict Redaction Rules (Safe by Construction)

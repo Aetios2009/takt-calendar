@@ -21,7 +21,7 @@ This project is designed so heavy builds, tests, packaging, and releases run on 
    - Runs SwiftLint / SwiftFormat checks.
 2. **`release.yml` (On Git Tag `v*.*.*`):**
    - Builds universal/arm64 `Release` `.app` bundle.
-   - Applies free ad-hoc signing: `codesign --force --deep --sign - Calendar.app`.
+   - Applies free ad-hoc signing: `codesign --force --deep --sign - Takt.app`.
    - Packages `.zip` and `.dmg` archives with SHA-256 checksums.
    - Creates a **GitHub Release** with auto-generated release notes.
    - Opens a PR or pushes an updated Cask formula to `Aetios2009/homebrew-tap`.
@@ -33,9 +33,9 @@ This project is designed so heavy builds, tests, packaging, and releases run on 
 - **Homebrew Cask Tap (`Aetios2009/homebrew-tap`):**
   ```bash
   brew tap Aetios2009/tap
-  brew install --cask --no-quarantine <app-name>
+  brew install --cask --no-quarantine takt
   ```
 - **Direct GitHub Release Download:**
   - Since ad-hoc signed apps are not notarized by Apple, macOS Gatekeeper flags browser-downloaded `.app` bundles once on first launch.
-  - Clear README + Release notes instructions: **System Settings → Privacy & Security → Open Anyway** (or `xattr -cr /Applications/<AppName>.app`).
+  - Clear README + Release notes instructions: **System Settings → Privacy & Security → Open Anyway** (or `xattr -cr /Applications/Takt.app`).
 - **Auto-Updates (Optional):** **Sparkle** framework using free, locally generated EdDSA keys hosted via an `appcast.xml` on GitHub Releases.

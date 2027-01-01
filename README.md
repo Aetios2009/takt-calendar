@@ -59,4 +59,4 @@ open Takt.xcodeproj
 
 ---
 
-Created in [T3 Code](https://t3.codes).
+Released under the [MIT License](LICENSE). Created in [T3 Code](https://t3.codes).

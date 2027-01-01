@@ -46,7 +46,7 @@ This document defines the core technology choices, system integrations, local pe
 ## 4. Proposed Repository Structure
 
 ```text
-calendar/
+takt-calendar/
 ├── Package.swift                 # Modular SPM packages (Core, Storage, Sync, Recurrence)
 ├── App/                          # macOS .app target (SwiftUI/AppKit entry, Info.plist, assets)
 ├── Sources/
@@ -66,17 +66,17 @@ calendar/
 
 This project intentionally avoids requiring a paid **$99/yr Apple Developer Program** membership:
 
-- **Code Signing:** Ad-hoc signing (`codesign --force --deep --sign - Calendar.app`), which is free and built into Xcode/macOS.
+- **Code Signing:** Ad-hoc signing (`codesign --force --deep --sign - Takt.app`), which is free and built into Xcode/macOS.
 - **CI & Releases:** GitHub Actions (`macos-latest`) builds the release `.app`, packages it as a `.zip` / `.dmg`, and attaches it to **GitHub Releases**.
 - **Homebrew Distribution:** Distributed via a Homebrew Cask (custom Tap initially):
   ```bash
-  brew install --cask --no-quarantine <app-name>
+  brew install --cask --no-quarantine takt
   ```
 - **First-Run Gatekeeper Flow (Browser Downloads):**
   - Because the binary is ad-hoc signed (not Apple-notarized), macOS Gatekeeper flags browser-downloaded `.app` bundles on first launch.
-  - Users allow it once via **System Settings → Privacy & Security → Open Anyway** (or `xattr -cr /Applications/Calendar.app`).
+  - Users allow it once via **System Settings → Privacy & Security → Open Anyway** (or `xattr -cr /Applications/Takt.app`).
   - Users who clone the repo and build locally in Xcode with a free Apple ID encounter **no** Gatekeeper prompt.
-- **Updates:** Users update via `brew upgrade --cask <app-name>` or GitHub Releases (optional **Sparkle** integration later using free EdDSA keys).
+- **Updates:** Users update via `brew upgrade --cask takt` or GitHub Releases (optional **Sparkle** integration later using free EdDSA keys).
 
 ---
 
