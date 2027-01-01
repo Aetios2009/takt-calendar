@@ -42,11 +42,38 @@ All calendar data is persisted locally in a single SQLite database managed by **
 - `recurrence_end_timestamp` (`REAL`) — Precomputed bound for fast range filtering
 - `exdates_json` (`TEXT`) — JSON array of excluded UTC timestamps
 - `recurring_master_id` (`TEXT`) — Set on `RECURRENCE-ID` exception instances
+- `recurrence_id` (`REAL`) — Original occurrence UTC epoch on exception instances
 - `status` (`TEXT NOT NULL DEFAULT 'confirmed'`) — `confirmed` | `tentative` | `cancelled`
 - `event_type` (`TEXT NOT NULL DEFAULT 'default'`) — `default` | `focusTime` | `workingLocation` | `outOfOffice`
+- `organizer_email` (`TEXT`)
+- `organizer_name` (`TEXT`)
+- `is_organizer` (`INTEGER NOT NULL DEFAULT 1`)
+- `guests_can_modify` (`INTEGER NOT NULL DEFAULT 0`)
+- `guests_can_invite_others` (`INTEGER NOT NULL DEFAULT 1`)
+- `guests_can_see_other_guests` (`INTEGER NOT NULL DEFAULT 1`)
+- `transparency` (`TEXT NOT NULL DEFAULT 'opaque'`) — `opaque` (Busy) | `transparent` (Free)
+- `visibility` (`TEXT NOT NULL DEFAULT 'default'`) — `default` | `public` | `private`
+- `reminders_json` (`TEXT`) — JSON array of `{method, minutes}` overrides
 - `etag` (`TEXT`)
 - `updated_at` (`REAL NOT NULL`)
 - `is_dirty` (`INTEGER NOT NULL DEFAULT 0`) — Pending local edit for offline sync
+
+### `event_attendees`
+- `event_id` (`TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE`)
+- `email` (`TEXT NOT NULL`)
+- `display_name` (`TEXT`)
+- `response_status` (`TEXT NOT NULL DEFAULT 'needsAction'`) — `needsAction` | `accepted` | `declined` | `tentative`
+- `is_optional` (`INTEGER NOT NULL DEFAULT 0`)
+- `is_organizer` (`INTEGER NOT NULL DEFAULT 0`)
+- `is_self` (`INTEGER NOT NULL DEFAULT 0`)
+- `comment` (`TEXT`)
+- `PRIMARY KEY (event_id, email)`
+
+### `recent_attendees`
+- `email` (`TEXT PRIMARY KEY`) — Passively cached from synced events (no Contacts/People scope)
+- `display_name` (`TEXT`)
+- `last_seen_at` (`REAL NOT NULL`)
+- `use_count` (`INTEGER NOT NULL DEFAULT 1`)
 
 ### `notion_links`
 - `event_id` (`TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE`)

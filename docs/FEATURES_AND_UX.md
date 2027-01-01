@@ -18,9 +18,9 @@ This document defines the user-facing features and interaction flows for the mac
 ## 2. Direct Manipulation on the Grid
 
 - **Click & Drag to Create:** Drag vertically across any 15-minute (or 5-minute with `Option`) snap interval to create an event with live time-range preview.
-- **Drag to Move & Resize:** Drag event blocks across days/hours or drag top/bottom edges to resize; hold `Option` while dragging to duplicate.
+- **Drag to Move & Resize:** Drag event blocks across days/hours or drag top/bottom edges to resize; hold `Option` while dragging an existing event to duplicate, or hold `Option` during drag/resize for 5-minute fine snapping.
 - **Overlapping Event Layout:** Deterministic column-packing algorithm so concurrent events divide column width cleanly with readable titles and zero overlap clipping.
-- **Drag-to-Copy Availability:** Hold a modifier (or toggle Availability Mode) and drag across open slots to copy formatted free times to the clipboard (e.g., `"Thu, Jan 2: 2:00 PM – 4:00 PM EST"`), replacing hosted booking links with a zero-server workflow.
+- **Drag-to-Copy Availability:** Hold `Shift+Option` (or toggle Availability Mode) and drag across open slots to copy formatted free times to the clipboard (e.g., `"Thu, Jan 2: 2:00 PM – 4:00 PM EST"`), replacing hosted booking links with a zero-server workflow.
 
 ---
 

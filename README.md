@@ -43,6 +43,7 @@ open Calendar.xcodeproj
 ### Design & Ergonomics
 - [1:1 Visual Specification](docs/VISUAL_SPEC.md)
 - [Design System & 120Hz Time-Grid Canvas](docs/DESIGN_SYSTEM.md)
+- [Event Lifecycle, Recurrence UI, Invites & `.ics` Workflows](docs/EVENT_WORKFLOWS_AND_ICS.md)
 - [Keyboard Navigation & Shortcuts](docs/KEYBOARD_AND_COMMANDS.md)
 - [Menu Bar Companion & Notifications](docs/MENU_BAR_AND_NOTIFICATIONS.md)
 

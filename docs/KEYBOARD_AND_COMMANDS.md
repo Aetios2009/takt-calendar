@@ -14,7 +14,7 @@ Instead of a separate command palette modal, quick actions live directly in the 
 - **Calendar Sets (`Ctrl+1`–`Ctrl+9`):** Switch presets (*Work*, *Personal*, *Focus*) from the Left Sidebar preset switcher or `View → Calendar Sets`.
 - **Secondary Timezones:** Click the `+` button in the Primary Time Gutter (`+ PST`) or use `View → Timezones`.
 - **Join Current/Next Meeting (`Cmd+Shift+J`):** Opens the detected video link from anywhere.
-- **Copy Free Availability:** Hold `Option` (or toggle Availability Mode) and drag across open grid slots.
+- **Copy Free Availability:** Hold `Shift+Option` (or toggle Availability Mode) and drag across open grid slots.
 
 ---
 
