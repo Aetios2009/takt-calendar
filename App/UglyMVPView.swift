@@ -9,11 +9,19 @@ import UniformTypeIdentifiers
 final class UglyMVPViewModel: ObservableObject {
     @Published var accounts: [Account] = []
     @Published var calendars: [CalendarSource] = []
-    @Published var events: [Event] = []
+    @Published var eventItems: [DebugEventItem] = []
+    @Published var totalEventsCount: Int = 0
     @Published var accountStates: [UUID: AccountSyncState] = [:]
     @Published var conflicts: [SyncConflict] = []
     @Published var logEntries: [RedactedLogEntry] = []
     @Published var networkState: NetworkPathState = .online
+
+    // Event list debug filters
+    @Published var dateFilter: DebugEventDateFilter = .upcoming
+    @Published var searchText: String = ""
+    @Published var showCancelledEvents: Bool = false
+    @Published var recurringOnly: Bool = false
+    @Published var showHiddenCalendars: Bool = false
 
     @Published var clientConfig: GoogleOAuthClientConfig?
     @Published var hasDefaultLocalSecret: Bool = false
@@ -23,6 +31,7 @@ final class UglyMVPViewModel: ObservableObject {
 
     // Editor form state
     @Published var selectedEventID: UUID?
+    @Published var selectedEventSnapshot: Event?
     @Published var draftCalendarID: UUID?
     @Published var draftTitle: String = ""
     @Published var draftLocation: String = ""
@@ -43,6 +52,7 @@ final class UglyMVPViewModel: ObservableObject {
 
     nonisolated(unsafe) private var logStreamTask: Task<Void, Never>?
     nonisolated(unsafe) private var networkStreamTask: Task<Void, Never>?
+    nonisolated(unsafe) private var coordinatorStreamTask: Task<Void, Never>?
 
     init() {
         let databaseManager: DatabaseManager
@@ -70,7 +80,8 @@ final class UglyMVPViewModel: ObservableObject {
             keychainStore: keychain,
             oauthClient: oauth,
             networkMonitor: netMonitor,
-            logBuffer: logs
+            logBuffer: logs,
+            reconnectSettleDelay: .seconds(2)
         )
 
         self.networkState = netMonitor.currentState
@@ -86,10 +97,15 @@ final class UglyMVPViewModel: ObservableObject {
     deinit {
         logStreamTask?.cancel()
         networkStreamTask?.cancel()
+        coordinatorStreamTask?.cancel()
     }
 
     var totalPendingMutations: Int {
         accountStates.values.reduce(0) { $0 + $1.pendingMutationCount }
+    }
+
+    var visibleCalendarCount: Int {
+        calendars.filter(\.isVisible).count
     }
 
     var isEditingExistingEvent: Bool {
@@ -98,12 +114,35 @@ final class UglyMVPViewModel: ObservableObject {
 
     var selectedEvent: Event? {
         guard let selectedEventID else { return nil }
-        return events.first(where: { $0.id == selectedEventID })
+        if let item = eventItems.first(where: { $0.event.id == selectedEventID }) {
+            return item.event
+        }
+        return selectedEventSnapshot?.id == selectedEventID ? selectedEventSnapshot : nil
     }
 
     var isEditingRecurringEvent: Bool {
         guard let event = selectedEvent else { return false }
         return event.rrule != nil || event.recurringMasterID != nil
+    }
+
+    var selectedEventKindLabel: String {
+        guard let event = selectedEvent else { return "New Draft" }
+        let accountProvider = calendars
+            .first(where: { $0.id == event.calendarID })
+            .flatMap { cal in accounts.first(where: { $0.id == cal.accountID })?.provider }
+        if event.status == .cancelled && event.recurringMasterID != nil {
+            return "Cancelled Exception"
+        }
+        if event.recurringMasterID != nil {
+            return "Recurrence Override"
+        }
+        if event.rrule != nil {
+            return "Recurring Master"
+        }
+        if accountProvider == .local || event.remoteID == nil {
+            return event.isDirty ? "Pending Remote Create" : "Local Only"
+        }
+        return "Google Single"
     }
 
     // MARK: - Observers
@@ -124,6 +163,14 @@ final class UglyMVPViewModel: ObservableObject {
                 if Task.isCancelled { break }
                 self.networkState = state
                 await self.refreshCoordinatorSnapshots()
+            }
+        }
+        coordinatorStreamTask = Task { [weak self] in
+            guard let self else { return }
+            let stream = await self.coordinator.stateChanges()
+            for await _ in stream {
+                if Task.isCancelled { break }
+                await self.reloadFromDatabase()
             }
         }
     }
@@ -316,6 +363,19 @@ final class UglyMVPViewModel: ObservableObject {
         }
     }
 
+    func setAllCalendarsVisible(_ isVisible: Bool) {
+        Task {
+            do {
+                for calendar in calendars {
+                    try await eventStore.updateCalendarVisibility(calendarID: calendar.id, isVisible: isVisible)
+                }
+                await reloadFromDatabase()
+            } catch {
+                statusMessage = "Failed to update calendars: \(error.localizedDescription)"
+            }
+        }
+    }
+
     func clearSyncToken(for calendar: CalendarSource) {
         Task {
             do {
@@ -340,6 +400,7 @@ final class UglyMVPViewModel: ObservableObject {
 
     func loadEventIntoEditor(_ event: Event) {
         selectedEventID = event.id
+        selectedEventSnapshot = event
         draftCalendarID = event.calendarID
         draftTitle = event.title
         draftLocation = event.location ?? ""
@@ -353,6 +414,7 @@ final class UglyMVPViewModel: ObservableObject {
 
     func clearEditor() {
         selectedEventID = nil
+        selectedEventSnapshot = nil
         draftTitle = ""
         draftLocation = ""
         draftNotes = ""
@@ -445,10 +507,12 @@ final class UglyMVPViewModel: ObservableObject {
                     flushImmediately: true
                 )
                 statusMessage = "\(operation.rawValue.capitalized) saved (sendUpdates=\(sendUpdates.rawValue))"
-                if existing == nil {
-                    clearEditor()
-                }
+                selectedEventID = event.id
+                selectedEventSnapshot = (try? await eventStore.fetchEvent(id: event.id)) ?? event
                 await reloadFromDatabase()
+                if let refreshed = selectedEvent {
+                    selectedEventSnapshot = refreshed
+                }
             } catch {
                 statusMessage = "Save failed: \(error.localizedDescription)"
             }
@@ -533,7 +597,6 @@ final class UglyMVPViewModel: ObservableObject {
         do {
             let loadedAccounts = try await eventStore.fetchAccounts()
             let loadedCalendars = try await eventStore.fetchCalendars()
-            let loadedEvents = try await eventStore.fetchAllEvents(limit: 500)
             accounts = loadedAccounts
             calendars = loadedCalendars.sorted { lhs, rhs in
                 if lhs.accountID != rhs.accountID {
@@ -544,13 +607,39 @@ final class UglyMVPViewModel: ObservableObject {
                 }
                 return lhs.title < rhs.title
             }
-            events = loadedEvents
             if draftCalendarID == nil {
                 draftCalendarID = calendars.first(where: { !$0.isReadOnly })?.id ?? calendars.first?.id
             }
+            await refreshFilteredEvents()
             await refreshCoordinatorSnapshots()
         } catch {
             statusMessage = "DB load error: \(error.localizedDescription)"
+        }
+    }
+
+    func refreshFilteredEvents() async {
+        do {
+            let filterCalendarIDs: Set<UUID>? = showHiddenCalendars
+                ? nil
+                : Set(calendars.filter(\.isVisible).map(\.id))
+            let titlesByID = Dictionary(uniqueKeysWithValues: calendars.map { ($0.id, $0.title) })
+            let query = DebugEventQuery(
+                dateFilter: dateFilter,
+                calendarIDs: filterCalendarIDs,
+                includeCancelled: showCancelledEvents,
+                recurringOnly: recurringOnly,
+                searchText: searchText,
+                referenceDate: Date(),
+                limit: 500
+            )
+            let result = try await eventStore.fetchDebugEventItems(query: query, calendarTitlesByID: titlesByID)
+            eventItems = result.items
+            totalEventsCount = result.totalCount
+            if let selectedEventID, let fresh = try? await eventStore.fetchEvent(id: selectedEventID) {
+                selectedEventSnapshot = fresh
+            }
+        } catch {
+            statusMessage = "Event filter error: \(error.localizedDescription)"
         }
     }
 
@@ -560,9 +649,14 @@ final class UglyMVPViewModel: ObservableObject {
         for state in states {
             stateMap[state.accountID] = state
         }
-        for account in accounts where stateMap[account.id] == nil {
+        for account in accounts {
             let pendingCount = (try? await eventStore.countPendingMutations(accountID: account.id)) ?? 0
-            stateMap[account.id] = AccountSyncState(accountID: account.id, pendingMutationCount: pendingCount)
+            if var existing = stateMap[account.id] {
+                existing.pendingMutationCount = pendingCount
+                stateMap[account.id] = existing
+            } else {
+                stateMap[account.id] = AccountSyncState(accountID: account.id, pendingMutationCount: pendingCount)
+            }
         }
         accountStates = stateMap
         conflicts = await coordinator.snapshotConflicts()
@@ -751,7 +845,7 @@ struct UglyMVPView: View {
                 }
             }
 
-            Section("Calendars (\(vm.calendars.count))") {
+            Section {
                 ForEach(vm.calendars) { cal in
                     VStack(alignment: .leading, spacing: 2) {
                         Toggle(
@@ -784,6 +878,15 @@ struct UglyMVPView: View {
                         .foregroundStyle(.secondary)
                     }
                 }
+            } header: {
+                HStack {
+                    Text("Calendars (\(vm.visibleCalendarCount)/\(vm.calendars.count) visible)")
+                    Spacer()
+                    Button("All") { vm.setAllCalendarsVisible(true) }
+                        .controlSize(.mini)
+                    Button("None") { vm.setAllCalendarsVisible(false) }
+                        .controlSize(.mini)
+                }
             }
         }
     }
@@ -791,41 +894,124 @@ struct UglyMVPView: View {
     // MARK: - Events List
 
     private var eventsListPane: some View {
-        List(vm.events, selection: Binding(
-            get: { vm.selectedEventID },
-            set: { id in
-                if let id, let event = vm.events.first(where: { $0.id == id }) {
-                    vm.loadEventIntoEditor(event)
-                }
-            }
-        )) { event in
-            let calTitle = vm.calendars.first(where: { $0.id == event.calendarID })?.title ?? "?"
-            VStack(alignment: .leading, spacing: 2) {
-                HStack {
-                    Text(event.title)
-                        .font(.subheadline.weight(event.status == .cancelled ? .regular : .medium))
-                        .strikethrough(event.status == .cancelled)
-                    Spacer()
-                    if event.isDirty {
-                        Text("DIRTY").font(.caption2.monospaced()).foregroundStyle(.orange)
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Picker("Range", selection: $vm.dateFilter) {
+                        ForEach(DebugEventDateFilter.allCases, id: \.self) { filter in
+                            Text(filter.displayName).tag(filter)
+                        }
                     }
-                    Text(event.status.rawValue)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(event.status == .cancelled ? .red : .secondary)
+                    .labelsHidden()
+                    .onChange(of: vm.dateFilter) { _, _ in
+                        Task { await vm.refreshFilteredEvents() }
+                    }
+
+                    TextField("Search title, notes, calendar…", text: $vm.searchText)
+                        .textFieldStyle(.roundedBorder)
+                        .onChange(of: vm.searchText) { _, _ in
+                            Task { await vm.refreshFilteredEvents() }
+                        }
                 }
-                Text("\(formatDateRange(event)) · \(calTitle)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text(
-                    "master=\(event.recurringMasterID?.uuidString.prefix(8) ?? "-") " +
-                        "recID=\(event.recurrenceID.map { String(Int($0.timeIntervalSince1970)) } ?? "-") " +
-                        "rrule=\(event.rrule ?? "-") etag=\(event.eTag ?? "-")"
-                )
-                .font(.caption2.monospaced())
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
+
+                HStack(spacing: 10) {
+                    Toggle("Show cancelled", isOn: $vm.showCancelledEvents)
+                        .toggleStyle(.checkbox)
+                        .onChange(of: vm.showCancelledEvents) { _, _ in
+                            Task { await vm.refreshFilteredEvents() }
+                        }
+                    Toggle("Recurring only", isOn: $vm.recurringOnly)
+                        .toggleStyle(.checkbox)
+                        .onChange(of: vm.recurringOnly) { _, _ in
+                            Task { await vm.refreshFilteredEvents() }
+                        }
+                    Toggle("Show hidden cals", isOn: $vm.showHiddenCalendars)
+                        .toggleStyle(.checkbox)
+                        .onChange(of: vm.showHiddenCalendars) { _, _ in
+                            Task { await vm.refreshFilteredEvents() }
+                        }
+                    Spacer()
+                    Text("Showing \(vm.eventItems.count) / \(vm.totalEventsCount)")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+                .font(.caption)
             }
-            .tag(event.id)
+            .padding(8)
+            Divider()
+
+            if !vm.showHiddenCalendars && vm.visibleCalendarCount == 0 && !vm.calendars.isEmpty {
+                VStack(spacing: 8) {
+                    Spacer()
+                    Text("No visible calendars selected.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Button("Show All Calendars") {
+                        vm.setAllCalendarsVisible(true)
+                    }
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity)
+            } else if vm.eventItems.isEmpty {
+                VStack(spacing: 6) {
+                    Spacer()
+                    Text("No events match the current filters.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity)
+            } else {
+                List(vm.eventItems, selection: Binding(
+                    get: { vm.selectedEventID },
+                    set: { id in
+                        if let id, let item = vm.eventItems.first(where: { $0.event.id == id }) {
+                            vm.loadEventIntoEditor(item.event)
+                        }
+                    }
+                )) { item in
+                    let event = item.event
+                    let calTitle = vm.calendars.first(where: { $0.id == event.calendarID })?.title ?? "?"
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 4) {
+                            Text(event.title.isEmpty ? "(No title)" : event.title)
+                                .font(.subheadline.weight(event.status == .cancelled ? .regular : .medium))
+                                .strikethrough(event.status == .cancelled)
+                            Spacer()
+                            if event.isDirty {
+                                Text("DIRTY").font(.caption2.monospaced()).foregroundStyle(.orange)
+                            }
+                            if event.rrule != nil {
+                                Text("RECUR").font(.caption2.monospaced()).foregroundStyle(.blue)
+                            } else if event.recurringMasterID != nil && event.status != .cancelled {
+                                Text("OVERRIDE").font(.caption2.monospaced()).foregroundStyle(.purple)
+                            }
+                            Text(event.status.rawValue)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(event.status == .cancelled ? .red : .secondary)
+                        }
+                        if let nextStart = item.nextOccurrenceStart, event.rrule != nil {
+                            let nextText = nextStart.formatted(date: .abbreviated, time: event.isAllDay ? .omitted : .shortened)
+                            Text("Next: \(nextText) · \(calTitle) (master: \(formatDateRange(event)))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("\(formatDateRange(event)) · \(calTitle)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(
+                            "master=\(event.recurringMasterID?.uuidString.prefix(8) ?? "-") " +
+                                "recID=\(event.recurrenceID.map { String(Int($0.timeIntervalSince1970)) } ?? "-") " +
+                                "rrule=\(event.rrule ?? "-") etag=\(event.eTag ?? "-")"
+                        )
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                    }
+                    .tag(event.id)
+                }
+            }
         }
     }
 
@@ -833,7 +1019,25 @@ struct UglyMVPView: View {
 
     private var eventEditorPane: some View {
         Form {
-            Section(vm.isEditingExistingEvent ? "Edit Event" : "New Event") {
+            Section {
+                HStack {
+                    Text("Type")
+                    Spacer()
+                    Text(vm.selectedEventKindLabel)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+
+                if let selected = vm.selectedEvent {
+                    HStack {
+                        Text("Stored Range")
+                        Spacer()
+                        Text(formatDateRange(selected))
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 Picker("Calendar", selection: $vm.draftCalendarID) {
                     ForEach(vm.calendars) { cal in
                         Text(cal.isReadOnly ? "\(cal.title) (RO)" : cal.title).tag(UUID?.some(cal.id))
@@ -859,20 +1063,22 @@ struct UglyMVPView: View {
                 }
 
                 HStack {
-                    Button("New") {
+                    Button("New Event") {
                         vm.clearEditor()
                     }
-                    Button("Save") {
+                    Button(vm.isEditingExistingEvent ? "Save Changes" : "Create Event") {
                         vm.saveDraftEvent()
                     }
                     .keyboardShortcut(.return, modifiers: .command)
 
                     if vm.isEditingExistingEvent {
-                        Button("Delete", role: .destructive) {
+                        Button("Delete Event", role: .destructive) {
                             vm.deleteSelectedEvent()
                         }
                     }
                 }
+            } header: {
+                Text(vm.isEditingExistingEvent ? "Edit Event" : "New Event")
             }
         }
         .formStyle(.grouped)
@@ -924,11 +1130,12 @@ struct UglyMVPView: View {
     }
 
     private func formatDateRange(_ event: Event) -> String {
+        let tzAbbr = (TimeZone(identifier: event.timeZoneID) ?? .current).abbreviation(for: event.startDate) ?? event.timeZoneID
         if event.isAllDay {
             return "\(event.startDate.formatted(date: .abbreviated, time: .omitted)) (all-day)"
         }
         let start = event.startDate.formatted(date: .abbreviated, time: .shortened)
         let end = event.endDate.formatted(date: .omitted, time: .shortened)
-        return "\(start) – \(end)"
+        return "\(start) – \(end) \(tzAbbr)"
     }
 }

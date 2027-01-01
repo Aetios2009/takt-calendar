@@ -109,4 +109,124 @@ struct EventStoreTests {
         }
         #expect(elapsed < .milliseconds(50)) // Generous CI guard; local WAL typically < 2 ms
     }
+
+    @Test("Debug query filters by visible calendars, upcoming recurring masters, search, and cancelled toggle")
+    func debugEventQueryFiltersAndRecurringUpcoming() async throws {
+        let (store, cal1ID) = try await makeSeededStore(inMemory: true)
+        let accounts = try await store.fetchAccounts()
+        let cal2 = CalendarSource(accountID: accounts[0].id, remoteID: "local-2", title: "Hidden", isVisible: false)
+        try await store.saveCalendar(cal2)
+
+        let refDate = try #require(TimezoneMath.makeDate(year: 2026, month: 12, day: 31, hour: 12, in: "UTC"))
+        let oldBirthdayStart = try #require(TimezoneMath.makeDate(year: 1978, month: 1, day: 5, hour: 0, in: "UTC"))
+        let oldWeeklyStart = try #require(TimezoneMath.makeDate(year: 2024, month: 1, day: 1, hour: 10, in: "UTC"))
+        let cancelledSlot = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 1, hour: 10, in: "UTC"))
+        let pastSingleStart = try #require(TimezoneMath.makeDate(year: 2024, month: 6, day: 1, hour: 9, in: "UTC"))
+        let upcomingSingleStart = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 2, hour: 23, in: "UTC"))
+
+        let birthday = Event(
+            calendarID: cal1ID,
+            title: "Mom Birthday",
+            startDate: oldBirthdayStart,
+            endDate: oldBirthdayStart.addingTimeInterval(86_400),
+            timeZoneID: "UTC",
+            isAllDay: true,
+            rrule: "FREQ=YEARLY"
+        )
+        let weekly = Event(
+            calendarID: cal1ID,
+            title: "Weekly Sync",
+            startDate: oldWeeklyStart,
+            endDate: oldWeeklyStart.addingTimeInterval(3600),
+            timeZoneID: "UTC",
+            rrule: "FREQ=WEEKLY"
+        )
+        let cancelledOverride = Event(
+            calendarID: cal1ID,
+            remoteID: "weekly-cancelled",
+            title: "Weekly Sync",
+            startDate: cancelledSlot,
+            endDate: cancelledSlot.addingTimeInterval(3600),
+            timeZoneID: "UTC",
+            recurringMasterID: weekly.id,
+            status: .cancelled,
+            recurrenceID: cancelledSlot
+        )
+        let pastSingle = Event(
+            calendarID: cal1ID,
+            title: "Old Past Event",
+            startDate: pastSingleStart,
+            endDate: pastSingleStart.addingTimeInterval(3600),
+            timeZoneID: "UTC"
+        )
+        let upcomingSingle = Event(
+            calendarID: cal1ID,
+            title: "test",
+            startDate: upcomingSingleStart,
+            endDate: upcomingSingleStart.addingTimeInterval(1800),
+            timeZoneID: "UTC"
+        )
+        let hiddenEvent = Event(
+            calendarID: cal2.id,
+            title: "Hidden Calendar Event",
+            startDate: upcomingSingleStart,
+            endDate: upcomingSingleStart.addingTimeInterval(1800),
+            timeZoneID: "UTC"
+        )
+        try await store.upsertEvents([birthday, weekly, cancelledOverride, pastSingle, upcomingSingle, hiddenEvent])
+
+        // 1. All calendars unchecked -> empty list
+        let noneQuery = DebugEventQuery(dateFilter: .upcoming, calendarIDs: [], referenceDate: refDate)
+        let noneResult = try await store.fetchDebugEventItems(query: noneQuery)
+        #expect(noneResult.items.isEmpty)
+        #expect(noneResult.totalCount == 6)
+
+        // 2. Visible calendar only, upcoming, cancelled hidden
+        let upcomingQuery = DebugEventQuery(
+            dateFilter: .upcoming,
+            calendarIDs: [cal1ID],
+            includeCancelled: false,
+            referenceDate: refDate
+        )
+        let upcoming = try await store.fetchDebugEventItems(query: upcomingQuery, calendarTitlesByID: [cal1ID: "Work"])
+        let titles = upcoming.items.map(\.event.title)
+        #expect(titles.contains("test"))
+        #expect(titles.contains("Mom Birthday"))
+        #expect(titles.contains("Weekly Sync"))
+        #expect(!titles.contains("Old Past Event"))
+        #expect(!titles.contains("Hidden Calendar Event"))
+        #expect(upcoming.items.count == 3)
+
+        // 3. Search filters directly to "test"
+        let searchQuery = DebugEventQuery(
+            dateFilter: .upcoming,
+            calendarIDs: [cal1ID],
+            searchText: "TEST",
+            referenceDate: refDate
+        )
+        let searchResult = try await store.fetchDebugEventItems(query: searchQuery)
+        #expect(searchResult.items.map(\.event.title) == ["test"])
+
+        // 4. Recurring only + Show cancelled reveals cancelled exception
+        let recurQuery = DebugEventQuery(
+            dateFilter: .upcoming,
+            calendarIDs: [cal1ID],
+            includeCancelled: true,
+            recurringOnly: true,
+            referenceDate: refDate
+        )
+        let recurResult = try await store.fetchDebugEventItems(query: recurQuery)
+        #expect(recurResult.items.contains(where: { $0.event.status == .cancelled }))
+        #expect(!recurResult.items.contains(where: { $0.event.title == "test" }))
+
+        // 5. All newest first puts Jan 2027 event at index 0
+        let newestQuery = DebugEventQuery(
+            dateFilter: .allNewestFirst,
+            calendarIDs: [cal1ID],
+            includeCancelled: false,
+            referenceDate: refDate
+        )
+        let newest = try await store.fetchDebugEventItems(query: newestQuery)
+        #expect(newest.items.first?.event.title == "test")
+    }
 }

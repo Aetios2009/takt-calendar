@@ -48,9 +48,11 @@ public final class NetworkPathMonitor: NetworkPathMonitoring, @unchecked Sendabl
     public func stateUpdates() -> AsyncStream<NetworkPathState> {
         let id = UUID()
         return AsyncStream { continuation in
-            lock.withLock {
+            let initial = lock.withLock { () -> NetworkPathState in
                 continuations[id] = continuation
+                return _currentState
             }
+            continuation.yield(initial)
             continuation.onTermination = { [weak self] _ in
                 self?.removeContinuation(for: id)
             }
@@ -117,9 +119,11 @@ public final class StaticNetworkPathMonitor: NetworkPathMonitoring, @unchecked S
     public func stateUpdates() -> AsyncStream<NetworkPathState> {
         let id = UUID()
         return AsyncStream { continuation in
-            lock.withLock {
+            let initial = lock.withLock { () -> NetworkPathState in
                 continuations[id] = continuation
+                return _currentState
             }
+            continuation.yield(initial)
             continuation.onTermination = { [weak self] _ in
                 self?.removeContinuation(for: id)
             }

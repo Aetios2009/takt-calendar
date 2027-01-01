@@ -120,7 +120,10 @@ public actor SyncCoordinator {
     private var failureCounts: [UUID: Int] = [:]
     private var conflicts: [SyncConflict] = []
     private var networkState: NetworkPathState
+    private var hasReceivedNetworkUpdate = false
     private var networkMonitorTask: Task<Void, Never>?
+    private let reconnectSettleDelay: Duration
+    private var changeContinuations: [UUID: AsyncStream<Void>.Continuation] = [:]
 
     public init(
         eventStore: EventStore,
@@ -130,7 +133,8 @@ public actor SyncCoordinator {
         session: URLSession = .shared,
         baseURL: URL = GoogleSyncActor.defaultBaseURL,
         logBuffer: RedactedLogBuffer = RedactedLogBuffer(),
-        defaultClientConfig: GoogleOAuthClientConfig? = nil
+        defaultClientConfig: GoogleOAuthClientConfig? = nil,
+        reconnectSettleDelay: Duration = .zero
     ) {
         self.eventStore = eventStore
         self.keychainStore = keychainStore
@@ -140,6 +144,7 @@ public actor SyncCoordinator {
         self.baseURL = baseURL
         self.logBuffer = logBuffer
         self.defaultClientConfig = defaultClientConfig
+        self.reconnectSettleDelay = reconnectSettleDelay
         self.networkState = networkMonitor?.currentState ?? .online
     }
 
@@ -180,29 +185,66 @@ public actor SyncCoordinator {
         networkMonitorTask = nil
     }
 
+    public func stateChanges() -> AsyncStream<Void> {
+        let id = UUID()
+        return AsyncStream { continuation in
+            changeContinuations[id] = continuation
+            continuation.onTermination = { [weak self] _ in
+                Task {
+                    await self?.removeChangeContinuation(id: id)
+                }
+            }
+        }
+    }
+
+    private func removeChangeContinuation(id: UUID) {
+        changeContinuations.removeValue(forKey: id)
+    }
+
+    private func notifyStateChanged() {
+        for continuation in changeContinuations.values {
+            continuation.yield(())
+        }
+    }
+
     public func currentNetworkState() -> NetworkPathState {
         networkState
     }
 
     private func handleNetworkStateChange(_ nextState: NetworkPathState) async {
-        let wasOffline = !networkState.isSatisfied
+        let wasInitialized = hasReceivedNetworkUpdate
+        let previousState = networkState
+        hasReceivedNetworkUpdate = true
         networkState = nextState
-        logBuffer.log(
-            RedactedLogEntry(
-                level: .info,
-                category: .network,
-                message: nextState.isSatisfied ? "Network became satisfied" : "Network became unsatisfied",
-                metadata: [
-                    "constrained": "\(nextState.isConstrained)",
-                    "expensive": "\(nextState.isExpensive)"
-                ]
-            )
-        )
+        notifyStateChanged()
 
-        if wasOffline && nextState.isSatisfied {
+        guard !wasInitialized || nextState != previousState else {
+            return
+        }
+
+        if wasInitialized {
+            logBuffer.log(
+                RedactedLogEntry(
+                    level: .info,
+                    category: .network,
+                    message: nextState.isSatisfied ? "Network became satisfied" : "Network became unsatisfied",
+                    metadata: [
+                        "constrained": "\(nextState.isConstrained)",
+                        "expensive": "\(nextState.isExpensive)"
+                    ]
+                )
+            )
+        }
+
+        if wasInitialized && !previousState.isSatisfied && nextState.isSatisfied {
             failureCounts.removeAll()
             for accountID in accountStates.keys {
                 accountStates[accountID]?.backoffSeconds = nil
+            }
+            notifyStateChanged()
+            if reconnectSettleDelay > .zero {
+                try? await Task.sleep(for: reconnectSettleDelay)
+                guard !Task.isCancelled, networkState.isSatisfied else { return }
             }
             _ = await syncAllAccounts()
         }
@@ -219,6 +261,7 @@ public actor SyncCoordinator {
         state.isSyncing = true
         state.lastErrorSummary = nil
         accountStates[id] = state
+        notifyStateChanged()
 
         let task = Task<SyncResult, Never> { [weak self] in
             guard let self else { return SyncResult() }
@@ -273,6 +316,7 @@ public actor SyncCoordinator {
             if !result.conflictsDetected.isEmpty {
                 conflicts.append(contentsOf: result.conflictsDetected)
             }
+            notifyStateChanged()
             return result
         } catch GoogleSyncError.needsReauth {
             guard !Task.isCancelled else { return SyncResult() }
@@ -282,6 +326,7 @@ public actor SyncCoordinator {
             state.lastErrorSummary = GoogleSyncError.needsReauth.errorDescription
             state.pendingMutationCount = (try? await eventStore.countPendingMutations(accountID: accountID)) ?? 0
             accountStates[accountID] = state
+            notifyStateChanged()
             return SyncResult(needsReauth: true)
         } catch let GoogleSyncError.rateLimited(retryAfter) {
             guard !Task.isCancelled else { return SyncResult() }
@@ -293,6 +338,7 @@ public actor SyncCoordinator {
             state.lastErrorSummary = GoogleSyncError.rateLimited(retryAfter: delay).errorDescription
             state.pendingMutationCount = (try? await eventStore.countPendingMutations(accountID: accountID)) ?? 0
             accountStates[accountID] = state
+            notifyStateChanged()
             return SyncResult()
         } catch {
             guard !Task.isCancelled else { return SyncResult() }
@@ -313,6 +359,7 @@ public actor SyncCoordinator {
                     metadata: ["backoffSec": "\(Int(delay))"]
                 )
             )
+            notifyStateChanged()
             return SyncResult()
         }
     }
@@ -350,6 +397,7 @@ public actor SyncCoordinator {
         var state = accountStates[accountID] ?? AccountSyncState(accountID: accountID)
         state.pendingMutationCount = (try? await eventStore.countPendingMutations(accountID: accountID)) ?? 0
         accountStates[accountID] = state
+        notifyStateChanged()
 
         if flushImmediately && networkState.isSatisfied {
             let actor = syncActor(for: accountID)
@@ -360,9 +408,11 @@ public actor SyncCoordinator {
                 }
                 state.pendingMutationCount = (try? await eventStore.countPendingMutations(accountID: accountID)) ?? 0
                 accountStates[accountID] = state
+                notifyStateChanged()
             } catch GoogleSyncError.needsReauth {
                 state.needsReauth = true
                 accountStates[accountID] = state
+                notifyStateChanged()
             } catch {
                 // Keep queued in SQLite; coordinator will retry on reconnect or next sync.
             }
@@ -393,6 +443,7 @@ public actor SyncCoordinator {
 
     public func dismissConflict(id: UUID) {
         conflicts.removeAll { $0.id == id }
+        notifyStateChanged()
     }
 
     // MARK: - Sign-Out & Safe Cache Reset
@@ -420,6 +471,7 @@ public actor SyncCoordinator {
                 accountTag: RedactedLogEntry.accountTag(id)
             )
         )
+        notifyStateChanged()
     }
 
     public func resetCloudCache() async throws {
@@ -446,6 +498,7 @@ public actor SyncCoordinator {
                 message: "Reset cloud cache while preserving local accounts"
             )
         )
+        notifyStateChanged()
     }
 
     // MARK: - Snapshots & Actor Access

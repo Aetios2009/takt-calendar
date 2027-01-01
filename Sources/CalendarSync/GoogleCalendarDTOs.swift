@@ -716,7 +716,8 @@ public enum GoogleDateParser {
         fallbackTimeZoneID: String? = nil
     ) -> (date: Date, isAllDay: Bool, timeZoneID: String)? {
         if let dateString = value.date {
-            let tzID = value.timeZone ?? fallbackTimeZoneID ?? TimeZone.current.identifier
+            // Parse RFC 5545 / Google all-day YYYY-MM-DD as local midnight so it never shifts by a day.
+            let tzID = value.timeZone ?? TimeZone.current.identifier
             guard let date = parseAllDayDate(dateString, timeZoneID: tzID) else { return nil }
             return (date, true, tzID)
         }

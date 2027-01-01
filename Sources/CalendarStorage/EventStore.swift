@@ -2,6 +2,63 @@ import Foundation
 import CalendarCore
 import GRDB
 
+public enum DebugEventDateFilter: String, CaseIterable, Sendable {
+    case upcoming
+    case thisMonth
+    case allNewestFirst
+    case allOldestFirst
+
+    public var displayName: String {
+        switch self {
+        case .upcoming: return "Upcoming (Today+)"
+        case .thisMonth: return "This Month"
+        case .allNewestFirst: return "All (newest first)"
+        case .allOldestFirst: return "All (oldest first)"
+        }
+    }
+}
+
+public struct DebugEventQuery: Sendable, Equatable {
+    public var dateFilter: DebugEventDateFilter
+    public var calendarIDs: Set<UUID>?
+    public var includeCancelled: Bool
+    public var recurringOnly: Bool
+    public var searchText: String
+    public var referenceDate: Date
+    public var limit: Int
+
+    public init(
+        dateFilter: DebugEventDateFilter = .upcoming,
+        calendarIDs: Set<UUID>? = nil,
+        includeCancelled: Bool = false,
+        recurringOnly: Bool = false,
+        searchText: String = "",
+        referenceDate: Date = Date(),
+        limit: Int = 500
+    ) {
+        self.dateFilter = dateFilter
+        self.calendarIDs = calendarIDs
+        self.includeCancelled = includeCancelled
+        self.recurringOnly = recurringOnly
+        self.searchText = searchText
+        self.referenceDate = referenceDate
+        self.limit = limit
+    }
+}
+
+public struct DebugEventItem: Identifiable, Sendable, Equatable {
+    public var id: UUID { event.id }
+    public let event: Event
+    public let sortDate: Date
+    public let nextOccurrenceStart: Date?
+
+    public init(event: Event, sortDate: Date, nextOccurrenceStart: Date? = nil) {
+        self.event = event
+        self.sortDate = sortDate
+        self.nextOccurrenceStart = nextOccurrenceStart
+    }
+}
+
 public final class EventStore: Sendable {
     private let databaseManager: DatabaseManager
 
@@ -140,6 +197,151 @@ public final class EventStore: Sendable {
                 .limit(limit)
                 .fetchAll(db)
                 .compactMap { $0.toDomain() }
+        }
+    }
+
+    public func countAllEvents() async throws -> Int {
+        try await databaseManager.dbWriter.read { db in
+            try EventRecord.fetchCount(db)
+        }
+    }
+
+    public func fetchDebugEventItems(
+        query: DebugEventQuery,
+        calendarTitlesByID: [UUID: String] = [:]
+    ) async throws -> (items: [DebugEventItem], totalCount: Int) {
+        try await databaseManager.dbWriter.read { db in
+            let totalCount = try EventRecord.fetchCount(db)
+            if let calendarIDs = query.calendarIDs, calendarIDs.isEmpty {
+                return ([], totalCount)
+            }
+
+            let cal = Calendar.current
+            let yesterdayStart = cal.date(byAdding: .day, value: -1, to: cal.startOfDay(for: query.referenceDate))
+                ?? query.referenceDate.addingTimeInterval(-86_400)
+            let monthInterval = cal.dateInterval(of: .month, for: query.referenceDate)
+                ?? DateInterval(start: yesterdayStart, duration: 30 * 86_400)
+
+            var whereClauses: [String] = []
+            var stringArgs: [String] = []
+            var doubleArgs: [Double] = []
+
+            if let calendarIDs = query.calendarIDs {
+                let placeholders = Array(repeating: "?", count: calendarIDs.count).joined(separator: ", ")
+                whereClauses.append("calendar_id IN (\(placeholders))")
+                stringArgs.append(contentsOf: calendarIDs.map(\.uuidString))
+            }
+
+            if query.recurringOnly {
+                whereClauses.append("(rrule IS NOT NULL OR recurring_master_id IS NOT NULL)")
+            }
+
+            switch query.dateFilter {
+            case .upcoming:
+                whereClauses.append(
+                    "(end_timestamp >= ? OR (rrule IS NOT NULL AND (recurrence_end_timestamp IS NULL OR recurrence_end_timestamp >= ?)))"
+                )
+                doubleArgs.append(yesterdayStart.timeIntervalSince1970)
+                doubleArgs.append(yesterdayStart.timeIntervalSince1970)
+            case .thisMonth:
+                whereClauses.append(
+                    "((start_timestamp < ? AND end_timestamp > ?) OR " +
+                        "(rrule IS NOT NULL AND start_timestamp < ? AND " +
+                        "(recurrence_end_timestamp IS NULL OR recurrence_end_timestamp >= ?)))"
+                )
+                doubleArgs.append(monthInterval.end.timeIntervalSince1970)
+                doubleArgs.append(monthInterval.start.timeIntervalSince1970)
+                doubleArgs.append(monthInterval.end.timeIntervalSince1970)
+                doubleArgs.append(monthInterval.start.timeIntervalSince1970)
+            case .allNewestFirst, .allOldestFirst:
+                break
+            }
+
+            let whereSQL = whereClauses.isEmpty ? "" : "WHERE " + whereClauses.joined(separator: " AND ")
+            let orderSQL: String
+            switch query.dateFilter {
+            case .allNewestFirst:
+                orderSQL = "ORDER BY start_timestamp DESC"
+            case .allOldestFirst, .upcoming, .thisMonth:
+                orderSQL = "ORDER BY start_timestamp ASC"
+            }
+
+            let sql = "SELECT * FROM events \(whereSQL) \(orderSQL)"
+            var args = StatementArguments()
+            // Bind args in the exact order clauses were added: string calendarIDs first, then double timestamps.
+            args += StatementArguments(stringArgs)
+            args += StatementArguments(doubleArgs)
+
+            let rawEvents = try EventRecord
+                .fetchAll(db, sql: sql, arguments: args)
+                .compactMap { $0.toDomain() }
+
+            let overridesByMaster = Dictionary(
+                grouping: rawEvents.filter { $0.recurringMasterID != nil },
+                by: { $0.recurringMasterID }
+            )
+
+            let trimmedSearch = query.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let expansionWindow: DateInterval?
+            switch query.dateFilter {
+            case .upcoming:
+                let end = cal.date(byAdding: .year, value: 1, to: yesterdayStart)
+                    ?? yesterdayStart.addingTimeInterval(365 * 86_400)
+                expansionWindow = DateInterval(start: yesterdayStart, end: end)
+            case .thisMonth:
+                expansionWindow = monthInterval
+            case .allNewestFirst, .allOldestFirst:
+                expansionWindow = nil
+            }
+
+            var items: [DebugEventItem] = []
+            items.reserveCapacity(min(rawEvents.count, query.limit))
+
+            for event in rawEvents {
+                if !query.includeCancelled && event.status == .cancelled {
+                    continue
+                }
+                if !trimmedSearch.isEmpty {
+                    let calTitle = calendarTitlesByID[event.calendarID] ?? ""
+                    let haystack = [event.title, event.notes ?? "", event.location ?? "", calTitle]
+                        .joined(separator: " ")
+                        .lowercased()
+                    if !haystack.contains(trimmedSearch) {
+                        continue
+                    }
+                }
+
+                var nextOccurrence: Date?
+                if let window = expansionWindow, event.rrule != nil, event.status != .cancelled {
+                    let overrides = overridesByMaster[event.id] ?? []
+                    nextOccurrence = RecurrenceEngine.expand(
+                        master: event,
+                        in: window,
+                        overrides: overrides
+                    ).first?.occurrenceStart
+                    // For "This Month", skip recurring masters that have zero occurrences in the current month
+                    // (e.g., an annual birthday in another month or a weekday-excluded rule).
+                    if query.dateFilter == .thisMonth && nextOccurrence == nil {
+                        continue
+                    }
+                }
+
+                let sortDate = nextOccurrence ?? event.startDate
+                items.append(DebugEventItem(event: event, sortDate: sortDate, nextOccurrenceStart: nextOccurrence))
+            }
+
+            switch query.dateFilter {
+            case .upcoming, .thisMonth, .allOldestFirst:
+                items.sort { $0.sortDate < $1.sortDate }
+            case .allNewestFirst:
+                items.sort { $0.sortDate > $1.sortDate }
+            }
+
+            if items.count > query.limit {
+                items = Array(items.prefix(query.limit))
+            }
+
+            return (items, totalCount)
         }
     }
 
