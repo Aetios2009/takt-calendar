@@ -1,0 +1,299 @@
+import CalendarCore
+import SwiftUI
+
+/// Primary 3-pane Main Window Shell for Takt (`APP_STRUCTURE.md` §4, `VISUAL_SPEC.md` §3).
+/// Stage 2 plugs Worktree 1's `TimeGrid` / `Month` / `Agenda` canvas directly into `centerCanvas`
+/// with zero edits to this module.
+public struct TaktMainShellView<Canvas: View>: View {
+    @Bindable private var state: CalendarAppState
+    private let actionDelegate: any CalendarUIActionDelegate
+    private let onRequestFocusGrid: (() -> Void)?
+    private let centerCanvas: () -> Canvas
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(
+        state: CalendarAppState,
+        actionDelegate: any CalendarUIActionDelegate,
+        onRequestFocusGrid: (() -> Void)? = nil,
+        @ViewBuilder centerCanvas: @escaping () -> Canvas
+    ) {
+        self.state = state
+        self.actionDelegate = actionDelegate
+        self.onRequestFocusGrid = onRequestFocusGrid
+        self.centerCanvas = centerCanvas
+    }
+
+    private var theme: TaktTheme { state.resolvedTheme }
+
+    private var paneAnimation: Animation? {
+        reduceMotion ? nil : .timingCurve(0.2, 0.0, 0.0, 1.0, duration: TaktMetrics.paneAnimationDuration)
+    }
+
+    private var popoverAnimation: Animation? {
+        reduceMotion ? nil : .easeOut(duration: TaktMetrics.popoverAnimationDuration)
+    }
+
+    public var body: some View {
+        HStack(spacing: 0) {
+            // Left collapsible 220 pt Sidebar
+            if state.isSidebarVisible {
+                TaktSidebarView(state: state, actionDelegate: actionDelegate)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+
+                verticalHairline
+            }
+
+            // Center Canvas + 48 pt Top Bar + optional 412 conflict strip + floating Popover
+            VStack(spacing: 0) {
+                TaktTopBarView(
+                    state: state,
+                    actionDelegate: actionDelegate,
+                    onCreateEvent: createNewDraft
+                )
+
+                if !state.conflicts.isEmpty {
+                    conflictResolutionStrip
+                }
+
+                ZStack(alignment: .topTrailing) {
+                    centerCanvas()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(theme.bgCanvas.color)
+
+                    if state.editorPresentation.isFloating {
+                        floatingPopoverOverlay
+                            .transition(.scale(scale: 0.98, anchor: .topTrailing).combined(with: .opacity))
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // Right collapsible 280 pt Docked Inspector
+            if state.isInspectorVisible {
+                verticalHairline
+
+                TaktEventEditorView(
+                    state: state,
+                    actionDelegate: actionDelegate,
+                    layoutMode: .dockedInspector,
+                    onClose: {
+                        withAnimation(paneAnimation) {
+                            state.dismissEditor()
+                            state.isInspectorVisible = false
+                        }
+                    }
+                )
+                .frame(width: TaktMetrics.inspectorWidth)
+                .frame(maxHeight: .infinity)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .frame(minWidth: TaktMetrics.mainMinWidth, minHeight: TaktMetrics.mainMinHeight)
+        .background(theme.bgCanvas.color)
+        .background(
+            TaktKeyboardMonitorView(
+                isTextInputFocused: { false },
+                handleEvent: handleKeyEvent
+            )
+        )
+        .animation(paneAnimation, value: state.isSidebarVisible)
+        .animation(paneAnimation, value: state.isInspectorVisible)
+        .animation(popoverAnimation, value: state.editorPresentation)
+        .taktTheme(theme)
+        .preferredColorScheme(theme.colorScheme)
+    }
+
+    private var verticalHairline: some View {
+        Rectangle()
+            .fill(theme.borderSubtle.color)
+            .frame(width: TaktMetrics.hairlineWidth())
+            .frame(maxHeight: .infinity)
+    }
+
+    private var floatingPopoverOverlay: some View {
+        let isQuickLook: Bool = {
+            if case .quickLook = state.editorPresentation { return true }
+            return false
+        }()
+
+        return TaktEventPopoverView(
+            state: state,
+            actionDelegate: actionDelegate,
+            isQuickLook: isQuickLook,
+            onClose: {
+                withAnimation(popoverAnimation) {
+                    state.dismissEditor()
+                }
+            },
+            onDockToInspector: {
+                withAnimation(paneAnimation) {
+                    state.dockPopoverToInspector()
+                }
+            }
+        )
+        .padding(.top, 12)
+        .padding(.trailing, 16)
+    }
+
+    private var conflictResolutionStrip: some View {
+        let conflict = state.conflicts[0]
+        let extraCount = state.conflicts.count - 1
+
+        return HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(theme.rsvpTentative.color)
+
+            Text(
+                extraCount > 0
+                    ? "Sync conflict on \"\(conflict.eventTitle)\" (+\(extraCount) more)"
+                    : "Sync conflict on \"\(conflict.eventTitle)\""
+            )
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(theme.textPrimary.color)
+            .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            Button("Re-apply mine") {
+                actionDelegate.reapplyConflict(conflictID: conflict.id)
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(theme.accent.color)
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(theme.bgElevated.color)
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+
+            Button("Dismiss") {
+                actionDelegate.dismissConflict(conflictID: conflict.id)
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(theme.textSecondary.color)
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(theme.bgHover.color)
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 32)
+        .background(theme.rsvpTentative.withOpacity(0.10).color)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(theme.borderSubtle.color)
+                .frame(height: TaktMetrics.hairlineWidth())
+        }
+    }
+
+    // MARK: - Actions & Keyboard Handling
+
+    private func createNewDraft() {
+        guard let draft = EventEditorLogic.makeNewDraft(
+            selectedDate: state.selectedDate,
+            calendars: state.calendars,
+            defaultDurationMinutes: state.preferences.defaultEventDurationMinutes,
+            defaultReminderMinutes: state.preferences.defaultReminderMinutes
+        ) else {
+            return
+        }
+        state.activeDraft = draft
+        if state.isInspectorVisible {
+            state.editorPresentation = .inspector(eventID: nil)
+        } else {
+            state.editorPresentation = .popover(eventID: nil)
+        }
+    }
+
+    private func handleKeyEvent(_ keyEvent: TaktKeyEvent) -> Bool {
+        guard let action = TaktKeyboardRouter.resolve(
+            event: keyEvent,
+            isTextInputFocused: false,
+            isInspectorVisible: state.isInspectorVisible,
+            hasSelectedEvent: state.selectedEventID != nil
+        ) else {
+            return false
+        }
+
+        switch action {
+        case let .selectView(mode):
+            state.selectViewMode(mode)
+        case .jumpToToday:
+            state.jumpToToday()
+        case let .stepPeriod(delta):
+            state.stepPeriod(by: delta)
+        case let .slideDays(delta):
+            state.slideDays(by: delta)
+        case .createEvent:
+            createNewDraft()
+        case .editSelectedEvent:
+            if let eventID = state.selectedEventID {
+                state.presentEvent(id: eventID, quickLook: false)
+            }
+        case .toggleQuickLook:
+            if case .quickLook = state.editorPresentation {
+                state.dismissEditor()
+            } else if let eventID = state.selectedEventID, !state.isInspectorVisible {
+                state.presentEvent(id: eventID, quickLook: true)
+            }
+        case .deleteSelectedEvent:
+            guard let eventID = state.selectedEventID,
+                  let occurrence = state.occurrences.first(where: { $0.masterEvent.id == eventID }) else {
+                return false
+            }
+            let calendar = state.calendar(forID: occurrence.masterEvent.calendarID)
+            guard !EventEditorLogic.isReadOnly(calendar: calendar, event: occurrence.masterEvent) else {
+                return true
+            }
+            let isRecurring = occurrence.masterEvent.rrule != nil || occurrence.masterEvent.recurringMasterID != nil
+            if isRecurring {
+                // Open editor so user can confirm recurrence scope safely.
+                state.presentEvent(id: eventID, quickLook: false)
+            } else {
+                actionDelegate.deleteEvent(
+                    eventID: eventID,
+                    recurrenceScope: .all,
+                    sendUpdates: state.preferences.defaultSendUpdates
+                )
+                state.selectedEventID = nil
+                state.dismissEditor()
+            }
+        case .toggleSidebar:
+            withAnimation(paneAnimation) {
+                state.toggleSidebar()
+            }
+        case .toggleInspector:
+            withAnimation(paneAnimation) {
+                state.toggleInspector()
+            }
+        case .syncNow:
+            actionDelegate.syncAllNow()
+        case .openSettings:
+            actionDelegate.openSettings(tab: state.activeSettingsTab)
+        case .escape:
+            let outcome = TaktKeyboardRouter.resolveEscape(
+                hasActiveDragOrInlineEdit: false,
+                hasFloatingEditorOrDraft: state.editorPresentation.isFloating || state.activeDraft != nil,
+                hasSelectedEvent: state.selectedEventID != nil
+            )
+            switch outcome {
+            case .cancelDragOrInlineEdit:
+                onRequestFocusGrid?()
+            case .dismissEditorOrDraft:
+                withAnimation(popoverAnimation) {
+                    state.dismissEditor()
+                }
+            case .deselectEvent:
+                state.selectedEventID = nil
+                if case .inspector = state.editorPresentation {
+                    state.editorPresentation = .inspector(eventID: nil)
+                }
+            case .focusGrid:
+                onRequestFocusGrid?()
+            }
+        }
+        return true
+    }
+}
