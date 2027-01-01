@@ -662,6 +662,9 @@ public actor GoogleSyncActor {
                 try await eventStore.upsertEvents([saved])
                 try await eventStore.replaceAttendees(updatedDTO.toAttendees(eventID: saved.id), forEventID: saved.id)
             }
+            if let masterID {
+                await refreshMasterETagIfPossible(masterID: masterID, calendar: calendar)
+            }
 
         case .thisAndFollowing:
             let splitStart = payload.splitStartDate ?? event.startDate
@@ -710,7 +713,7 @@ public actor GoogleSyncActor {
                 eventRemoteID: oldMasterRemoteID,
                 dto: patchDTO,
                 sendUpdates: payload.sendUpdates,
-                expectedETag: payload.forceOverwrite ? nil : (payload.expectedETag ?? oldMaster.eTag)
+                expectedETag: payload.forceOverwrite ? nil : (oldMaster.eTag ?? payload.expectedETag)
             )
             if let updatedMaster = patchedMasterDTO.toDomain(
                 calendarID: calendar.id,
@@ -828,6 +831,9 @@ public actor GoogleSyncActor {
                 recurrenceID: originalStart
             )
             try await eventStore.upsertEvents([cancelled])
+            if let masterID {
+                await refreshMasterETagIfPossible(masterID: masterID, calendar: calendar)
+            }
 
         case .thisAndFollowing:
             guard let event = localEvent else { return }
@@ -862,7 +868,7 @@ public actor GoogleSyncActor {
                 eventRemoteID: oldMasterRemoteID,
                 dto: GoogleEventDTO(recurrence: [truncatedLine]),
                 sendUpdates: payload.sendUpdates,
-                expectedETag: payload.forceOverwrite ? nil : (payload.expectedETag ?? oldMaster.eTag)
+                expectedETag: payload.forceOverwrite ? nil : (oldMaster.eTag ?? payload.expectedETag)
             )
             if let updatedMaster = patchedDTO.toDomain(
                 calendarID: calendar.id,
@@ -1002,6 +1008,26 @@ public actor GoogleSyncActor {
             queryItems: [URLQueryItem(name: "sendUpdates", value: sendUpdates.rawValue)]
         )
         _ = try await performRequest(url: url, method: "DELETE", ifMatch: expectedETag)
+    }
+
+    /// Best-effort refresh of a recurring master's `eTag` after mutating one of its instances,
+    /// because Google Calendar bumps the master's `etag` when an exception is edited or deleted.
+    private func refreshMasterETagIfPossible(masterID: UUID, calendar: CalendarSource) async {
+        guard var master = try? await eventStore.fetchEvent(id: masterID),
+              let masterRemoteID = master.remoteID,
+              !master.isDirty,
+              let url = try? makeURL(pathSegments: ["calendars", calendar.remoteID, "events", masterRemoteID]) else {
+            return
+        }
+        guard let (data, _) = try? await performRequest(url: url, method: "GET"),
+              let dto = try? decodeEvent(from: data),
+              let freshETag = dto.etag,
+              !freshETag.isEmpty,
+              freshETag != master.eTag else {
+            return
+        }
+        master.eTag = freshETag
+        try? await eventStore.upsertEvents([master])
     }
 
     private func decodeEvent(from data: Data) throws -> GoogleEventDTO {

@@ -349,7 +349,9 @@ struct Milestone05RegressionTests {
             let url = request.url!
             let method = request.httpMethod ?? "GET"
             requests.append("\(method) \(url.path)?\(url.query ?? "")")
-            #expect(url.query?.contains("sendUpdates=none") == true)
+            if method != "GET" {
+                #expect(url.query?.contains("sendUpdates=none") == true)
+            }
 
             if method == "DELETE" {
                 return makeJSONResponse(url: url, status: 204, body: "")
@@ -708,5 +710,128 @@ struct Milestone05RegressionTests {
         #expect(deletedPaths.values.contains(where: { $0.contains("DELETE") && $0.hasSuffix("/events/master-del") }))
         #expect(try await store.fetchEvent(id: master.id) == nil)
         #expect(try await store.fetchEvent(id: override.id) == nil)
+    }
+
+    @Test("Deleting one instance refreshes master eTag so following 'thisAndFollowing' delete avoids 412")
+    func deleteInstanceRefreshesMasterETagForFollowingDelete() async throws {
+        let testID = UUID().uuidString
+        defer { RegressionURLProtocol.unregister(id: testID) }
+
+        let seenIfMatch = LockedList<String>()
+        RegressionURLProtocol.register(id: testID) { request in
+            let url = request.url!
+            let method = request.httpMethod ?? "GET"
+            if method == "DELETE" && url.path.contains("_") {
+                return makeJSONResponse(url: url, status: 204, body: "")
+            }
+            if method == "GET" && url.path.hasSuffix("/events/master-seq") {
+                return makeJSONResponse(url: url, status: 200, body: """
+                {
+                  "id": "master-seq",
+                  "status": "confirmed",
+                  "summary": "Seq",
+                  "start": { "dateTime": "2027-01-01T09:00:00Z", "timeZone": "UTC" },
+                  "end": { "dateTime": "2027-01-01T09:30:00Z", "timeZone": "UTC" },
+                  "recurrence": ["RRULE:FREQ=DAILY;COUNT=5"],
+                  "etag": "\\"etag-bumped\\""
+                }
+                """)
+            }
+            if method == "PATCH" && url.path.hasSuffix("/events/master-seq") {
+                let ifMatch = request.value(forHTTPHeaderField: "If-Match") ?? ""
+                seenIfMatch.append(ifMatch)
+                guard ifMatch == "\"etag-bumped\"" else {
+                    return makeJSONResponse(url: url, status: 412, body: #"{"error":{"code":412,"message":"Stale"}}"#)
+                }
+                return makeJSONResponse(url: url, status: 200, body: """
+                {
+                  "id": "master-seq",
+                  "status": "confirmed",
+                  "summary": "Seq",
+                  "start": { "dateTime": "2027-01-01T09:00:00Z", "timeZone": "UTC" },
+                  "end": { "dateTime": "2027-01-01T09:30:00Z", "timeZone": "UTC" },
+                  "recurrence": ["RRULE:FREQ=DAILY;UNTIL=20270102T085959Z"],
+                  "etag": "\\"etag-truncated\\""
+                }
+                """)
+            }
+            return makeJSONResponse(url: url, status: 404, body: "{}")
+        }
+
+        let db = try DatabaseManager(inMemory: true)
+        let store = EventStore(databaseManager: db)
+        let account = Account(provider: .google, displayName: "SeqTest")
+        try await store.saveAccount(account)
+        let cal = CalendarSource(accountID: account.id, remoteID: "primary", title: "Primary")
+        try await store.saveCalendar(cal)
+
+        let jan1 = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 1, hour: 9, in: "UTC"))
+        let jan2 = try #require(TimezoneMath.makeDate(year: 2027, month: 1, day: 2, hour: 9, in: "UTC"))
+        let master = Event(
+            calendarID: cal.id,
+            remoteID: "master-seq",
+            title: "Seq",
+            startDate: jan1,
+            endDate: jan1.addingTimeInterval(1800),
+            timeZoneID: "UTC",
+            rrule: "FREQ=DAILY;COUNT=5",
+            eTag: "\"etag-initial\""
+        )
+        try await store.upsertEvents([master])
+
+        let keychain = InMemoryKeychainStore(initialTokens: [
+            account.id: OAuthTokens(
+                accessToken: "valid",
+                refreshToken: "refresh",
+                expiresAt: Date().addingTimeInterval(3600),
+                clientConfig: regressionConfig
+            )
+        ])
+        let coordinator = SyncCoordinator(
+            eventStore: store,
+            keychainStore: keychain,
+            oauthClient: StubOAuthClient(),
+            networkMonitor: StaticNetworkPathMonitor(initialState: .online),
+            session: makeRegressionSession(testID: testID)
+        )
+
+        // 1. Delete single instance (Jan 1) -> master eTag is bumped server-side and refreshed locally
+        try await coordinator.enqueueEventMutation(
+            accountID: account.id,
+            event: master,
+            operation: .delete,
+            payload: PendingMutationPayload(
+                calendarID: cal.id,
+                remoteID: master.remoteID,
+                expectedETag: "\"etag-initial\"",
+                sendUpdates: .none,
+                recurrenceScope: .this,
+                occurrenceOriginalStart: jan1,
+                eventSnapshot: master
+            ),
+            flushImmediately: true
+        )
+        #expect(try await store.fetchEvent(id: master.id)?.eTag == "\"etag-bumped\"")
+
+        // 2. Immediately delete "This and following" starting Jan 2 using stale payload eTag -> succeeds with zero 412!
+        try await coordinator.enqueueEventMutation(
+            accountID: account.id,
+            event: master,
+            operation: .delete,
+            payload: PendingMutationPayload(
+                calendarID: cal.id,
+                remoteID: master.remoteID,
+                expectedETag: "\"etag-initial\"",
+                sendUpdates: .none,
+                recurrenceScope: .thisAndFollowing,
+                splitStartDate: jan2,
+                eventSnapshot: master
+            ),
+            flushImmediately: true
+        )
+
+        #expect(seenIfMatch.values == ["\"etag-bumped\""])
+        #expect(await coordinator.snapshotConflicts().isEmpty)
+        #expect(try await store.fetchEvent(id: master.id)?.eTag == "\"etag-truncated\"")
     }
 }
