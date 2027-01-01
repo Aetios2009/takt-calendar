@@ -1,10 +1,8 @@
 name: CI
 
+# Automatic push/PR triggers are paused while we are in the design phase.
+# Re-enable push/pull_request once we begin building Milestone 0.5.
 on:
-  push:
-    branches: [ main ]
-  pull_request:
-    branches: [ main ]
   workflow_dispatch:
 
 jobs:
