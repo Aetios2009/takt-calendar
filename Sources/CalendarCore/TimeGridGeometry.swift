@@ -29,15 +29,20 @@ public struct TimeGridGeometry: Sendable {
     ) {
         self.days = days
         self.calendar = calendar
-        self.dayColumnWidth = max(1, dayColumnWidth)
-        self.hourHeight = max(1, hourHeight)
+        self.dayColumnWidth = dayColumnWidth.isFinite ? max(1, dayColumnWidth) : 1
+        self.hourHeight = hourHeight.isFinite ? max(1, hourHeight) : 1
     }
 
     /// Returns the clamped day column index for a horizontal canvas coordinate.
     public func dayIndex(forX x: CGFloat) -> Int {
         guard !days.isEmpty else { return 0 }
-        let raw = Int(floor(x / dayColumnWidth))
-        return max(0, min(days.count - 1, raw))
+        guard x.isFinite else {
+            return x == .infinity ? days.count - 1 : 0
+        }
+        let raw = floor(Double(x) / Double(dayColumnWidth))
+        if raw <= 0 { return 0 }
+        if raw >= Double(days.count - 1) { return days.count - 1 }
+        return Int(raw)
     }
 
     /// DST-safe minute count for a specific day column (1440 normally, 1380/1500 on DST transitions).
@@ -57,7 +62,12 @@ public struct TimeGridGeometry: Sendable {
         snap: SnapGranularity
     ) -> Int {
         let maxMinutes = dayDurationMinutes(forDayIndex: dayIndex)
+        guard y.isFinite else {
+            return y == .infinity ? maxMinutes : 0
+        }
         let rawMinutes = (Double(y) / Double(hourHeight)) * 60.0
+        if rawMinutes <= 0 { return 0 }
+        if rawMinutes >= Double(maxMinutes) { return maxMinutes }
         let step = Double(snap.rawValue)
         let snapped = Int(round(rawMinutes / step)) * snap.rawValue
         return max(0, min(maxMinutes, snapped))

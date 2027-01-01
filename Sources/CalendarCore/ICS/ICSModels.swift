@@ -40,6 +40,41 @@ public struct ICSReminder: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// Pure codec decoding both `[ICSReminder]` JSON arrays and Google-style
+/// `{"useDefault": ..., "overrides": [{"method": ..., "minutes": ...}]}` payloads.
+public enum EventRemindersCodec {
+    private struct GoogleLikeOverride: Decodable {
+        let method: String?
+        let minutes: Int?
+    }
+
+    private struct GoogleLikeEnvelope: Decodable {
+        let overrides: [GoogleLikeOverride]?
+    }
+
+    public static func decode(from json: String?) -> [ICSReminder] {
+        guard let json, let data = json.data(using: .utf8) else { return [] }
+        if let array = try? JSONDecoder().decode([ICSReminder].self, from: data) {
+            return array
+        }
+        if let wrapped = try? JSONDecoder().decode(GoogleLikeEnvelope.self, from: data),
+           let overrides = wrapped.overrides {
+            return overrides.compactMap { item in
+                guard let minutes = item.minutes else { return nil }
+                return ICSReminder(method: item.method ?? "popup", minutes: minutes)
+            }
+        }
+        return []
+    }
+
+    public static func encode(_ reminders: [ICSReminder]) -> String? {
+        guard !reminders.isEmpty, let data = try? JSONEncoder().encode(reminders) else {
+            return nil
+        }
+        return String(data: data, encoding: .utf8)
+    }
+}
+
 /// Non-fatal diagnostic emitted when parsing an `.ics` payload.
 public struct ICSWarning: Equatable, Hashable, Sendable {
     public let line: Int?
@@ -61,6 +96,7 @@ public struct ICSParsedEvent: Equatable, Sendable {
     public var sequence: Int?
     public var lastModified: Date?
     public var rawURL: URL?
+    public var categories: [String]
 
     public init(
         event: Event,
@@ -68,7 +104,8 @@ public struct ICSParsedEvent: Equatable, Sendable {
         reminders: [ICSReminder] = [],
         sequence: Int? = nil,
         lastModified: Date? = nil,
-        rawURL: URL? = nil
+        rawURL: URL? = nil,
+        categories: [String] = []
     ) {
         self.event = event
         self.attendees = attendees
@@ -76,6 +113,7 @@ public struct ICSParsedEvent: Equatable, Sendable {
         self.sequence = sequence
         self.lastModified = lastModified
         self.rawURL = rawURL
+        self.categories = categories
     }
 }
 

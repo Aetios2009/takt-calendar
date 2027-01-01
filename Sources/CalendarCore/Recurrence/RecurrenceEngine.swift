@@ -6,6 +6,96 @@ import Foundation
 public enum RecurrenceEngine {
     private static let maxGeneratedIterations = 20_000
 
+    private struct CivilDay: Hashable {
+        let year: Int
+        let month: Int
+        let day: Int
+
+        init(date: Date, calendar: Calendar) {
+            let comps = calendar.dateComponents([.year, .month, .day], from: date)
+            self.year = comps.year ?? 0
+            self.month = comps.month ?? 0
+            self.day = comps.day ?? 0
+        }
+    }
+
+    private struct ExdateIndex {
+        let isAllDay: Bool
+        let calendar: Calendar
+        var civilDays: Set<CivilDay> = []
+        var timedBuckets: [Int64: [Date]] = [:]
+
+        init(exdates: [Date], isAllDay: Bool, calendar: Calendar) {
+            self.isAllDay = isAllDay
+            self.calendar = calendar
+            if isAllDay {
+                civilDays.reserveCapacity(exdates.count)
+                for date in exdates {
+                    civilDays.insert(CivilDay(date: date, calendar: calendar))
+                }
+            } else {
+                for date in exdates {
+                    let key = Int64(date.timeIntervalSince1970.rounded())
+                    timedBuckets[key, default: []].append(date)
+                }
+            }
+        }
+
+        func contains(_ date: Date) -> Bool {
+            if isAllDay {
+                return civilDays.contains(CivilDay(date: date, calendar: calendar))
+            }
+            let key = Int64(date.timeIntervalSince1970.rounded())
+            for candidateKey in (key - 1)...(key + 1) {
+                if let bucket = timedBuckets[candidateKey],
+                   bucket.contains(where: { abs($0.timeIntervalSince(date)) < 1.0 }) {
+                    return true
+                }
+            }
+            return false
+        }
+    }
+
+    private struct OverrideIndex {
+        let isAllDay: Bool
+        let calendar: Calendar
+        var civilBuckets: [CivilDay: [Event]] = [:]
+        var timedBuckets: [Int64: [Event]] = [:]
+
+        init(overrides: [Event], isAllDay: Bool, calendar: Calendar) {
+            self.isAllDay = isAllDay
+            self.calendar = calendar
+            for override in overrides {
+                let target = override.recurrenceID ?? override.startDate
+                if isAllDay {
+                    civilBuckets[CivilDay(date: target, calendar: calendar), default: []].append(override)
+                } else {
+                    let key = Int64(target.timeIntervalSince1970.rounded())
+                    timedBuckets[key, default: []].append(override)
+                }
+            }
+        }
+
+        func matches(for occurrenceStart: Date) -> [Event] {
+            if isAllDay {
+                return civilBuckets[CivilDay(date: occurrenceStart, calendar: calendar)] ?? []
+            }
+            let key = Int64(occurrenceStart.timeIntervalSince1970.rounded())
+            var result: [Event] = []
+            for candidateKey in (key - 1)...(key + 1) {
+                if let bucket = timedBuckets[candidateKey] {
+                    for override in bucket {
+                        let target = override.recurrenceID ?? override.startDate
+                        if abs(target.timeIntervalSince(occurrenceStart)) < 1.0 {
+                            result.append(override)
+                        }
+                    }
+                }
+            }
+            return result
+        }
+    }
+
     public static func expand(
         master: Event,
         in window: DateInterval,
@@ -17,11 +107,14 @@ public enum RecurrenceEngine {
         let allExdates = master.exdates + exdates
         let duration = max(0, master.endDate.timeIntervalSince(master.startDate))
 
-        guard let rruleString = master.rrule, let rule = RecurrenceRule(rruleString: rruleString) else {
-            let masterInterval = DateInterval(start: master.startDate, end: master.endDate)
-            guard masterInterval.intersects(window) else { return [] }
-            return [EventOccurrence(masterEvent: master, occurrenceStart: master.startDate, occurrenceEnd: master.endDate)]
+        guard let rruleString = master.rrule,
+              let rule = RecurrenceRule(rruleString: rruleString, timeZoneID: master.timeZoneID) else {
+            let safeEnd = max(master.startDate, master.endDate)
+            guard intersects(start: master.startDate, end: safeEnd, window: window) else { return [] }
+            return [EventOccurrence(masterEvent: master, occurrenceStart: master.startDate, occurrenceEnd: safeEnd)]
         }
+
+        guard isRuleFeasible(rule) else { return [] }
 
         let effectiveOverrides = overrides.filter { $0.recurringMasterID == master.id }
         var occurrences: [EventOccurrence] = []
@@ -30,8 +123,12 @@ public enum RecurrenceEngine {
         var cal = TimezoneMath.calendar(for: master.timeZoneID)
         cal.firstWeekday = rule.weekStart.calendarWeekday
 
+        let exdateIndex = ExdateIndex(exdates: allExdates, isAllDay: master.isAllDay, calendar: cal)
+        let overrideIndex = OverrideIndex(overrides: effectiveOverrides, isAllDay: master.isAllDay, calendar: cal)
+        let allDaySpanDays: Int? = master.isAllDay ? computeAllDaySpanDays(master: master, calendar: cal) : nil
+
         let timeComponents = cal.dateComponents([.hour, .minute, .second], from: master.startDate)
-        let candidateStarts = generateCandidateStarts(
+        let generated = generateCandidateStarts(
             masterStart: master.startDate,
             rule: rule,
             calendar: cal,
@@ -40,7 +137,7 @@ public enum RecurrenceEngine {
         )
 
         var emittedCount = 0
-        for start in candidateStarts {
+        for start in generated.dates {
             if let until = rule.until, start > until {
                 break
             }
@@ -49,25 +146,30 @@ public enum RecurrenceEngine {
             }
             emittedCount += 1
 
-            if isExcluded(start, exdates: allExdates) {
+            if exdateIndex.contains(start) {
                 continue
             }
 
-            let end = start.addingTimeInterval(duration)
+            let end = computeOccurrenceEnd(start: start, duration: duration, allDaySpanDays: allDaySpanDays, calendar: cal)
 
             // Check if a RECURRENCE-ID override exists for this slot
-            if let override = matchingOverride(for: start, in: effectiveOverrides) {
-                matchedOverrideIDs.insert(override.id)
-                if override.status != .cancelled && intersects(
-                    start: override.startDate,
-                    end: override.endDate,
+            let slotOverrides = overrideIndex.matches(for: start)
+            if !slotOverrides.isEmpty {
+                for slotOverride in slotOverrides {
+                    matchedOverrideIDs.insert(slotOverride.id)
+                }
+                let chosen = slotOverrides.max { lhs, rhs in lhs.updatedAt < rhs.updatedAt } ?? slotOverrides[0]
+                let overrideEnd = max(chosen.startDate, chosen.endDate)
+                if chosen.status != .cancelled && intersects(
+                    start: chosen.startDate,
+                    end: overrideEnd,
                     window: window
                 ) {
                     occurrences.append(
                         EventOccurrence(
-                            masterEvent: override,
-                            occurrenceStart: override.startDate,
-                            occurrenceEnd: override.endDate,
+                            masterEvent: chosen,
+                            occurrenceStart: chosen.startDate,
+                            occurrenceEnd: overrideEnd,
                             isDetachedOverride: true
                         )
                     )
@@ -91,12 +193,13 @@ public enum RecurrenceEngine {
         // (for example, an occurrence pulled earlier from after `window.end`).
         for override in effectiveOverrides
         where !matchedOverrideIDs.contains(override.id) && override.status != .cancelled {
-            if intersects(start: override.startDate, end: override.endDate, window: window) {
+            let overrideEnd = max(override.startDate, override.endDate)
+            if intersects(start: override.startDate, end: overrideEnd, window: window) {
                 occurrences.append(
                     EventOccurrence(
                         masterEvent: override,
                         occurrenceStart: override.startDate,
-                        occurrenceEnd: override.endDate,
+                        occurrenceEnd: overrideEnd,
                         isDetachedOverride: true
                     )
                 )
@@ -109,22 +212,30 @@ public enum RecurrenceEngine {
     /// Precomputes the upper-bound timestamp for SQLite range filtering.
     /// Returns `nil` for unbounded recurring events.
     public static func computeRecurrenceEnd(master: Event) -> Date? {
-        guard let rruleString = master.rrule, let rule = RecurrenceRule(rruleString: rruleString) else {
+        guard let rruleString = master.rrule,
+              let rule = RecurrenceRule(rruleString: rruleString, timeZoneID: master.timeZoneID) else {
             return master.endDate
         }
 
+        guard isRuleFeasible(rule) else {
+            return master.startDate
+        }
+
         let duration = max(0, master.endDate.timeIntervalSince(master.startDate))
-        let untilEnd = rule.until?.addingTimeInterval(duration)
+        var cal = TimezoneMath.calendar(for: master.timeZoneID)
+        cal.firstWeekday = rule.weekStart.calendarWeekday
+        let allDaySpanDays: Int? = master.isAllDay ? computeAllDaySpanDays(master: master, calendar: cal) : nil
+        let untilEnd = rule.until.map {
+            computeOccurrenceEnd(start: $0, duration: duration, allDaySpanDays: allDaySpanDays, calendar: cal)
+        }
 
         guard let count = rule.count else {
             return untilEnd
         }
 
-        var cal = TimezoneMath.calendar(for: master.timeZoneID)
-        cal.firstWeekday = rule.weekStart.calendarWeekday
         let timeComponents = cal.dateComponents([.hour, .minute, .second], from: master.startDate)
 
-        let starts = generateCandidateStarts(
+        let generated = generateCandidateStarts(
             masterStart: master.startDate,
             rule: rule,
             calendar: cal,
@@ -132,7 +243,14 @@ public enum RecurrenceEngine {
             windowEnd: rule.until ?? Date.distantFuture,
             limitCount: count
         )
-        let countEnd = starts.prefix(count).last?.addingTimeInterval(duration) ?? master.endDate
+        // Avoid persisting a prematurely truncated upper bound if iteration cap was hit before COUNT completed.
+        if generated.hitIterationCap && generated.dates.count < count {
+            return untilEnd
+        }
+        guard let lastStart = generated.dates.prefix(count).last else {
+            return master.endDate
+        }
+        let countEnd = computeOccurrenceEnd(start: lastStart, duration: duration, allDaySpanDays: allDaySpanDays, calendar: cal)
         if let untilEnd {
             return min(untilEnd, countEnd)
         }
@@ -141,6 +259,46 @@ public enum RecurrenceEngine {
 
     // MARK: - Candidate Generation
 
+    private struct CandidateGenerationResult {
+        let dates: [Date]
+        let hitIterationCap: Bool
+    }
+
+    private static func computeAllDaySpanDays(master: Event, calendar: Calendar) -> Int {
+        guard master.endDate > master.startDate else { return 0 }
+        let startDay = calendar.startOfDay(for: master.startDate)
+        let endDay = calendar.startOfDay(for: master.endDate)
+        let rawDays = calendar.dateComponents([.day], from: startDay, to: endDay).day ?? 1
+        return max(1, rawDays)
+    }
+
+    private static func computeOccurrenceEnd(
+        start: Date,
+        duration: TimeInterval,
+        allDaySpanDays: Int?,
+        calendar: Calendar
+    ) -> Date {
+        if let allDaySpanDays {
+            guard allDaySpanDays > 0 else { return start }
+            return calendar.date(byAdding: .day, value: allDaySpanDays, to: start) ?? start.addingTimeInterval(duration)
+        }
+        return start.addingTimeInterval(duration)
+    }
+
+    private static func applyBySetPos(_ candidates: [Date], bySetPos: [Int]) -> [Date] {
+        guard !bySetPos.isEmpty, !candidates.isEmpty else { return candidates }
+        var selected: Set<Int> = []
+        let count = candidates.count
+        for pos in bySetPos {
+            if pos > 0, pos <= count {
+                selected.insert(pos - 1)
+            } else if pos < 0, abs(pos) <= count {
+                selected.insert(count + pos)
+            }
+        }
+        return selected.sorted().map { candidates[$0] }
+    }
+
     private static func generateCandidateStarts(
         masterStart: Date,
         rule: RecurrenceRule,
@@ -148,21 +306,27 @@ public enum RecurrenceEngine {
         timeComponents: DateComponents,
         windowEnd: Date,
         limitCount: Int? = nil
-    ) -> [Date] {
+    ) -> CandidateGenerationResult {
         var results: [Date] = []
         let hardLimit = min(limitCount ?? rule.count ?? Int.max, maxGeneratedIterations)
         let stopDate = min(rule.until ?? .distantFuture, windowEnd)
+        var hitCap = false
 
         switch rule.frequency {
         case .daily:
             var step = 0
             while results.count < hardLimit && step < maxGeneratedIterations {
-                guard let candidate = calendar.date(byAdding: .day, value: step * rule.interval, to: masterStart) else { break }
+                let (dayOffset, overflow) = step.multipliedReportingOverflow(by: rule.interval)
+                guard !overflow,
+                      let candidate = calendar.date(byAdding: .day, value: dayOffset, to: masterStart) else { break }
                 if candidate > stopDate { break }
                 if matchesFilters(candidate, rule: rule, calendar: calendar) {
                     results.append(candidate)
                 }
                 step += 1
+            }
+            if step >= maxGeneratedIterations && results.count < hardLimit {
+                hitCap = true
             }
 
         case .weekly:
@@ -170,40 +334,70 @@ public enum RecurrenceEngine {
                 ? [calendar.component(.weekday, from: masterStart)]
                 : Set(rule.byDay.map(\.weekday.calendarWeekday))
 
-            let weekStartDay = calendar.dateInterval(of: .weekOfYear, for: masterStart)?.start
-                ?? calendar.startOfDay(for: masterStart)
+            let masterWeekday = calendar.component(.weekday, from: masterStart)
+            let daysFromWeekStart = (masterWeekday - rule.weekStart.calendarWeekday + 7) % 7
+            let anchorDayStart = calendar.startOfDay(for: masterStart)
+            let weekStartDay = calendar.date(byAdding: .day, value: -daysFromWeekStart, to: anchorDayStart)
+                ?? anchorDayStart
 
             var weekStep = 0
             while results.count < hardLimit && weekStep < maxGeneratedIterations {
-                guard let periodStart = calendar.date(byAdding: .weekOfYear, value: weekStep * rule.interval, to: weekStartDay) else {
+                let (weekOffset, wOverflow) = weekStep.multipliedReportingOverflow(by: rule.interval)
+                let (dayBaseOffset, dOverflow) = weekOffset.multipliedReportingOverflow(by: 7)
+                guard !wOverflow, !dOverflow,
+                      let periodStart = calendar.date(byAdding: .day, value: dayBaseOffset, to: weekStartDay) else {
                     break
                 }
                 if periodStart > stopDate { break }
 
+                var weekCandidates: [Date] = []
                 for dayOffset in 0..<7 {
                     guard let day = calendar.date(byAdding: .day, value: dayOffset, to: periodStart) else { continue }
                     let weekday = calendar.component(.weekday, from: day)
                     guard targetWeekdays.contains(weekday) else { continue }
                     guard let candidate = applyTime(timeComponents, to: day, calendar: calendar) else { continue }
-                    if candidate < masterStart { continue }
-                    if candidate > stopDate { return results }
-                    if rule.byMonth.isEmpty || rule.byMonth.contains(calendar.component(.month, from: candidate)) {
-                        results.append(candidate)
-                        if results.count >= hardLimit { return results }
+                    if !rule.byMonth.isEmpty && !rule.byMonth.contains(calendar.component(.month, from: candidate)) {
+                        continue
                     }
+                    if !rule.byMonthDay.isEmpty && !matchesMonthDay(candidate, byMonthDay: rule.byMonthDay, calendar: calendar) {
+                        continue
+                    }
+                    weekCandidates.append(candidate)
+                }
+
+                for candidate in applyBySetPos(weekCandidates, bySetPos: rule.bySetPos) {
+                    if candidate < masterStart { continue }
+                    if candidate > stopDate { return CandidateGenerationResult(dates: results, hitIterationCap: false) }
+                    results.append(candidate)
+                    if results.count >= hardLimit { return CandidateGenerationResult(dates: results, hitIterationCap: false) }
                 }
                 weekStep += 1
             }
+            if weekStep >= maxGeneratedIterations && results.count < hardLimit {
+                hitCap = true
+            }
 
         case .monthly:
-            let anchorDay = calendar.component(.day, from: masterStart)
+            let anchorYM = calendar.dateComponents([.year, .month, .day], from: masterStart)
+            guard let anchorYear = anchorYM.year,
+                  let anchorMonth = anchorYM.month,
+                  let anchorDay = anchorYM.day,
+                  let firstOfAnchorMonth = calendar.date(from: DateComponents(year: anchorYear, month: anchorMonth, day: 1)) else {
+                return CandidateGenerationResult(dates: results, hitIterationCap: false)
+            }
             var monthStep = 0
             while results.count < hardLimit && monthStep < maxGeneratedIterations {
-                guard let monthDate = calendar.date(byAdding: .month, value: monthStep * rule.interval, to: calendar.startOfDay(for: masterStart)) else {
+                let (monthOffset, overflow) = monthStep.multipliedReportingOverflow(by: rule.interval)
+                guard !overflow,
+                      let monthDate = calendar.date(byAdding: .month, value: monthOffset, to: firstOfAnchorMonth) else {
                     break
                 }
                 let ym = calendar.dateComponents([.year, .month], from: monthDate)
                 guard let year = ym.year, let month = ym.month else { break }
+
+                if monthDate > stopDate {
+                    break
+                }
 
                 if !rule.byMonth.isEmpty && !rule.byMonth.contains(month) {
                     monthStep += 1
@@ -218,6 +412,8 @@ public enum RecurrenceEngine {
                     calendar: calendar
                 )
 
+                var monthCandidates: [Date] = []
+                monthCandidates.reserveCapacity(days.count)
                 for day in days {
                     var comps = DateComponents()
                     comps.year = year
@@ -226,33 +422,48 @@ public enum RecurrenceEngine {
                     comps.hour = timeComponents.hour
                     comps.minute = timeComponents.minute
                     comps.second = timeComponents.second
-                    guard let candidate = calendar.date(from: comps) else { continue }
-                    if candidate < masterStart { continue }
-                    if candidate > stopDate { return results }
-                    results.append(candidate)
-                    if results.count >= hardLimit { return results }
+                    if let candidate = calendar.date(from: comps) {
+                        monthCandidates.append(candidate)
+                    }
                 }
 
-                if let firstOfMonth = calendar.date(from: DateComponents(year: year, month: month, day: 1)),
-                   firstOfMonth > stopDate {
-                    break
+                for candidate in applyBySetPos(monthCandidates, bySetPos: rule.bySetPos) {
+                    if candidate < masterStart { continue }
+                    if candidate > stopDate { return CandidateGenerationResult(dates: results, hitIterationCap: false) }
+                    results.append(candidate)
+                    if results.count >= hardLimit { return CandidateGenerationResult(dates: results, hitIterationCap: false) }
                 }
+
                 monthStep += 1
+            }
+            if monthStep >= maxGeneratedIterations && results.count < hardLimit {
+                hitCap = true
             }
 
         case .yearly:
-            let anchorMonth = calendar.component(.month, from: masterStart)
-            let anchorDay = calendar.component(.day, from: masterStart)
+            let anchorYMD = calendar.dateComponents([.year, .month, .day], from: masterStart)
+            guard let anchorYear = anchorYMD.year,
+                  let anchorMonth = anchorYMD.month,
+                  let anchorDay = anchorYMD.day,
+                  let anchorJan1 = calendar.date(from: DateComponents(year: anchorYear, month: 1, day: 1)) else {
+                return CandidateGenerationResult(dates: results, hitIterationCap: false)
+            }
+            let targetMonths = rule.byMonth.isEmpty ? [anchorMonth] : Array(Set(rule.byMonth)).sorted()
             var yearStep = 0
 
             while results.count < hardLimit && yearStep < maxGeneratedIterations {
-                guard let yearDate = calendar.date(byAdding: .year, value: yearStep * rule.interval, to: calendar.startOfDay(for: masterStart)) else {
+                let (yearOffset, overflow) = yearStep.multipliedReportingOverflow(by: rule.interval)
+                guard !overflow,
+                      let yearDate = calendar.date(byAdding: .year, value: yearOffset, to: anchorJan1) else {
+                    break
+                }
+                if yearDate > stopDate {
                     break
                 }
                 let year = calendar.component(.year, from: yearDate)
-                let months = rule.byMonth.isEmpty ? [anchorMonth] : rule.byMonth.sorted()
 
-                for month in months {
+                var yearCandidates: [Date] = []
+                for month in targetMonths {
                     let days = monthlyDays(
                         year: year,
                         month: month,
@@ -270,23 +481,27 @@ public enum RecurrenceEngine {
                         comps.hour = timeComponents.hour
                         comps.minute = timeComponents.minute
                         comps.second = timeComponents.second
-                        guard let candidate = calendar.date(from: comps) else { continue }
-                        if candidate < masterStart { continue }
-                        if candidate > stopDate { return results }
-                        results.append(candidate)
-                        if results.count >= hardLimit { return results }
+                        if let candidate = calendar.date(from: comps) {
+                            yearCandidates.append(candidate)
+                        }
                     }
                 }
 
-                if let jan1 = calendar.date(from: DateComponents(year: year, month: 1, day: 1)),
-                   jan1 > stopDate {
-                    break
+                for candidate in applyBySetPos(yearCandidates, bySetPos: rule.bySetPos) {
+                    if candidate < masterStart { continue }
+                    if candidate > stopDate { return CandidateGenerationResult(dates: results, hitIterationCap: false) }
+                    results.append(candidate)
+                    if results.count >= hardLimit { return CandidateGenerationResult(dates: results, hitIterationCap: false) }
                 }
+
                 yearStep += 1
+            }
+            if yearStep >= maxGeneratedIterations && results.count < hardLimit {
+                hitCap = true
             }
         }
 
-        return results
+        return CandidateGenerationResult(dates: results, hitIterationCap: hitCap)
     }
 
     private static func monthlyDays(
@@ -302,13 +517,20 @@ public enum RecurrenceEngine {
             return []
         }
         let maxDay = range.count
+        let firstWeekday = calendar.component(.weekday, from: firstOfMonth)
 
+        var byDayMatched: Set<Int>?
         if !rule.byDay.isEmpty {
             var matched: Set<Int> = []
             for byDay in rule.byDay {
-                let matchingDays = (1...maxDay).filter { day in
-                    guard let date = calendar.date(from: DateComponents(year: year, month: month, day: day)) else { return false }
-                    return calendar.component(.weekday, from: date) == byDay.weekday.calendarWeekday
+                let targetWeekday = byDay.weekday.calendarWeekday
+                let firstMatchDay = 1 + ((targetWeekday - firstWeekday + 7) % 7)
+                var matchingDays: [Int] = []
+                matchingDays.reserveCapacity(5)
+                var d = firstMatchDay
+                while d <= maxDay {
+                    matchingDays.append(d)
+                    d += 7
                 }
                 if let ordinal = byDay.ordinal {
                     if ordinal > 0, ordinal <= matchingDays.count {
@@ -320,9 +542,10 @@ public enum RecurrenceEngine {
                     matched.formUnion(matchingDays)
                 }
             }
-            return matched.sorted()
+            byDayMatched = matched
         }
 
+        var byMonthDayMatched: Set<Int>?
         if !rule.byMonthDay.isEmpty {
             let resolved = rule.byMonthDay.compactMap { day -> Int? in
                 if day > 0, day <= maxDay { return day }
@@ -332,13 +555,75 @@ public enum RecurrenceEngine {
                 }
                 return nil
             }
-            return Array(Set(resolved)).sorted()
+            byMonthDayMatched = Set(resolved)
+        }
+
+        if let byDayMatched, let byMonthDayMatched {
+            return byDayMatched.intersection(byMonthDayMatched).sorted()
+        }
+        if let byDayMatched {
+            return byDayMatched.sorted()
+        }
+        if let byMonthDayMatched {
+            return byMonthDayMatched.sorted()
         }
 
         if clampAnchorOnLeapMismatch {
             return [min(anchorDay, maxDay)]
         }
         return anchorDay <= maxDay ? [anchorDay] : []
+    }
+
+    private static func isRuleFeasible(_ rule: RecurrenceRule) -> Bool {
+        if let count = rule.count, count <= 0 {
+            return false
+        }
+        if !rule.byMonth.isEmpty && !rule.byMonthDay.isEmpty {
+            let hasPossibleDay = rule.byMonth.contains { month in
+                guard let maxPossible = maxDaysInMonth(month) else { return false }
+                return rule.byMonthDay.contains { day in
+                    day != 0 && abs(day) <= maxPossible
+                }
+            }
+            if !hasPossibleDay {
+                return false
+            }
+        }
+        if (rule.frequency == .monthly || rule.frequency == .yearly) && !rule.byDay.isEmpty {
+            let hasPossibleByDay = rule.byDay.contains { byDay in
+                guard let ordinal = byDay.ordinal else { return true }
+                if rule.frequency == .monthly || !rule.byMonth.isEmpty {
+                    return (1...5).contains(abs(ordinal))
+                }
+                return (1...53).contains(abs(ordinal))
+            }
+            if !hasPossibleByDay {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func maxDaysInMonth(_ month: Int) -> Int? {
+        switch month {
+        case 2: return 29
+        case 4, 6, 9, 11: return 30
+        case 1, 3, 5, 7, 8, 10, 12: return 31
+        default: return nil
+        }
+    }
+
+    private static func matchesMonthDay(_ date: Date, byMonthDay: [Int], calendar: Calendar) -> Bool {
+        let day = calendar.component(.day, from: date)
+        guard let range = calendar.range(of: .day, in: .month, for: date) else {
+            return byMonthDay.contains(day)
+        }
+        let maxDay = range.count
+        return byMonthDay.contains { ruleDay in
+            if ruleDay > 0 { return ruleDay == day }
+            if ruleDay < 0 { return maxDay + 1 + ruleDay == day }
+            return false
+        }
     }
 
     private static func matchesFilters(_ date: Date, rule: RecurrenceRule, calendar: Calendar) -> Bool {
@@ -351,11 +636,8 @@ public enum RecurrenceEngine {
                 return false
             }
         }
-        if !rule.byMonthDay.isEmpty {
-            let day = calendar.component(.day, from: date)
-            if !rule.byMonthDay.contains(day) {
-                return false
-            }
+        if !rule.byMonthDay.isEmpty && !matchesMonthDay(date, byMonthDay: rule.byMonthDay, calendar: calendar) {
+            return false
         }
         return true
     }
@@ -368,18 +650,10 @@ public enum RecurrenceEngine {
         return calendar.date(from: comps)
     }
 
-    private static func isExcluded(_ date: Date, exdates: [Date]) -> Bool {
-        exdates.contains { abs($0.timeIntervalSince(date)) < 1.0 }
-    }
-
     private static func intersects(start: Date, end: Date, window: DateInterval) -> Bool {
         if end == start {
             return start >= window.start && start < window.end
         }
         return end > window.start && start < window.end
-    }
-
-    private static func matchingOverride(for occurrenceStart: Date, in overrides: [Event]) -> Event? {
-        overrides.first { abs(($0.recurrenceID ?? $0.startDate).timeIntervalSince(occurrenceStart)) < 1.0 }
     }
 }

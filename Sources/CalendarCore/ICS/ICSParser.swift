@@ -8,10 +8,47 @@ public enum ICSParser {
         calendarID: UUID = UUID(),
         defaultTimeZoneID: String = TimeZone.current.identifier
     ) -> ICSParseResult {
-        guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+        let text: String
+        if let utf8 = String(data: data, encoding: .utf8) {
+            text = utf8
+        } else if let unfoldedUTF8 = String(data: unfoldUTF8Bytes(data), encoding: .utf8) {
+            text = unfoldedUTF8
+        } else if let latin1 = String(data: data, encoding: .isoLatin1) {
+            text = latin1
+        } else {
             return ICSParseResult(warnings: [ICSWarning(message: "Unable to decode .ics data as UTF-8 or ISO Latin-1")])
         }
         return parse(text, calendarID: calendarID, defaultTimeZoneID: defaultTimeZoneID)
+    }
+
+    /// Removes RFC 5545 folding sequences (`CRLF/LF/CR` followed by SP or HTAB) at the byte level
+    /// so files folded mid-UTF-8-codepoint still decode cleanly as UTF-8.
+    private static func unfoldUTF8Bytes(_ data: Data) -> Data {
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(data.count)
+        let source = Array(data)
+        var i = 0
+        while i < source.count {
+            let b = source[i]
+            if b == 0x0D { // CR
+                if i + 2 < source.count && source[i + 1] == 0x0A && (source[i + 2] == 0x20 || source[i + 2] == 0x09) {
+                    i += 3
+                    continue
+                }
+                if i + 1 < source.count && (source[i + 1] == 0x20 || source[i + 1] == 0x09) {
+                    i += 2
+                    continue
+                }
+            } else if b == 0x0A { // LF
+                if i + 1 < source.count && (source[i + 1] == 0x20 || source[i + 1] == 0x09) {
+                    i += 2
+                    continue
+                }
+            }
+            bytes.append(b)
+            i += 1
+        }
+        return Data(bytes)
     }
 
     /// Parses an RFC 5545 `.ics` string into structured `ICSParseResult`.
@@ -95,6 +132,7 @@ public enum ICSParser {
                         rawEvents.append(event)
                     }
                     currentEvent = nil
+                    currentAlarm = nil
                 default:
                     break
                 }
@@ -115,12 +153,12 @@ public enum ICSParser {
             } else if currentComponent == "VEVENT" {
                 currentEvent?.properties.append((prop, unfolded.lineNumber))
             } else if currentComponent == "STANDARD" && componentStack.contains("VTIMEZONE") {
-                if name == "TZOFFSETTO" {
-                    currentTZStandardOffset = ICSTimeZoneMapper.parseUTCOffset(prop.value)
+                if name == "TZOFFSETTO", let offset = ICSTimeZoneMapper.parseUTCOffset(prop.value) {
+                    currentTZStandardOffset = offset
                 }
             } else if currentComponent == "DAYLIGHT" && componentStack.contains("VTIMEZONE") {
-                if name == "TZOFFSETTO" {
-                    currentTZDaylightOffset = ICSTimeZoneMapper.parseUTCOffset(prop.value)
+                if name == "TZOFFSETTO", let offset = ICSTimeZoneMapper.parseUTCOffset(prop.value) {
+                    currentTZDaylightOffset = offset
                 }
             } else if currentComponent == "VTIMEZONE" {
                 if name == "TZID" {
@@ -365,6 +403,34 @@ public enum ICSParser {
         return output
     }
 
+    /// Splits a property value on unescaped commas (e.g. for `CATEGORIES`).
+    static func splitUnescapedCommas(_ raw: String) -> [String] {
+        var result: [String] = []
+        var buffer = ""
+        var idx = raw.startIndex
+        while idx < raw.endIndex {
+            let ch = raw[idx]
+            if ch == "\\" {
+                let next = raw.index(after: idx)
+                if next < raw.endIndex {
+                    buffer.append(ch)
+                    buffer.append(raw[next])
+                    idx = raw.index(after: next)
+                    continue
+                }
+            } else if ch == "," {
+                result.append(buffer)
+                buffer = ""
+                idx = raw.index(after: idx)
+                continue
+            }
+            buffer.append(ch)
+            idx = raw.index(after: idx)
+        }
+        result.append(buffer)
+        return result
+    }
+
     // MARK: - VEVENT Conversion
 
     private struct RawVAlarm {
@@ -405,6 +471,7 @@ public enum ICSParser {
         var sequence: Int?
         var lastModified: Date?
         var updatedAt: Date?
+        var categories: [String] = []
 
         for (prop, line) in raw.properties {
             let name = prop.name
@@ -462,6 +529,11 @@ public enum ICSParser {
                 attendeeProps.append(prop)
             case "SEQUENCE":
                 sequence = Int(prop.value.trimmingCharacters(in: .whitespacesAndNewlines))
+            case "CATEGORIES":
+                let parsedCategories = splitUnescapedCommas(prop.value)
+                    .map { unescapeText($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                categories.append(contentsOf: parsedCategories)
             case "LAST-MODIFIED":
                 lastModified = parseDateTimeProperty(
                     prop,
@@ -596,19 +668,27 @@ public enum ICSParser {
                 warnings.append(ICSWarning(uid: uid, message: "Skipping invalid VALARM trigger: \(triggerProp.value)"))
                 continue
             }
-            let totalSeconds = parsedTrigger.days * 86_400 + parsedTrigger.seconds
+            if triggerProp.firstParameter("RELATED")?.uppercased() == "END" {
+                warnings.append(ICSWarning(uid: uid, message: "Skipping RELATED=END VALARM trigger: \(triggerProp.value)"))
+                continue
+            }
+            let (daySeconds, mulOverflow) = parsedTrigger.days.multipliedReportingOverflow(by: 86_400)
+            let (totalSeconds, addOverflow) = daySeconds.addingReportingOverflow(parsedTrigger.seconds)
+            if mulOverflow || addOverflow {
+                warnings.append(ICSWarning(uid: uid, message: "Skipping overflowing VALARM trigger: \(triggerProp.value)"))
+                continue
+            }
+            if totalSeconds > 0 {
+                warnings.append(ICSWarning(uid: uid, message: "Skipping positive VALARM trigger after start: \(triggerProp.value)"))
+                continue
+            }
             // Standard reminder triggers are negative (before start) or zero
             let minutesBefore = max(0, Int((-Double(totalSeconds) / 60.0).rounded()))
             let method = (alarm.action == "EMAIL") ? "email" : "popup"
             reminders.append(ICSReminder(method: method, minutes: minutesBefore))
         }
 
-        let remindersJSON: String?
-        if !reminders.isEmpty, let encoded = try? JSONEncoder().encode(reminders) {
-            remindersJSON = String(data: encoded, encoding: .utf8)
-        } else {
-            remindersJSON = nil
-        }
+        let remindersJSON = EventRemindersCodec.encode(reminders)
 
         let eventID = UUID()
         let attendees: [EventAttendee] = attendeeProps.compactMap { prop in
@@ -665,7 +745,8 @@ public enum ICSParser {
                 reminders: reminders,
                 sequence: sequence,
                 lastModified: lastModified,
-                rawURL: rawURL
+                rawURL: rawURL,
+                categories: categories
             ),
             warnings
         )
@@ -742,8 +823,11 @@ public enum ICSParser {
               let month = Int(raw[mStart..<dStart]),
               let day = Int(raw[dStart...]),
               (1...12).contains(month),
-              (1...31).contains(day) else { return nil }
-        return TimezoneMath.makeDate(year: year, month: month, day: day, in: timeZoneID)
+              (1...31).contains(day),
+              let date = TimezoneMath.makeDate(year: year, month: month, day: day, in: timeZoneID) else { return nil }
+        let check = TimezoneMath.calendar(for: timeZoneID).dateComponents([.year, .month, .day], from: date)
+        guard check.year == year, check.month == month, check.day == day else { return nil }
+        return date
     }
 
     private static func parseDateTimeComponents(_ raw: String, timeZone: TimeZone) -> Date? {
@@ -781,7 +865,10 @@ public enum ICSParser {
         comps.hour = hour
         comps.minute = minute
         comps.second = min(second, 59)
-        return cal.date(from: comps)
+        guard let date = cal.date(from: comps) else { return nil }
+        let check = cal.dateComponents([.year, .month, .day], from: date)
+        guard check.year == year, check.month == month, check.day == day else { return nil }
+        return date
     }
 
     struct ParsedDuration {
@@ -829,15 +916,33 @@ public enum ICSParser {
 
             if !inTime {
                 switch ch {
-                case "W": days += value * 7
-                case "D": days += value
+                case "W":
+                    let (wDays, mulOv) = value.multipliedReportingOverflow(by: 7)
+                    let (newDays, addOv) = days.addingReportingOverflow(wDays)
+                    guard !mulOv, !addOv else { return nil }
+                    days = newDays
+                case "D":
+                    let (newDays, addOv) = days.addingReportingOverflow(value)
+                    guard !addOv else { return nil }
+                    days = newDays
                 default: return nil
                 }
             } else {
                 switch ch {
-                case "H": seconds += value * 3600
-                case "M": seconds += value * 60
-                case "S": seconds += value
+                case "H":
+                    let (hSec, mulOv) = value.multipliedReportingOverflow(by: 3600)
+                    let (newSec, addOv) = seconds.addingReportingOverflow(hSec)
+                    guard !mulOv, !addOv else { return nil }
+                    seconds = newSec
+                case "M":
+                    let (mSec, mulOv) = value.multipliedReportingOverflow(by: 60)
+                    let (newSec, addOv) = seconds.addingReportingOverflow(mSec)
+                    guard !mulOv, !addOv else { return nil }
+                    seconds = newSec
+                case "S":
+                    let (newSec, addOv) = seconds.addingReportingOverflow(value)
+                    guard !addOv else { return nil }
+                    seconds = newSec
                 default: return nil
                 }
             }

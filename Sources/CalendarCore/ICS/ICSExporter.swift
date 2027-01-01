@@ -219,20 +219,71 @@ public enum ICSExporter {
     private static func vTimeZoneLines(for tzID: String, events: [Event]) -> [String] {
         guard let tz = TimeZone(identifier: tzID) else { return [] }
         let refDate = events.first(where: { !$0.isAllDay && $0.timeZoneID == tzID })?.startDate ?? Date()
+
+        var gmtCal = Calendar(identifier: .gregorian)
+        gmtCal.timeZone = .gmt
+        let refYear = gmtCal.component(.year, from: refDate)
+        let yearStart = gmtCal.date(from: DateComponents(year: refYear, month: 1, day: 1)) ?? refDate
+        let yearEnd = gmtCal.date(from: DateComponents(year: refYear + 1, month: 1, day: 1)) ?? refDate.addingTimeInterval(366 * 86_400)
+
+        var standardBlock: [String]?
+        var daylightBlock: [String]?
+        var cursor = yearStart
+
+        while let transition = tz.nextDaylightSavingTimeTransition(after: cursor), transition < yearEnd {
+            let beforeInstant = transition.addingTimeInterval(-1)
+            let fromOffset = tz.secondsFromGMT(for: beforeInstant)
+            let toOffset = tz.secondsFromGMT(for: transition)
+            let isDST = tz.isDaylightSavingTime(for: transition)
+            let abbr = tz.abbreviation(for: transition) ?? tzID
+            // DTSTART in VTIMEZONE is local wall time in the prior offset (TZOFFSETFROM)
+            let localWall = transition.addingTimeInterval(TimeInterval(fromOffset))
+            let dtStartStr = formatLocalDateTime(localWall, timeZoneID: "UTC")
+            let component = isDST ? "DAYLIGHT" : "STANDARD"
+            let block = [
+                "BEGIN:\(component)",
+                "DTSTART:\(dtStartStr)",
+                "TZOFFSETFROM:\(ICSTimeZoneMapper.formatUTCOffset(fromOffset))",
+                "TZOFFSETTO:\(ICSTimeZoneMapper.formatUTCOffset(toOffset))",
+                "TZNAME:\(abbr)",
+                "END:\(component)",
+            ]
+            if isDST {
+                daylightBlock = daylightBlock ?? block
+            } else {
+                standardBlock = standardBlock ?? block
+            }
+            if standardBlock != nil && daylightBlock != nil {
+                break
+            }
+            cursor = transition
+        }
+
+        if standardBlock != nil || daylightBlock != nil {
+            var lines = ["BEGIN:VTIMEZONE", "TZID:\(tzID)"]
+            if let standardBlock {
+                lines.append(contentsOf: standardBlock)
+            }
+            if let daylightBlock {
+                lines.append(contentsOf: daylightBlock)
+            }
+            lines.append("END:VTIMEZONE")
+            return lines
+        }
+
+        // Fixed-offset timezone (no DST transitions in reference year)
         let offset = tz.secondsFromGMT(for: refDate)
         let offsetStr = ICSTimeZoneMapper.formatUTCOffset(offset)
         let abbr = tz.abbreviation(for: refDate) ?? tzID
-        let componentName = tz.isDaylightSavingTime(for: refDate) ? "DAYLIGHT" : "STANDARD"
-
         return [
             "BEGIN:VTIMEZONE",
             "TZID:\(tzID)",
-            "BEGIN:\(componentName)",
+            "BEGIN:STANDARD",
             "DTSTART:19700101T000000",
             "TZOFFSETFROM:\(offsetStr)",
             "TZOFFSETTO:\(offsetStr)",
             "TZNAME:\(abbr)",
-            "END:\(componentName)",
+            "END:STANDARD",
             "END:VTIMEZONE",
         ]
     }
@@ -255,7 +306,7 @@ public enum ICSExporter {
         var limit = maxFirstOctets
 
         for ch in line {
-            let charBytes = String(ch).utf8.count
+            let charBytes = ch.utf8.count
             if currentBytes > 0 && currentBytes + charBytes > limit {
                 folded.append(current)
                 current = " "
@@ -265,7 +316,7 @@ public enum ICSExporter {
             if charBytes > limit {
                 // Defensive fallback for extraordinarily long grapheme clusters
                 for scalar in ch.unicodeScalars {
-                    let sBytes = String(scalar).utf8.count
+                    let sBytes = scalar.utf8.count
                     if currentBytes > 0 && currentBytes + sBytes > limit {
                         folded.append(current)
                         current = " "
@@ -331,27 +382,30 @@ public enum ICSExporter {
     }
 
     private static func formatUTCDateTime(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = .gmt
-        formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
-        return formatter.string(from: date)
+        let cal = TimezoneMath.calendar(for: "UTC")
+        let c = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        return String(
+            format: "%04d%02d%02dT%02d%02d%02dZ",
+            c.year ?? 1970, c.month ?? 1, c.day ?? 1,
+            c.hour ?? 0, c.minute ?? 0, c.second ?? 0
+        )
     }
 
     private static func formatLocalDateTime(_ date: Date, timeZoneID: String) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: timeZoneID) ?? .gmt
-        formatter.dateFormat = "yyyyMMdd'T'HHmmss"
-        return formatter.string(from: date)
+        let cal = TimezoneMath.calendar(for: timeZoneID)
+        let c = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        return String(
+            format: "%04d%02d%02dT%02d%02d%02d",
+            c.year ?? 1970, c.month ?? 1, c.day ?? 1,
+            c.hour ?? 0, c.minute ?? 0, c.second ?? 0
+        )
     }
 
     private static func formatDateOnly(_ date: Date, timeZoneID: String) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: timeZoneID) ?? .current
-        formatter.dateFormat = "yyyyMMdd"
-        return formatter.string(from: date)
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: timeZoneID) ?? .current
+        let c = cal.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d%02d%02d", c.year ?? 1970, c.month ?? 1, c.day ?? 1)
     }
 
     private static func formatResponseStatus(_ status: AttendeeResponseStatus) -> String {
@@ -378,27 +432,6 @@ public enum ICSExporter {
     }
 
     private static func decodeReminders(from json: String?) -> [ICSReminder] {
-        guard let json, let data = json.data(using: .utf8) else { return [] }
-        if let array = try? JSONDecoder().decode([ICSReminder].self, from: data) {
-            return array
-        }
-        // Compatibility fallback with GoogleEventReminders JSON shape ({useDefault, overrides: [{method, minutes}]})
-        if let wrapped = try? JSONDecoder().decode(GoogleLikeReminders.self, from: data),
-           let overrides = wrapped.overrides {
-            return overrides.compactMap { item in
-                guard let minutes = item.minutes else { return nil }
-                return ICSReminder(method: item.method ?? "popup", minutes: minutes)
-            }
-        }
-        return []
+        EventRemindersCodec.decode(from: json)
     }
-}
-
-private struct GoogleLikeReminderOverride: Decodable {
-    let method: String?
-    let minutes: Int?
-}
-
-private struct GoogleLikeReminders: Decodable {
-    let overrides: [GoogleLikeReminderOverride]?
 }
