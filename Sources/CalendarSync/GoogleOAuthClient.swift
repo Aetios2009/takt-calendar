@@ -906,7 +906,7 @@ private final class LoopbackSignInSession: @unchecked Sendable {
                 return
             }
 
-            let rawHTTP = String(decoding: updatedBuffer, as: UTF8.self)
+            let rawHTTP = String(bytes: updatedBuffer, encoding: .utf8) ?? ""
             let requestInfo = Self.requestMethodAndPath(from: rawHTTP)
             guard requestInfo?.path == "/callback" else {
                 self.sendResponse(

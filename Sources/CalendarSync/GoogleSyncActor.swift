@@ -695,7 +695,7 @@ public actor GoogleSyncActor {
         newETag: String?,
         scope: RecurrenceEditScope
     ) async {
-        guard (afterIndex + 1) < mutations.count, (newRemoteID != nil || newETag != nil) else { return }
+        guard afterIndex + 1 < mutations.count, newRemoteID != nil || newETag != nil else { return }
         let decoder = JSONDecoder()
         let encoder = JSONEncoder()
         for idx in (afterIndex + 1)..<mutations.count {

@@ -25,19 +25,19 @@ internal enum TimeGridRenderCache {
     static let rightAlignedStyle: NSParagraphStyle = {
         let style = NSMutableParagraphStyle()
         style.alignment = .right
-        return style.copy() as! NSParagraphStyle
+        return style
     }()
 
     static let centerAlignedStyle: NSParagraphStyle = {
         let style = NSMutableParagraphStyle()
         style.alignment = .center
-        return style.copy() as! NSParagraphStyle
+        return style
     }()
 
     static let truncatingTailStyle: NSParagraphStyle = {
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
-        return style.copy() as! NSParagraphStyle
+        return style
     }()
 
     static func gregorianCalendar(for timeZone: TimeZone) -> Calendar {
@@ -179,10 +179,10 @@ internal enum TimeGridPanPhysics {
 
     static let lockThreshold: CGFloat = 2.5
     static let lockAxisRatio: CGFloat = 1.15
-    static let flickVelocityThreshold: CGFloat = 350
-    static let velocityProjectionSeconds: CGFloat = 0.16
-    static let minSnapDuration: TimeInterval = 0.14
-    static let maxSnapDuration: TimeInterval = 0.28
+    static let flickVelocityThreshold: CGFloat = 240
+    static let velocityProjectionSeconds: CGFloat = 0.28
+    static let minSnapDuration: TimeInterval = 0.11
+    static let maxSnapDuration: TimeInterval = 0.24
 
     /// Evaluates one scroll-wheel event against the current axis-lock state and returns the action to take.
     static func advanceAxisState(
@@ -381,8 +381,9 @@ public final class TimeGridContainerView: NSView {
     private var didPerformInitialScroll = false
 
     // Horizontal trackpad pan state
-    private let bufferDayCount = 3
+    private let bufferDayCount = 5
     private var panOffsetX: CGFloat = 0
+    private var accumulatedPanShift: Int = 0
     private var axisState = TimeGridPanPhysics.AxisState()
     private var velocitySamples: [TimeGridPanPhysics.VelocitySample] = []
     private var panSnapDisplayLink: CADisplayLink?
@@ -881,8 +882,24 @@ public final class TimeGridContainerView: NSView {
             let cutoff = now - 0.12
             velocitySamples.removeAll { $0.time < cutoff }
 
-            panOffsetX = max(-maxPan, min(maxPan, panOffsetX + delta))
-            applyPanOffsetX(panOffsetX)
+            let nextOffset = panOffsetX + delta
+            let wholeDays = Int((nextOffset / colWidth).rounded(.towardZero))
+            if wholeDays != 0, event.phase != [] || event.momentumPhase != [] {
+                let cal = currentCalendar
+                let nextDays = currentDays.compactMap { cal.date(byAdding: .day, value: wholeDays, to: $0) }
+                if nextDays.count == currentDays.count {
+                    applyLocalDayShift(nextDays, shift: wholeDays)
+                    accumulatedPanShift += wholeDays
+                    panOffsetX = nextOffset - CGFloat(wholeDays) * colWidth
+                    applyPanOffsetX(panOffsetX)
+                } else {
+                    panOffsetX = max(-maxPan, min(maxPan, nextOffset))
+                    applyPanOffsetX(panOffsetX)
+                }
+            } else {
+                panOffsetX = max(-maxPan, min(maxPan, nextOffset))
+                applyPanOffsetX(panOffsetX)
+            }
 
             // Synthetic/phase-less horizontal trackpad events snap immediately.
             if event.phase == [] && event.momentumPhase == [] {
@@ -961,6 +978,8 @@ public final class TimeGridContainerView: NSView {
     }
 
     private func commitPanSnap(targetShift: Int) {
+        let totalShift = accumulatedPanShift + targetShift
+        accumulatedPanShift = 0
         if targetShift != 0,
            let anchor = currentDays.first,
            let shifted = currentCalendar.date(byAdding: .day, value: targetShift, to: anchor) {
@@ -973,6 +992,11 @@ public final class TimeGridContainerView: NSView {
                 applyPanOffsetX(0)
             }
             currentCallbacks.onPanAnchorChanged?(shifted)
+        } else if totalShift != 0, let anchor = currentDays.first {
+            panOffsetX = 0
+            applyPanOffsetX(0)
+            canvasView.syncTooltipsAndAccessibilityIfNeeded()
+            currentCallbacks.onPanAnchorChanged?(anchor)
         } else {
             panOffsetX = 0
             applyPanOffsetX(0)

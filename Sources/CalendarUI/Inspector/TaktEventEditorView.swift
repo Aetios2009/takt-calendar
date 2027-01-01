@@ -103,7 +103,8 @@ public struct TaktEventEditorView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            if let draftBinding = Binding($draft) {
+            if let currentDraft = draft {
+                let draftBinding = safeDraftBinding(fallback: currentDraft)
                 topActionRow(draft: draftBinding)
 
                 ScrollView(.vertical, showsIndicators: true) {
@@ -1272,11 +1273,18 @@ public struct TaktEventEditorView: View {
         return calendar.date(from: comps)
     }
 
+    private func safeDraftBinding(fallback: EventDraft) -> Binding<EventDraft> {
+        Binding(
+            get: { draft ?? fallback },
+            set: { updated in
+                guard draft != nil else { return }
+                draft = updated
+            }
+        )
+    }
+
     private func formatShortDate(_ date: Date, timeZone: TimeZone) -> String {
-        let formatter = DateFormatter()
-        formatter.timeZone = timeZone
-        formatter.dateFormat = "EEE, MMM d"
-        return formatter.string(from: date)
+        TaktGridFormatting.formattedDate(date, format: "EEE, MMM d", timeZone: timeZone)
     }
 }
 

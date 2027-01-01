@@ -1285,7 +1285,7 @@ struct SyncEdgeCaseTests {
                     if count > 0 { bodyData.append(buffer, count: count) } else { break }
                 }
             }
-            capturedBody.append(String(decoding: bodyData, as: UTF8.self))
+            capturedBody.append(String(bytes: bodyData, encoding: .utf8) ?? "")
             return makeHTTPResponse(url: request.url!, status: 200, body: """
             {
               "id": "m-all",
