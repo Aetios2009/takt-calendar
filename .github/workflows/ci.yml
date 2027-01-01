@@ -1,8 +1,11 @@
 name: CI
 
-# Automatic push/PR triggers are paused while we are in the design phase.
-# Re-enable push/pull_request once we begin building Milestone 0.5.
+# Automatic push/PR triggers enabled for Milestone 0.5 implementation.
 on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -73,3 +76,26 @@ jobs:
           APP_PATH="DerivedData/Build/Products/Release/Takt.app"
           codesign --force --deep --sign - "$APP_PATH"
           codesign --verify --deep --strict "$APP_PATH"
+
+      - name: Package Takt-0.5-macos.dmg
+        run: |
+          mkdir -p dist/dmg-staging
+          cp -R "DerivedData/Build/Products/Release/Takt.app" "dist/dmg-staging/Takt.app"
+          ln -s /Applications "dist/dmg-staging/Applications"
+          hdiutil create \
+            -volname "Takt 0.5" \
+            -srcfolder "dist/dmg-staging" \
+            -ov \
+            -format UDZO \
+            "dist/Takt-0.5-macos.dmg"
+          rm -rf dist/dmg-staging
+          (cd dist && shasum -a 256 "Takt-0.5-macos.dmg" > checksums.sha256)
+
+      - name: Upload Takt-0.5-macos.dmg artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Takt-0.5-macos.dmg
+          path: |
+            dist/Takt-0.5-macos.dmg
+            dist/checksums.sha256
+          if-no-files-found: error

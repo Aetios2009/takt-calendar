@@ -18,6 +18,15 @@ public final class EventStore: Sendable {
         }
     }
 
+    public func fetchAccount(id: UUID) async throws -> Account? {
+        try await databaseManager.dbWriter.read { db in
+            try AccountRecord
+                .filter(Column("id") == id.uuidString)
+                .fetchOne(db)?
+                .toDomain()
+        }
+    }
+
     public func fetchAccounts() async throws -> [Account] {
         try await databaseManager.dbWriter.read { db in
             try AccountRecord.fetchAll(db).compactMap { $0.toDomain() }
@@ -43,6 +52,33 @@ public final class EventStore: Sendable {
     public func deleteCalendar(id: UUID) async throws {
         try await databaseManager.dbWriter.write { db in
             try db.execute(sql: "DELETE FROM calendars WHERE id = ?", arguments: [id.uuidString])
+        }
+    }
+
+    public func fetchCalendar(id: UUID) async throws -> CalendarSource? {
+        try await databaseManager.dbWriter.read { db in
+            try CalendarRecord
+                .filter(Column("id") == id.uuidString)
+                .fetchOne(db)?
+                .toDomain()
+        }
+    }
+
+    public func updateCalendarSyncToken(calendarID: UUID, syncToken: String?) async throws {
+        try await databaseManager.dbWriter.write { db in
+            try db.execute(
+                sql: "UPDATE calendars SET sync_token = ? WHERE id = ?",
+                arguments: [syncToken, calendarID.uuidString]
+            )
+        }
+    }
+
+    public func updateCalendarVisibility(calendarID: UUID, isVisible: Bool) async throws {
+        try await databaseManager.dbWriter.write { db in
+            try db.execute(
+                sql: "UPDATE calendars SET is_visible = ? WHERE id = ?",
+                arguments: [isVisible, calendarID.uuidString]
+            )
         }
     }
 
@@ -84,6 +120,26 @@ public final class EventStore: Sendable {
                 .filter(Column("calendar_id") == calendarID.uuidString && Column("remote_id") == remoteID)
                 .fetchOne(db)?
                 .toDomain()
+        }
+    }
+
+    public func fetchEvents(calendarID: UUID) async throws -> [Event] {
+        try await databaseManager.dbWriter.read { db in
+            try EventRecord
+                .filter(Column("calendar_id") == calendarID.uuidString)
+                .order(Column("start_timestamp").asc)
+                .fetchAll(db)
+                .compactMap { $0.toDomain() }
+        }
+    }
+
+    public func fetchAllEvents(limit: Int = 500) async throws -> [Event] {
+        try await databaseManager.dbWriter.read { db in
+            try EventRecord
+                .order(Column("start_timestamp").asc)
+                .limit(limit)
+                .fetchAll(db)
+                .compactMap { $0.toDomain() }
         }
     }
 
@@ -163,6 +219,96 @@ public final class EventStore: Sendable {
                 .order(Column("created_at").asc)
                 .fetchAll(db)
                 .compactMap { $0.toDomain() }
+        }
+    }
+
+    public func fetchAllPendingMutations() async throws -> [PendingMutation] {
+        try await databaseManager.dbWriter.read { db in
+            try PendingMutationRecord
+                .order(Column("created_at").asc)
+                .fetchAll(db)
+                .compactMap { $0.toDomain() }
+        }
+    }
+
+    public func updateMutationRetry(id: Int64, retryCount: Int) async throws {
+        try await databaseManager.dbWriter.write { db in
+            try db.execute(
+                sql: "UPDATE pending_mutations SET retry_count = ? WHERE id = ?",
+                arguments: [retryCount, id]
+            )
+        }
+    }
+
+    public func updateMutationPayload(id: Int64, payloadJSON: String) async throws {
+        try await databaseManager.dbWriter.write { db in
+            try db.execute(
+                sql: "UPDATE pending_mutations SET payload_json = ? WHERE id = ?",
+                arguments: [payloadJSON, id]
+            )
+        }
+    }
+
+    public func commitCalendarSync(
+        calendar: CalendarSource,
+        upsertedEvents: [Event],
+        deletedEventIDs: [UUID],
+        attendeesByEventID: [UUID: [EventAttendee]],
+        recentAttendees: [RecentAttendee],
+        deleteNonDirtyBeforeCommit: Bool
+    ) async throws {
+        let calendarRecord = CalendarRecord(from: calendar)
+        let eventRecords = upsertedEvents.map(EventRecord.init(from:))
+        try await databaseManager.dbWriter.write { db in
+            if deleteNonDirtyBeforeCommit {
+                try db.execute(
+                    sql: "DELETE FROM events WHERE calendar_id = ? AND is_dirty = 0",
+                    arguments: [calendar.id.uuidString]
+                )
+            }
+
+            for deletedID in deletedEventIDs {
+                try db.execute(
+                    sql: "DELETE FROM events WHERE id = ? OR recurring_master_id = ?",
+                    arguments: [deletedID.uuidString, deletedID.uuidString]
+                )
+            }
+
+            for record in eventRecords {
+                try record.save(db)
+            }
+
+            for (eventID, attendees) in attendeesByEventID {
+                try db.execute(
+                    sql: "DELETE FROM event_attendees WHERE event_id = ?",
+                    arguments: [eventID.uuidString]
+                )
+                for attendee in attendees {
+                    try EventAttendeeRecord(from: attendee).save(db)
+                }
+            }
+
+            for attendee in recentAttendees {
+                let normalized = attendee.email.lowercased()
+                try db.execute(
+                    sql: """
+                        INSERT INTO recent_attendees (email, display_name, last_seen_at, use_count)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(email) DO UPDATE SET
+                            display_name = COALESCE(excluded.display_name, recent_attendees.display_name),
+                            last_seen_at = MAX(recent_attendees.last_seen_at, excluded.last_seen_at),
+                            use_count = recent_attendees.use_count + 1
+                    """,
+                    arguments: [
+                        normalized,
+                        attendee.displayName,
+                        attendee.lastSeenAt.timeIntervalSince1970,
+                        attendee.useCount
+                    ]
+                )
+            }
+
+            try calendarRecord.save(db)
         }
     }
 
