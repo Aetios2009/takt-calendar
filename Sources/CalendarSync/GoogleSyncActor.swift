@@ -654,14 +654,14 @@ public actor GoogleSyncActor {
                 if payload.recurrenceScope == .this {
                     let localEvent = try await eventStore.fetchEvent(id: mutation.entityID)
                     if localEvent?.recurringMasterID != nil {
-                        try await eventStore.deleteEvent(id: mutation.entityID)
+                        try await eventStore.deleteSingleEventRow(id: mutation.entityID)
                     } else if let instanceRemoteID = payload.remoteID,
                               let instanceRow = try await eventStore.fetchEvent(
                                   calendarID: calendar.id,
                                   remoteID: instanceRemoteID
                               ),
                               instanceRow.id != mutation.entityID {
-                        try await eventStore.deleteEvent(id: instanceRow.id)
+                        try await eventStore.deleteSingleEventRow(id: instanceRow.id)
                     }
                 } else {
                     try await eventStore.deleteEvent(id: mutation.entityID)

@@ -59,14 +59,14 @@ public enum ReminderSchedulePlanner {
     public static let maxPendingNotifications = 64
     public static let defaultOffsetMinutes = 10
 
-    private struct RawRemindersPayload: Decodable {
-        let useDefault: Bool?
-        let overrides: [RawReminderOverride]?
-    }
-
-    private struct RawReminderOverride: Decodable {
+    private struct RawReminderOverride: Codable {
         let method: String?
         let minutes: Int?
+    }
+
+    private struct RawRemindersPayload: Codable {
+        let useDefault: Bool?
+        let overrides: [RawReminderOverride]?
     }
 
     /// Computes a deterministic notification identifier for an occurrence and offset.
@@ -80,7 +80,10 @@ public enum ReminderSchedulePlanner {
     }
 
     /// Parses event-level reminder offsets (in minutes) from `Event.remindersJSON`.
-    /// Returns an empty array when reminders are explicitly disabled (`useDefault: false` with no popup overrides).
+    /// Supports both Google Calendar format (`{"useDefault":false,"overrides":[...]}`)
+    /// and ICS format (`[{"method":"popup","minutes":10}]`).
+    /// Returns an empty array when reminders are explicitly disabled (`useDefault: false`
+    /// with no popup overrides, or an empty `[]` array).
     public static func reminderOffsetsMinutes(
         from remindersJSON: String?,
         defaultOffsetMinutes: Int = defaultOffsetMinutes
@@ -91,22 +94,18 @@ public enum ReminderSchedulePlanner {
             return defaultOffsetMinutes >= 0 ? [defaultOffsetMinutes] : []
         }
 
-        // Format 1: `[ICSReminder]` JSON array (`[{"method":"popup","minutes":15}]`) written by ICSParser / TaktAppController.
-        if let array = try? JSONDecoder().decode([RawReminderOverride].self, from: data) {
-            return popupOffsets(from: array)
+        // ICS format: [{"method":"popup","minutes":10}, ...]
+        if let icsArray = try? JSONDecoder().decode([RawReminderOverride].self, from: data) {
+            return popupOffsets(from: icsArray)
         }
 
-        // Format 2: Google-style `{useDefault, overrides}` JSON object.
+        // Google format: {"useDefault":Bool?, "overrides":[{"method":String?, "minutes":Int?}]}
         guard let payload = try? JSONDecoder().decode(RawRemindersPayload.self, from: data) else {
             return defaultOffsetMinutes >= 0 ? [defaultOffsetMinutes] : []
         }
 
-        var offsets: Set<Int> = []
+        var offsets = Set(popupOffsets(from: payload.overrides ?? []))
         let useDefault = payload.useDefault ?? true
-
-        if let overrides = payload.overrides {
-            offsets.formUnion(popupOffsets(from: overrides))
-        }
 
         if useDefault, defaultOffsetMinutes >= 0, payload.overrides?.isEmpty ?? true {
             offsets.insert(defaultOffsetMinutes)
@@ -115,9 +114,55 @@ public enum ReminderSchedulePlanner {
         return offsets.sorted()
     }
 
-    private static func popupOffsets(from entries: [RawReminderOverride]) -> [Int] {
+    /// Returns the primary local popup/display reminder offset (in minutes) for the Event Editor.
+    /// Returns `nil` when reminders are explicitly disabled or when no popup override exists
+    /// and `defaultOffsetMinutes` is `nil`.
+    public static func primaryPopupReminderMinutes(
+        from remindersJSON: String?,
+        defaultOffsetMinutes: Int? = defaultOffsetMinutes
+    ) -> Int? {
+        let fallback = defaultOffsetMinutes ?? -1
+        return reminderOffsetsMinutes(from: remindersJSON, defaultOffsetMinutes: fallback).first
+    }
+
+    /// Builds a Google-compatible `remindersJSON` string for a selected popup offset while
+    /// preserving any existing non-popup overrides (e.g., `email`) from `existingJSON`.
+    public static func encodeRemindersJSON(
+        popupMinutes: Int?,
+        preservingNonPopupFrom existingJSON: String? = nil
+    ) -> String? {
+        var nonPopup: [RawReminderOverride] = []
+        if let raw = existingJSON?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty,
+           let data = raw.data(using: .utf8) {
+            let existingOverrides: [RawReminderOverride]
+            if let icsArray = try? JSONDecoder().decode([RawReminderOverride].self, from: data) {
+                existingOverrides = icsArray
+            } else if let payload = try? JSONDecoder().decode(RawRemindersPayload.self, from: data) {
+                existingOverrides = payload.overrides ?? []
+            } else {
+                existingOverrides = []
+            }
+            nonPopup = existingOverrides.filter { entry in
+                let method = entry.method?.lowercased() ?? "popup"
+                return method != "popup" && method != "display"
+            }
+        }
+
+        var overrides: [RawReminderOverride] = []
+        if let popupMinutes, popupMinutes >= 0 {
+            overrides.append(RawReminderOverride(method: "popup", minutes: popupMinutes))
+        }
+        overrides.append(contentsOf: nonPopup)
+
+        let payload = RawRemindersPayload(useDefault: false, overrides: overrides)
+        guard let encoded = try? JSONEncoder().encode(payload) else { return nil }
+        return String(data: encoded, encoding: .utf8)
+    }
+
+    private static func popupOffsets(from overrides: [RawReminderOverride]) -> [Int] {
         var offsets: Set<Int> = []
-        for entry in entries {
+        for entry in overrides {
             let method = entry.method?.lowercased() ?? "popup"
             // Only local popup/display notifications map to macOS banners.
             guard method == "popup" || method == "display" else { continue }

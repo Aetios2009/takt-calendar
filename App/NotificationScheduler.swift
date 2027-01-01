@@ -43,12 +43,23 @@ public final class NotificationScheduler: NSObject, UNUserNotificationCenterDele
         centerProvider()?.delegate = self
     }
 
-    /// Requests standard alert + sound notification authorization.
+    /// Requests standard alert + sound notification authorization only when `.notDetermined`.
+    /// Returns `true` if already authorized, and `false` if denied/unavailable without re-prompting.
     public func requestAuthorization() async -> Bool {
         guard let center = centerProvider() else { return false }
-        do {
-            return try await center.requestAuthorization(options: [.alert, .sound])
-        } catch {
+        let status = await authorizationStatus(from: center)
+        switch status {
+        case .authorized, .provisional:
+            return true
+        case .denied:
+            return false
+        case .notDetermined:
+            do {
+                return try await center.requestAuthorization(options: [.alert, .sound])
+            } catch {
+                return false
+            }
+        @unknown default:
             return false
         }
     }
@@ -64,6 +75,10 @@ public final class NotificationScheduler: NSObject, UNUserNotificationCenterDele
         uses24HourTime: Bool = false
     ) async {
         guard let center = centerProvider() else { return }
+        let status = await authorizationStatus(from: center)
+        guard status == .authorized || status == .provisional else {
+            return
+        }
 
         let desired = ReminderSchedulePlanner.plan(
             occurrences: occurrences,
@@ -159,12 +174,23 @@ public final class NotificationScheduler: NSObject, UNUserNotificationCenterDele
             Self.occurrenceStartUserInfoKey: reminder.occurrenceStart.timeIntervalSince1970
         ]
 
-        let components = Calendar.current.dateComponents(
+        var calendar = Calendar.current
+        calendar.timeZone = .current
+        var components = calendar.dateComponents(
             [.year, .month, .day, .hour, .minute, .second],
             from: reminder.fireDate
         )
+        components.timeZone = calendar.timeZone
         let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
         return UNNotificationRequest(identifier: reminder.id, content: content, trigger: trigger)
+    }
+
+    private func authorizationStatus(from center: UNUserNotificationCenter) async -> UNAuthorizationStatus {
+        await withCheckedContinuation { continuation in
+            center.getNotificationSettings { settings in
+                continuation.resume(returning: settings.authorizationStatus)
+            }
+        }
     }
 
     private func pendingRequestIdentifiers(from center: UNUserNotificationCenter) async -> [String] {

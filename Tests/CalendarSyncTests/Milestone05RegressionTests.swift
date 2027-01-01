@@ -356,9 +356,10 @@ struct Milestone05RegressionTests {
             if method == "DELETE" {
                 return makeJSONResponse(url: url, status: 204, body: "")
             }
+            let responseID = method == "POST" ? "new-series" : url.lastPathComponent
             return makeJSONResponse(url: url, status: 200, body: """
             {
-              "id": "\(method == "POST" ? "new-series" : "master-r")",
+              "id": "\(responseID)",
               "status": "confirmed",
               "summary": "Standup",
               "start": { "dateTime": "2027-01-10T09:00:00Z", "timeZone": "UTC" },

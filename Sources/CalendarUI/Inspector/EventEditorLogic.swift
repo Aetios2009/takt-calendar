@@ -51,14 +51,24 @@ public enum EventEditorLogic {
         )
     }
 
-    /// Builds an editable draft from an existing `EventOccurrence`.
-    public static func makeDraft(from occurrence: EventOccurrence) -> EventDraft {
+    /// Builds an editable draft from an existing `EventOccurrence`, preserving attendees,
+    /// reminder offset, and the original occurrence start timestamp for recurring edits.
+    public static func makeDraft(
+        from occurrence: EventOccurrence,
+        attendees: [EventAttendee] = [],
+        defaultReminderMinutes: Int = ReminderSchedulePlanner.defaultOffsetMinutes
+    ) -> EventDraft {
         let event = occurrence.masterEvent
         let extractedMeetingURL = event.meetingURL
             ?? MeetingLinkExtractor.extractURL(location: event.location, notes: event.notes)
+        let reminderMinutes = ReminderSchedulePlanner.primaryPopupReminderMinutes(
+            from: event.remindersJSON,
+            defaultOffsetMinutes: defaultReminderMinutes
+        )
 
         return EventDraft(
             existingEventID: event.id,
+            originalOccurrenceStart: occurrence.occurrenceStart,
             calendarID: event.calendarID,
             title: event.title,
             startDate: occurrence.occurrenceStart,
@@ -72,10 +82,77 @@ public enum EventEditorLogic {
             transparency: event.transparency,
             visibility: event.visibility,
             colorID: event.colorID,
-            reminderMinutes: 10,
+            reminderMinutes: reminderMinutes,
             requestGoogleMeet: false,
-            attendees: []
+            attendees: attendees
         )
+    }
+
+    /// Converts a draft between timed and all-day modes with proper midnight boundaries
+    /// and exclusive end dates.
+    public static func convertDraft(
+        _ draft: EventDraft,
+        toAllDay isAllDay: Bool,
+        defaultDurationMinutes: Int = 30,
+        calendar baseCalendar: Calendar? = nil
+    ) -> EventDraft {
+        guard draft.isAllDay != isAllDay else { return draft }
+        let cal = baseCalendar ?? TimezoneMath.calendar(for: draft.timeZoneID)
+        var updated = draft
+        updated.isAllDay = isAllDay
+
+        if isAllDay {
+            let startDay = cal.startOfDay(for: draft.startDate)
+            let endDay: Date
+            if draft.endDate <= draft.startDate {
+                endDay = cal.date(byAdding: .day, value: 1, to: startDay)
+                    ?? startDay.addingTimeInterval(86_400)
+            } else {
+                let endStartOfDay = cal.startOfDay(for: draft.endDate)
+                if endStartOfDay == draft.endDate {
+                    endDay = endStartOfDay
+                } else {
+                    endDay = cal.date(byAdding: .day, value: 1, to: endStartOfDay)
+                        ?? endStartOfDay.addingTimeInterval(86_400)
+                }
+            }
+            updated.startDate = startDay
+            updated.endDate = endDay > startDay
+                ? endDay
+                : (cal.date(byAdding: .day, value: 1, to: startDay) ?? startDay.addingTimeInterval(86_400))
+        } else {
+            var comps = cal.dateComponents([.year, .month, .day], from: draft.startDate)
+            comps.hour = 9
+            comps.minute = 0
+            comps.second = 0
+            let start = cal.date(from: comps)
+                ?? cal.startOfDay(for: draft.startDate).addingTimeInterval(9 * 3_600)
+            let durationSeconds = TimeInterval(max(15, defaultDurationMinutes) * 60)
+            updated.startDate = start
+            updated.endDate = start.addingTimeInterval(durationSeconds)
+        }
+        return updated
+    }
+
+    /// Normalizes start/end dates before persistence so all-day events always preserve
+    /// midnight exclusivity (at least 1 day) and timed events have positive duration.
+    public static func normalizedDateRange(
+        for draft: EventDraft,
+        calendar baseCalendar: Calendar? = nil
+    ) -> (start: Date, end: Date) {
+        if draft.isAllDay {
+            let cal = baseCalendar ?? TimezoneMath.calendar(for: draft.timeZoneID)
+            let startDay = cal.startOfDay(for: draft.startDate)
+            let endDay = cal.startOfDay(for: draft.endDate)
+            let finalEnd = endDay > startDay
+                ? endDay
+                : (cal.date(byAdding: .day, value: 1, to: startDay) ?? startDay.addingTimeInterval(86_400))
+            return (startDay, finalEnd)
+        }
+        let finalEnd = draft.endDate > draft.startDate
+            ? draft.endDate
+            : draft.startDate.addingTimeInterval(1_800)
+        return (draft.startDate, finalEnd)
     }
 
     /// Returns `true` when the user cannot edit event details on this calendar/event.
