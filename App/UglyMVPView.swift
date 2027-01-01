@@ -706,7 +706,7 @@ struct UglyMVPView: View {
     private var topControlsBar: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                Text("Takt 0.5 Ugly MVP")
+                Text("Takt 0.2 (Ugly MVP)")
                     .font(.headline)
 
                 Divider().frame(height: 18)

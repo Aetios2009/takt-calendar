@@ -78,25 +78,29 @@ jobs:
           codesign --force --deep --sign - "$APP_PATH"
           codesign --verify --deep --strict "$APP_PATH"
 
-      - name: Package Takt-0.5-macos.dmg
+      - name: Package versioned macOS DMG
+        id: dmg
         run: |
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" App/Info.plist)
+          DMG_NAME="Takt-${VERSION}-macos.dmg"
           mkdir -p dist/dmg-staging
           cp -R "DerivedData/Build/Products/Release/Takt.app" "dist/dmg-staging/Takt.app"
           ln -s /Applications "dist/dmg-staging/Applications"
           hdiutil create \
-            -volname "Takt 0.5" \
+            -volname "Takt ${VERSION}" \
             -srcfolder "dist/dmg-staging" \
             -ov \
             -format UDZO \
-            "dist/Takt-0.5-macos.dmg"
+            "dist/${DMG_NAME}"
           rm -rf dist/dmg-staging
-          (cd dist && shasum -a 256 "Takt-0.5-macos.dmg" > checksums.sha256)
+          (cd dist && shasum -a 256 "${DMG_NAME}" > checksums.sha256)
+          echo "dmg_name=${DMG_NAME}" >> "$GITHUB_OUTPUT"
 
-      - name: Upload Takt-0.5-macos.dmg artifact
+      - name: Upload versioned macOS DMG artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Takt-0.5-macos.dmg
+          name: ${{ steps.dmg.outputs.dmg_name }}
           path: |
-            dist/Takt-0.5-macos.dmg
+            dist/${{ steps.dmg.outputs.dmg_name }}
             dist/checksums.sha256
           if-no-files-found: error

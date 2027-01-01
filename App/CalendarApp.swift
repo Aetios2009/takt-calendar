@@ -20,7 +20,7 @@ struct TaktApp: App {
     }
 
     var body: some Scene {
-        Window("Takt", id: "main") {
+        Window("Takt 0.2", id: "main") {
             Group {
                 if useUglyMVP {
                     UglyMVPView()
