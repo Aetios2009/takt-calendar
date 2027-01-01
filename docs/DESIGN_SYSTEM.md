@@ -10,7 +10,7 @@ This document defines the visual language and rendering architecture that give t
 - **Typography:**
   - UI & Event Titles: `SF Pro Text` / `SF Pro Display` (`12px`–`13px` regular/medium for dense readability).
   - Time Gutter, Countdowns & Durations: `.monospacedDigit()` so numbers never jitter when ticking or dragging.
-- **Materials & Depth:** Subtle `NSVisualEffectView` (`sidebar` / `hudWindow`) vibrancy for the left sidebar, `Cmd+K` palette, and menu bar popover; solid high-contrast canvas for the time grid so text stays razor-sharp.
+- **Materials & Depth:** Subtle `NSVisualEffectView` (`sidebar` / `hudWindow`) vibrancy for the left sidebar, floating popovers, and menu bar popover; solid high-contrast canvas for the time grid so text stays razor-sharp.
 - **Color Discipline:**
   - Chrome, gridlines, and text remain strictly neutral.
   - Color is reserved for **calendar identity** (desaturated/tuned event fills with a crisp `2.5px` left accent bar) and the **current-time indicator** (red/orange hairline).
@@ -22,7 +22,7 @@ This document defines the visual language and rendering architecture that give t
 Pure SwiftUI `ForEach` + `GeometryReader` grids struggle when rendering 200+ overlapping events with continuous hover, drag, and 120Hz scrolling due to view-graph diffing and `sizeThatFits` passes.
 
 Therefore, `CalendarUI` splits responsibilities:
-- **SwiftUI (~85%):** Sidebar, mini-month, inspector panel, settings window, onboarding, `Cmd+K` command palette, and menu bar popover.
+- **SwiftUI (~85%):** Sidebar, mini-month, inspector panel, settings window, onboarding, top bar search, and menu bar popover.
 - **AppKit (~15%):** `TimeGridView` (`NSView` wrapped via `NSViewRepresentable`) inside an `NSScrollView` for the Day/Week time grid.
 
 ---

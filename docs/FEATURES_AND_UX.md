@@ -27,7 +27,7 @@ This document defines the user-facing features and interaction flows for the mac
 ## 3. Secondary Timezone Rail & Multi-Timezone Ergonomics
 
 - **Dual Timezone Gutter:** Primary local timezone on the left gutter + optional secondary timezone rail alongside it (e.g., `PST` + `UTC` or `EST`) for remote teams.
-- **Quick Timezone Switch / Preview:** Search and pin temporary travel or teammate timezones via `Cmd+K` without changing macOS system timezone.
+- **Quick Timezone Switch / Preview:** Search and pin temporary travel or teammate timezones via the `+` button in the Primary Time Gutter (`+ PST`) or `View → Timezones` without changing macOS system timezone.
 
 ---
 
@@ -58,7 +58,7 @@ This document defines the user-facing features and interaction flows for the mac
 - **Left Sidebar (Collapsible):**
   - Mini-month navigator with event dots
   - Account & calendar tree with color toggles
-  - Quick calendar set presets (e.g., *Work*, *Personal*, *Focus*) switchable via `Cmd+K` or number shortcuts
+  - Quick calendar set presets (e.g., *Work*, *Personal*, *Focus*) switchable via the sidebar preset switcher, `View → Calendar Sets`, or `Ctrl+1`–`Ctrl+9` shortcuts
 - **Unified Multi-Provider View:** Mix Apple `EventKit` calendars, direct Google Calendar accounts, and CalDAV accounts seamlessly in one grid.
 
 ---

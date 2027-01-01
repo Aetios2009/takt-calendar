@@ -39,7 +39,7 @@ This document defines the core technology choices, system integrations, local pe
    - Notion API responses cached locally in SQLite to respect Notion's rate limits (3 req/s).
 4. **Global Ergonomics**
    - Menu bar countdown & quick-join popover (`MenuBarExtra` / `NSStatusItem`).
-   - Global keyboard shortcuts & `Cmd+K` command palette.
+   - Global & single-key keyboard shortcuts + Top Bar search (`Cmd+F`).
 
 ---
 

@@ -2,7 +2,7 @@
 
 # Calendar
 
-A fast, ultra-low-bloat, open-source native macOS calendar built in **Swift 6** (`SwiftUI` + selective `AppKit`)—combining "Swiss-watch" dark-first visual craft and `Cmd+K` speed with ~30–80 MB idle RAM and $0 GitHub/Homebrew distribution.
+A fast, ultra-low-bloat, open-source native macOS calendar built in **Swift 6** (`SwiftUI` + selective `AppKit`)—combining "Swiss-watch" dark-first visual craft and keyboard-first speed with ~30–80 MB idle RAM and $0 GitHub/Homebrew distribution.
 
 Created in [T3 Code](https://t3.codes).
 
@@ -15,8 +15,9 @@ Created in [T3 Code](https://t3.codes).
 - [Project Roadmap & Milestones](docs/ROADMAP.md)
 
 ### Design & Ergonomics
+- [1:1 Visual Specification](docs/VISUAL_SPEC.md)
 - [Design System & 120Hz Time-Grid Canvas](docs/DESIGN_SYSTEM.md)
-- [Keyboard Navigation, Shortcuts & Command Palette](docs/KEYBOARD_AND_COMMANDS.md)
+- [Keyboard Navigation & Shortcuts](docs/KEYBOARD_AND_COMMANDS.md)
 - [Menu Bar Companion & Notifications](docs/MENU_BAR_AND_NOTIFICATIONS.md)
 
 ### Engineering & Infrastructure

@@ -1,21 +1,20 @@
-# Keyboard Navigation, Shortcuts & Command Palette
+# Keyboard Navigation & Shortcuts
 
-A core differentiator over classic macOS calendars is **keyboard-first speed**: every navigation, creation, and view-switching action should be reachable without touching the mouse.
+A core differentiator over classic macOS calendars is **keyboard-first speed**: every navigation, creation, search, and view-switching action is reachable via single-key grid shortcuts and native macOS menu shortcuts—without needing a `Cmd+K` command palette.
 
 ---
 
-## 1. Command Palette (`Cmd+K`)
+## 1. Native Quick Navigation & Search
 
-A floating, Spotlight-style modal (`NSPanel` / SwiftUI) centered over the active window:
-- **Fuzzy Search:** Search across all commands, calendar presets, timezones, and upcoming events.
-- **Instant Actions:**
-  - Jump to any date (`"next friday"`, `"jan 15"`, `"today"`)
-  - Create event via natural language (`"Lunch with Sam 12:30pm"`)
-  - Switch views (`Day`, `3-Day`, `Week`, `Month`, `Agenda`)
-  - Toggle specific calendars or Calendar Sets (`Work`, `Personal`)
-  - Add/toggle secondary timezone
-  - Join next/current video meeting
-  - Copy free availability slots
+Instead of a separate command palette modal, quick actions live directly in the window chrome and standard macOS menu bar:
+- **Search Events (`/` or `Cmd+F`):** Expands an inline search field in the Top Bar backed by SQLite `events_fts` to jump to any event across history.
+- **Jump to Date (`Cmd+G` or click Month/Year title):** Opens a compact native date-picker popover (`"today"`, `"next friday"`, `"jan 15"`, or calendar picker).
+- **Create Event (`C` or `Cmd+N`):** Opens the Hybrid Event Inspector / Floating Popover with the title auto-focused (or click/drag directly on the grid).
+- **Switch Views (`D`, `W`, `M`, `A`, `1`–`9`):** Instant switching via single-key shortcuts, Top Bar segmented control, or `View` menu.
+- **Calendar Sets (`Ctrl+1`–`Ctrl+9`):** Switch presets (*Work*, *Personal*, *Focus*) from the Left Sidebar preset switcher or `View → Calendar Sets`.
+- **Secondary Timezones:** Click the `+` button in the Primary Time Gutter (`+ PST`) or use `View → Timezones`.
+- **Join Current/Next Meeting (`Cmd+Shift+J`):** Opens the detected video link from anywhere.
+- **Copy Free Availability:** Hold `Option` (or toggle Availability Mode) and drag across open grid slots.
 
 ---
 
@@ -38,8 +37,8 @@ When no text field is focused:
 | `Backspace` / `Delete` | Delete selected event (with confirmation for recurring/shared) |
 | `[` | Toggle left sidebar |
 | `]` | Toggle right inspector |
-| `/` or `Cmd+F` | Search events |
-| `Cmd+K` | Open Command Palette |
+| `/` or `Cmd+F` | Focus Top Bar event search |
+| `Cmd+G` | Open Go to Date popover |
 | `Cmd+R` | Force sync all accounts |
 | `Cmd+,` | Open Settings |
 
@@ -56,6 +55,6 @@ When no text field is focused:
 
 - `Esc` follows a strict, predictable stack:
   1. Cancel active drag/resize or inline edit
-  2. Close `Cmd+K` Command Palette or Quick Add popover
+  2. Dismiss floating Event Popover, Go-to-Date popover, or collapse Top Bar search
   3. Deselect currently selected event
   4. Return focus to the main time grid

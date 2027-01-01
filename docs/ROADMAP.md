@@ -16,7 +16,7 @@ This roadmap breaks the project into incremental, shippable milestones. Each mil
 - **Menu Bar MVP:** `NSStatusItem` with next-meeting countdown and quick-join popover.
 
 ## Milestone 2 — "Swiss-Watch" Craft & Keyboard Ergonomics
-- **`Cmd+K` Command Palette:** Fuzzy search across commands, events, dates, and calendar sets.
+- **Top Bar Search & Go to Date:** Inline `Cmd+F` / `/` event search (`events_fts`) and `Cmd+G` Go-to-Date popover.
 - **Single-Key Shortcuts:** `T`, `D`, `W`, `M`, `A`, `1`–`9`, `J`/`K`, `C`, `[`/`]`.
 - **Natural-Language Quick Add:** Local parser (`"Sync with Maya tomorrow 2pm-3pm"`).
 - **Secondary Timezone Rail:** Dual-timezone left gutter + quick timezone preview.

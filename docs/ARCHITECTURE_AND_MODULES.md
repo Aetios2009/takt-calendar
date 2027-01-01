@@ -19,7 +19,7 @@ CalendarApp (macOS .app target)
 - **`CalendarCore`** *(zero external dependencies)*: Pure Swift 6 domain models (`Event`, `CalendarAccount`, `CalendarSource`, `RecurrenceRule`), timezone/DST math, `RRULE` expansion engine, natural-language parser, and meeting-link extractor.
 - **`CalendarStorage`** *(depends on `CalendarCore`, `GRDB.swift`)*: SQLite database manager, schema migrations, WAL configuration, reactive observation (`ValueObservation`), and microsecond date-range queries.
 - **`CalendarSync`** *(depends on `CalendarCore`, `CalendarStorage`)*: Provider-specific sync actors (`EventKitSyncActor`, `GoogleSyncActor`, `CalDAVSyncActor`, `NotionSyncActor`), OAuth2 PKCE flow, Keychain token store, and offline mutation queue.
-- **`CalendarUI`** *(depends on `CalendarCore`, `CalendarStorage`)*: View models (`@MainActor`), SwiftUI chrome (sidebar, inspector, `Cmd+K` palette, settings), and AppKit `TimeGridView` / `NSStatusItem`.
+- **`CalendarUI`** *(depends on `CalendarCore`, `CalendarStorage`)*: View models (`@MainActor`), SwiftUI chrome (sidebar, inspector, top bar search, settings), and AppKit `TimeGridView` / `NSStatusItem`.
 - **`CalendarApp`**: App lifecycle (`@main`), dependency wiring, `UNUserNotificationCenter` scheduler, and `Info.plist` / entitlements.
 
 ---

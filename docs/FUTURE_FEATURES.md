@@ -4,9 +4,8 @@ Features intentionally deferred from the MVP to keep the initial release fast, m
 
 ---
 
-## 1. Keyboard & Command Palette
-- **`Cmd+K` Command Palette:** Floating `NSPanel` for jumping to dates, switching views, toggling calendar sets, pinning timezones, and running actions.
-- **Single-Key & Custom Hotkeys:** Full customizable keyboard shortcuts (e.g., `D` / `W` / `M` / `A`, `1`–`9` day counts, `T` for today, global `Cmd+Shift+J` to join next meeting) + interactive **Shortcuts** tab in Settings.
+## 1. Keyboard & Shortcuts
+- **Single-Key & Custom Hotkeys:** Full customizable keyboard shortcuts (e.g., `D` / `W` / `M` / `A`, `1`–`9` day counts, `T` for today, `Cmd+G` Go to Date, global `Cmd+Shift+J` to join next meeting) + interactive **Shortcuts** tab in Settings.
 
 ## 2. Menu Bar Enhancements
 - One-click **Join Meeting** button directly inside the menu bar popover for events with Zoom/Meet/Teams links.
