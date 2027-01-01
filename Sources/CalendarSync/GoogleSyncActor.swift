@@ -835,7 +835,12 @@ public actor GoogleSyncActor {
         calendar: CalendarSource,
         fallbackETag: String?
     ) async throws -> SyncConflict? {
-        let localEvent = payload.eventSnapshot ?? (try await eventStore.fetchEvent(id: mutation.entityID))
+        let localEvent: Event?
+        if let snapshot = payload.eventSnapshot {
+            localEvent = snapshot
+        } else {
+            localEvent = try await eventStore.fetchEvent(id: mutation.entityID)
+        }
         guard let remoteID = payload.remoteID ?? localEvent?.remoteID else {
             return nil
         }
