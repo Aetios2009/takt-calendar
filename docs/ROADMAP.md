@@ -9,26 +9,23 @@ This roadmap breaks the project into incremental, shippable milestones. Each mil
 - Set up `.gitignore` and GitHub Actions `ci.yml` (`swift test` + `xcodebuild` on `macos-latest`).
 - Add `GRDB.swift` dependency and initial SQLite schema + migrations.
 
-## Milestone 1 — Core Native Grid & EventKit MVP
-- **Storage & Core:** `Event`, `Calendar`, `Account` models, basic `EventKit` (`EKEventStore`) read/write sync actor, and `RRULE` expansion.
-- **AppKit Time Grid (`TimeGridView`):** 120Hz `NSScrollView` Day/Week grid, all-day header, current-time hairline, overlapping event column layout, drag-to-create/move/resize.
-- **SwiftUI Chrome:** Collapsible left sidebar (mini-month + calendar visibility toggles) and right-side event inspector.
-- **Menu Bar MVP:** `NSStatusItem` with next-meeting countdown and quick-join popover.
+## Milestone 1 — Core Native Grid & Direct Google Calendar MVP
+- **Storage & Core:** `Event`, `Calendar`, `Account` models, `RRULE` expansion, and local `.ics` import/export.
+- **Direct Google Calendar REST API (`GoogleSyncActor`):** Multi-account OAuth2 PKCE flow + macOS Keychain token storage, incremental `syncToken` sync, offline `pending_mutations` queue, native Google Meet links, Focus Time, Working Locations, and Google event color palettes.
+- **AppKit Time Grid (`TimeGridView`):** 120Hz `NSScrollView` Day/Week/9-Day/Month/Agenda views, all-day header, current-time hairline, overlapping event column layout, drag-to-create/move/resize.
+- **SwiftUI Chrome:** Welcome screen, collapsible left sidebar (mini-month + calendar visibility toggles), and hybrid right-side event inspector + floating popover.
+- **Menu Bar MVP & Settings:** Read-only `NSStatusItem` upcoming-events popover and 3-tab Settings window (`General`, `Accounts`, `Shortcuts`).
 
-## Milestone 2 — "Swiss-Watch" Craft & Keyboard Ergonomics
+## Milestone 2 — "Swiss-Watch" Craft, Search & Keyboard Ergonomics
 - **Top Bar Search & Go to Date:** Inline `Cmd+F` / `/` event search (`events_fts`) and `Cmd+G` Go-to-Date popover.
-- **Single-Key Shortcuts:** `T`, `D`, `W`, `M`, `A`, `1`–`9`, `J`/`K`, `C`, `[`/`]`.
-- **Natural-Language Quick Add:** Local parser (`"Sync with Maya tomorrow 2pm-3pm"`).
-- **Secondary Timezone Rail:** Dual-timezone left gutter + quick timezone preview.
-- **Drag-to-Copy Availability:** Copy formatted free slots to clipboard.
-- **Local Notifications:** `UNUserNotificationCenter` alerts with **Join Meeting** & **Snooze** actions.
+- **Single-Key & Global Shortcuts:** Customizable `T`, `D`, `W`, `M`, `A`, `1`–`9`, `J`/`K`, `C`, `[`/`]`, global `Cmd+Shift+J` (join next meeting), and global menu bar hotkey.
+- **Power-User Scheduling:** Calendar Set Presets (`Ctrl+1`–`Ctrl+9`), Drag-to-Copy Availability, Quick Timezone Switch/Preview, and optional offline Natural-Language Quick Add.
+- **Menu Bar & Notifications:** One-click **Join Meeting** & Quick-Add in the menu bar popover; actionable `UNUserNotificationCenter` alerts (**Join Meeting**, **Snooze 5m/10m**, **Open in Calendar**).
 
-## Milestone 3 — Direct Google Calendar REST API
-- OAuth2 PKCE flow + macOS Keychain token storage.
-- Incremental `syncToken` sync actor (`GoogleSyncActor`) with offline `pending_mutations` queue.
-- Native Google Meet link creation/detection, Focus Time, Working Locations, and Google event color palettes.
+## Milestone 3 — Additional Calendar & Task Providers
+- **Apple `EventKit` (`EventKitSyncActor`):** Native macOS Calendar & Reminders read/write (`EKEventStore` + `EKEventStoreChanged` + Reminders toggle).
+- **CalDAV (`CalDAVSyncActor`):** RFC 4791/5545 support for Fastmail, iCloud, Nextcloud, Radicale, and self-hosted servers.
+- **Notion Integration (`NotionSyncActor`):** Attach Notion pages to events + optional SQLite-cached Notion database sync (3 req/s token-bucket rate-limited).
 
-## Milestone 4 — CalDAV, Notion & Public Distribution
-- **CalDAV (`CalDAVSyncActor`):** RFC 4791/5545 support for Fastmail, Nextcloud, and self-hosted servers.
-- **Notion Integration:** Attach Notion pages to events + optional SQLite-cached Notion database sync (3 req/s rate-limited).
+## Milestone 4 — Public Distribution & Auto-Updates
 - **Distribution Pipeline:** `release.yml` GitHub Releases (`.zip`/`.dmg` + ad-hoc signing), `Aetios2009/homebrew-tap` Cask formula, and optional Sparkle EdDSA auto-updates.
