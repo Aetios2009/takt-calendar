@@ -276,6 +276,11 @@ final class TaktAppController: CalendarUIActionDelegate {
             let accounts = try await eventStore.fetchAccounts()
             let calendars = try await eventStore.fetchCalendars().sorted { lhs, rhs in
                 if lhs.accountID != rhs.accountID {
+                    let lhsProvider = accounts.first { $0.id == lhs.accountID }?.provider
+                    let rhsProvider = accounts.first { $0.id == rhs.accountID }?.provider
+                    if lhsProvider != rhsProvider {
+                        return lhsProvider == .google
+                    }
                     return lhs.accountID.uuidString < rhs.accountID.uuidString
                 }
                 if lhs.isPrimary != rhs.isPrimary {
@@ -452,8 +457,44 @@ final class TaktAppController: CalendarUIActionDelegate {
         return GoogleOAuthClientConfig(clientID: clientID, clientSecret: clientSecret)
     }
 
+    var oauthClientSourceLabel: String {
+        if injectedClientConfig != nil {
+            return "Status: Built-in Takt OAuth client"
+        }
+        if cachedBYOConfig != nil {
+            return "Status: Custom OAuth client configured"
+        }
+        let devURL = GoogleOAuthClientConfig.defaultLocalSecretsURL()
+        if FileManager.default.fileExists(atPath: devURL.path),
+           (try? GoogleOAuthClient.loadClientConfig(from: devURL)) != nil {
+            return "Status: Local client_secret.json configured"
+        }
+        return "Status: No OAuth client configured"
+    }
+
+    func clearBYOClientConfig() {
+        cachedBYOConfig = nil
+        Self.deleteBYOConfigFromKeychain()
+        welcomeAuthState = .idle
+        logBuffer.log(
+            RedactedLogEntry(
+                category: .oauth,
+                message: "Cleared custom BYO OAuth client config from Keychain"
+            )
+        )
+    }
+
     private static let byoKeychainService = "com.aetios2009.takt.oauth.byo"
     private static let byoKeychainAccount = "default"
+
+    private static func deleteBYOConfigFromKeychain() {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: byoKeychainService,
+            kSecAttrAccount as String: byoKeychainAccount
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
 
     private static func saveBYOConfigToKeychain(_ config: GoogleOAuthClientConfig) {
         guard let data = try? JSONEncoder().encode(config) else { return }
@@ -542,7 +583,12 @@ final class TaktAppController: CalendarUIActionDelegate {
         occurrenceOriginalStart: Date? = nil,
         requestGoogleMeet: Bool = false
     ) async throws {
-        let account = state.accounts.first { $0.id == calendar.accountID }
+        let account: Account?
+        if let cached = state.accounts.first(where: { $0.id == calendar.accountID }) {
+            account = cached
+        } else {
+            account = (try? await eventStore.fetchAccounts())?.first { $0.id == calendar.accountID }
+        }
         if account?.provider == .local {
             switch operation {
             case .create, .update:
@@ -1049,10 +1095,28 @@ final class TaktAppController: CalendarUIActionDelegate {
                 await reloadMetadataAndRefreshOccurrences()
             } catch GoogleOAuthError.cancelled {
                 welcomeAuthState = .cancelled
+                logBuffer.log(RedactedLogEntry(level: .info, category: .oauth, message: "Google sign-in cancelled"))
             } catch GoogleOAuthError.accessDenied {
                 welcomeAuthState = .error("Google sign-in access was denied.")
+                logBuffer.log(RedactedLogEntry(level: .warning, category: .oauth, message: "Google sign-in access denied"))
+            } catch let error as GoogleOAuthError {
+                welcomeAuthState = .error(error.localizedDescription)
+                logBuffer.log(
+                    RedactedLogEntry(
+                        level: .error,
+                        category: .oauth,
+                        message: "Google sign-in failed"
+                    )
+                )
             } catch {
                 welcomeAuthState = .error(error.localizedDescription)
+                logBuffer.log(
+                    RedactedLogEntry(
+                        level: .error,
+                        category: .oauth,
+                        message: "Google sign-in failed with unexpected error"
+                    )
+                )
             }
         }
     }

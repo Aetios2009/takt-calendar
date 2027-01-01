@@ -100,6 +100,8 @@ public struct TaktMainShellView<Canvas: View>: View {
         .animation(paneAnimation, value: state.isSidebarVisible)
         .animation(paneAnimation, value: state.isInspectorVisible)
         .animation(popoverAnimation, value: state.editorPresentation)
+        .ignoresSafeArea(.container, edges: .top)
+        .background(TaktWindowChromeConfigurator(theme: theme))
         .taktTheme(theme)
         .preferredColorScheme(theme.colorScheme)
     }
@@ -194,6 +196,8 @@ public struct TaktMainShellView<Canvas: View>: View {
         guard let draft = EventEditorLogic.makeNewDraft(
             selectedDate: state.selectedDate,
             calendars: state.calendars,
+            accounts: state.accounts,
+            visibleCalendarIDs: state.visibleCalendarIDs,
             defaultDurationMinutes: state.preferences.defaultEventDurationMinutes,
             defaultReminderMinutes: state.preferences.defaultReminderMinutes
         ) else {
@@ -295,5 +299,50 @@ public struct TaktMainShellView<Canvas: View>: View {
             }
         }
         return true
+    }
+}
+
+/// Configures the hosting `NSWindow` for seamless full-size content under a transparent
+/// hidden titlebar so macOS does not paint a solid gray titlebar strip above `TaktTopBarView`.
+public struct TaktWindowChromeConfigurator: NSViewRepresentable {
+    public let theme: TaktTheme
+
+    public init(theme: TaktTheme) {
+        self.theme = theme
+    }
+
+    public func makeNSView(context: Context) -> ChromeConfiguratorView {
+        let view = ChromeConfiguratorView()
+        view.theme = theme
+        return view
+    }
+
+    public func updateNSView(_ nsView: ChromeConfiguratorView, context: Context) {
+        nsView.theme = theme
+        nsView.applyWindowChrome()
+    }
+
+    @MainActor
+    public final class ChromeConfiguratorView: NSView {
+        var theme: TaktTheme = .taktDark
+
+        public override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            applyWindowChrome()
+        }
+
+        func applyWindowChrome() {
+            guard let window else { return }
+            if !window.styleMask.contains(.fullSizeContentView) {
+                window.styleMask.insert(.fullSizeContentView)
+            }
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.titlebarSeparatorStyle = .none
+            window.toolbar = nil
+            window.isMovableByWindowBackground = false
+            window.backgroundColor = theme.bgCanvas.nsColor
+            window.appearance = theme.nsAppearance
+        }
     }
 }

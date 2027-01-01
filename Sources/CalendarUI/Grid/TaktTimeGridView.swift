@@ -60,6 +60,28 @@ public struct TaktTimeGridView: NSViewRepresentable {
             state.visibleOccurrences.first(where: { $0.masterEvent.id == selectedID })?.id
         }
 
+        let draftGridItem: TaktGridEventItem? = {
+            guard let draft = state.activeDraft, draft.existingEventID == nil else { return nil }
+            let cal = state.calendar(forID: draft.calendarID)
+            let draftColor = cal.map { state.color(for: $0) } ?? state.resolvedTheme.accent
+            let draftEnd = draft.endDate > draft.startDate
+                ? draft.endDate
+                : draft.startDate.addingTimeInterval(900)
+            return TaktGridEventItem(
+                id: "draft-\(draft.id.uuidString)",
+                masterEventID: draft.id,
+                calendarID: draft.calendarID,
+                calendarTitle: cal?.title ?? "",
+                title: draft.title.isEmpty ? "New Event" : draft.title,
+                location: draft.location.isEmpty ? nil : draft.location,
+                notes: draft.notes.isEmpty ? nil : draft.notes,
+                startDate: draft.startDate,
+                endDate: draftEnd,
+                isAllDay: draft.isAllDay,
+                color: draftColor
+            )
+        }()
+
         let menuHandlers = TaktEventContextMenuHandlers.delegating(to: actionDelegate)
 
         let callbacks = TimeGridCallbacks(
@@ -67,9 +89,7 @@ public struct TaktTimeGridView: NSViewRepresentable {
                 state.presentEvent(id: item?.masterEventID)
             },
             onCreateEvent: { startDate, endDate in
-                guard let targetCalID = state.calendars.first(where: {
-                    state.visibleCalendarIDs.contains($0.id) && !$0.isReadOnly && !$0.accessRole.isReadOnly
-                })?.id ?? state.calendars.first(where: { !$0.isReadOnly })?.id else {
+                guard let targetCalID = state.preferredNewEventCalendar()?.id else {
                     return
                 }
                 state.activeDraft = EventDraft(
@@ -108,14 +128,7 @@ public struct TaktTimeGridView: NSViewRepresentable {
                 )
             },
             onPanAnchorChanged: { shiftedStartDate in
-                let targetAnchor: Date
-                if case let .customDays(count) = state.viewMode, count == 9 {
-                    targetAnchor = calendar.date(byAdding: .day, value: 1, to: shiftedStartDate) ?? shiftedStartDate
-                } else {
-                    targetAnchor = shiftedStartDate
-                }
-                state.selectedDate = targetAnchor
-                state.recomputeVisibleDateRange(calendar: calendar)
+                state.slideVisibleWindow(toStart: shiftedStartDate, calendar: calendar)
             },
             onSelectDate: { day in
                 state.selectedDate = day
@@ -131,6 +144,7 @@ public struct TaktTimeGridView: NSViewRepresentable {
             events: gridItems,
             selectedDate: state.selectedDate,
             selectedEventID: selectedOccurrenceID,
+            draftEvent: draftGridItem,
             theme: state.resolvedTheme,
             preferences: state.preferences,
             primaryTimeZone: primaryTimeZone,

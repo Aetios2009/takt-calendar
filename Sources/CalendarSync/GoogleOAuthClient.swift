@@ -264,17 +264,17 @@ public final class GoogleOAuthClient: GoogleOAuthClientProtocol, Sendable {
         let status = httpResponse.statusCode
 
         guard (200..<300).contains(status) else {
-            let errorCode = Self.extractErrorCode(from: data)
-            if status == 400 && errorCode == "invalid_grant" {
-                log(.warning, "OAuth refresh token revoked or expired", httpStatus: status, metadata: ["error": "invalid_grant"])
-                throw GoogleOAuthError.invalidGrant
-            }
+            let errorDetails = Self.extractErrorDetails(from: data)
             var metadata: [String: String] = [:]
-            if let errorCode {
+            if let errorCode = errorDetails.code {
                 metadata["error"] = errorCode
             }
             log(.error, "OAuth token refresh failed", httpStatus: status, metadata: metadata)
-            throw GoogleOAuthError.tokenRequestFailed(statusCode: status, errorCode: errorCode)
+            if status == 400 && errorDetails.code == "invalid_grant" {
+                log(.warning, "OAuth refresh token revoked or expired", httpStatus: status, metadata: ["error": "invalid_grant"])
+                throw GoogleOAuthError.invalidGrant
+            }
+            throw GoogleOAuthError.tokenRequestFailed(statusCode: status, errorCode: errorDetails.code)
         }
 
         let tokenResponse: TokenResponse
@@ -419,13 +419,13 @@ public final class GoogleOAuthClient: GoogleOAuthClientProtocol, Sendable {
         let status = httpResponse.statusCode
 
         guard (200..<300).contains(status) else {
-            let errorCode = Self.extractErrorCode(from: data)
+            let errorDetails = Self.extractErrorDetails(from: data)
             var metadata: [String: String] = [:]
-            if let errorCode {
+            if let errorCode = errorDetails.code {
                 metadata["error"] = errorCode
             }
             log(.error, "OAuth token exchange failed", httpStatus: status, metadata: metadata)
-            throw GoogleOAuthError.tokenRequestFailed(statusCode: status, errorCode: errorCode)
+            throw GoogleOAuthError.tokenRequestFailed(statusCode: status, errorCode: errorDetails.code)
         }
 
         let tokenResponse: TokenResponse
@@ -508,13 +508,13 @@ public final class GoogleOAuthClient: GoogleOAuthClientProtocol, Sendable {
         return diff == 0
     }
 
-    private static func extractErrorCode(from data: Data) -> String? {
-        guard let errorPayload = try? JSONDecoder().decode(TokenErrorResponse.self, from: data),
-              let errorCode = errorPayload.error,
-              !errorCode.isEmpty else {
-            return nil
+    private static func extractErrorDetails(from data: Data) -> (code: String?, description: String?) {
+        guard let errorPayload = try? JSONDecoder().decode(TokenErrorResponse.self, from: data) else {
+            return (nil, nil)
         }
-        return errorCode
+        let code = errorPayload.error?.isEmpty == false ? errorPayload.error : nil
+        let desc = errorPayload.errorDescription?.isEmpty == false ? errorPayload.errorDescription : nil
+        return (code, desc)
     }
 
     private func log(
@@ -569,6 +569,12 @@ private struct TokenResponse: Decodable {
 
 private struct TokenErrorResponse: Decodable {
     let error: String?
+    let errorDescription: String?
+
+    enum CodingKeys: String, CodingKey {
+        case error
+        case errorDescription = "error_description"
+    }
 }
 
 private final class ActiveSessionBox: @unchecked Sendable {

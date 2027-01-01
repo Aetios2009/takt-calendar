@@ -412,4 +412,25 @@ final class GridViewsTests: XCTestCase {
             ]
         )
     }
+
+    @MainActor
+    func testTimeGridCanvasRetainsDraftEventProperty() {
+        let canvas = TimeGridCanvasView(frame: NSRect(x: 0, y: 0, width: 700, height: 1200))
+        let start = date(2026, 12, 31, 10, 0)
+        let end = date(2026, 12, 31, 11, 0)
+        let draft = TaktGridEventItem(
+            id: "draft-1",
+            title: "Draft Meeting",
+            startDate: start,
+            endDate: end,
+            isAllDay: false
+        )
+        canvas.days = [date(2026, 12, 31)]
+        canvas.draftEvent = draft
+        XCTAssertEqual(canvas.draftEvent?.id, "draft-1")
+        XCTAssertEqual(canvas.draftEvent?.title, "Draft Meeting")
+
+        canvas.draftEvent = nil
+        XCTAssertNil(canvas.draftEvent)
+    }
 }

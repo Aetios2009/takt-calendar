@@ -822,6 +822,52 @@ public final class CalendarAppState {
         recomputeVisibleDateRange(calendar: calendar)
     }
 
+    /// Shifts the visible time-grid window directly to `startDate` without snapping Week view
+    /// back to the week start boundary, enabling smooth horizontal trackpad panning.
+    public func slideVisibleWindow(toStart startDate: Date, calendar: Calendar = .current) {
+        let startDay = calendar.startOfDay(for: startDate)
+        let columnCount = max(1, min(9, viewMode.columnCount ?? 7))
+        let endDay = calendar.date(byAdding: .day, value: columnCount, to: startDay)
+            ?? startDay.addingTimeInterval(Double(columnCount) * 86_400)
+
+        if case let .customDays(count) = viewMode, count == 9 {
+            selectedDate = calendar.date(byAdding: .day, value: 1, to: startDay) ?? startDay
+        } else {
+            selectedDate = startDay
+        }
+        visibleDateRange = DateInterval(start: startDay, end: endDay)
+    }
+
+    /// Chooses the default destination calendar for new events, preferring a visible writable
+    /// primary Google calendar before falling back to other writable or local calendars.
+    public func preferredNewEventCalendar() -> CalendarSource? {
+        Self.preferredNewEventCalendar(
+            calendars: calendars,
+            accounts: accounts,
+            visibleCalendarIDs: visibleCalendarIDs
+        )
+    }
+
+    public nonisolated static func preferredNewEventCalendar(
+        calendars: [CalendarSource],
+        accounts: [Account] = [],
+        visibleCalendarIDs: Set<UUID> = []
+    ) -> CalendarSource? {
+        let googleAccountIDs = Set(accounts.filter { $0.provider == .google }.map(\.id))
+        let writable = calendars.filter { !$0.isReadOnly && !$0.accessRole.isReadOnly }
+        guard !writable.isEmpty else { return nil }
+
+        let visibleWritable = writable.filter { visibleCalendarIDs.contains($0.id) }
+        return visibleWritable.first(where: { $0.isPrimary && googleAccountIDs.contains($0.accountID) })
+            ?? visibleWritable.first(where: { googleAccountIDs.contains($0.accountID) })
+            ?? visibleWritable.first(where: \.isPrimary)
+            ?? visibleWritable.first
+            ?? writable.first(where: { $0.isPrimary && googleAccountIDs.contains($0.accountID) })
+            ?? writable.first(where: { googleAccountIDs.contains($0.accountID) })
+            ?? writable.first(where: \.isPrimary)
+            ?? writable.first
+    }
+
     public func toggleSidebar() {
         isSidebarVisible.toggle()
     }

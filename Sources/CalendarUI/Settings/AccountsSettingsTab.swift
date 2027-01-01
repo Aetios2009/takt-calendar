@@ -7,7 +7,11 @@ import SwiftUI
 struct AccountsSettingsTab: View {
     @Bindable var state: CalendarAppState
     weak var actionDelegate: (any CalendarUIActionDelegate)?
+    var authState: WelcomeAuthState = .idle
+    var oauthClientSourceLabel: String?
     let onSelectBYOOAuthFile: (() -> Void)?
+    let onResetBYOClient: (() -> Void)?
+    let onCancelGoogleSignIn: (() -> Void)?
 
     @Environment(\.taktTheme) private var theme
     @State private var isAdvancedExpanded = false
@@ -79,16 +83,62 @@ struct AccountsSettingsTab: View {
 
             SettingsRowDivider()
 
-            HStack {
-                Button {
-                    actionDelegate?.connectGoogleAccount()
-                } label: {
-                    Label("Connect Google Account", systemImage: "plus")
-                        .font(.system(size: 12, weight: .medium))
+            if case let .error(message) = authState {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(theme.nowLine.color)
+                        .padding(.top, 1)
+                    Text(message)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.textPrimary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
                 }
-                .controlSize(.small)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(theme.nowLine.withOpacity(0.12).color)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(theme.nowLine.withOpacity(0.35).color, lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
 
-                Spacer()
+            HStack(spacing: 8) {
+                if case .authorizing = authState {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Waiting for Google sign-in in browser…")
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.textSecondary.color)
+                    Spacer()
+                    Button("Cancel") {
+                        if let onCancelGoogleSignIn {
+                            onCancelGoogleSignIn()
+                        } else {
+                            actionDelegate?.cancelGoogleSignIn()
+                        }
+                    }
+                    .font(.system(size: 11.5, weight: .medium))
+                    .controlSize(.small)
+                } else {
+                    Button {
+                        actionDelegate?.connectGoogleAccount()
+                    } label: {
+                        Label("Connect Google Account", systemImage: "plus")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .controlSize(.small)
+
+                    if case .cancelled = authState {
+                        Text("Sign-in cancelled")
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.textMuted.color)
+                    }
+
+                    Spacer()
+                }
             }
         }
     }
@@ -265,12 +315,26 @@ struct AccountsSettingsTab: View {
                     .foregroundStyle(theme.textSecondary.color)
                     .fixedSize(horizontal: false, vertical: true)
 
-                    HStack {
-                        Text(hasCustomOAuthClient ? "Status: Custom OAuth client configured" : "Status: Default Takt OAuth client")
+                    HStack(spacing: 8) {
+                        Text(
+                            oauthClientSourceLabel
+                                ?? (hasCustomOAuthClient
+                                    ? "Status: Custom OAuth client configured"
+                                    : "Status: Default Takt OAuth client")
+                        )
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(theme.textMuted.color)
 
                         Spacer()
+
+                        if let onResetBYOClient,
+                           oauthClientSourceLabel?.contains("Custom") == true {
+                            Button("Clear") {
+                                onResetBYOClient()
+                            }
+                            .font(.system(size: 11.5, weight: .medium))
+                            .controlSize(.small)
+                        }
 
                         Button("Import client_secret.json…") {
                             onSelectBYOOAuthFile?()

@@ -97,18 +97,30 @@ public struct TaktSettingsView: View {
     @Bindable private var state: CalendarAppState
     private weak var actionDelegate: (any CalendarUIActionDelegate)?
     private let launchAtLoginService: any LaunchAtLoginServicing
+    private let authState: WelcomeAuthState
+    private let oauthClientSourceLabel: String?
     private let onSelectBYOOAuthFile: (() -> Void)?
+    private let onResetBYOClient: (() -> Void)?
+    private let onCancelGoogleSignIn: (() -> Void)?
 
     public init(
         state: CalendarAppState,
         actionDelegate: (any CalendarUIActionDelegate)? = nil,
         launchAtLoginService: (any LaunchAtLoginServicing)? = nil,
-        onSelectBYOOAuthFile: (() -> Void)? = nil
+        authState: WelcomeAuthState = .idle,
+        oauthClientSourceLabel: String? = nil,
+        onSelectBYOOAuthFile: (() -> Void)? = nil,
+        onResetBYOClient: (() -> Void)? = nil,
+        onCancelGoogleSignIn: (() -> Void)? = nil
     ) {
         self.state = state
         self.actionDelegate = actionDelegate
         self.launchAtLoginService = launchAtLoginService ?? SystemLaunchAtLoginService()
+        self.authState = authState
+        self.oauthClientSourceLabel = oauthClientSourceLabel
         self.onSelectBYOOAuthFile = onSelectBYOOAuthFile
+        self.onResetBYOClient = onResetBYOClient
+        self.onCancelGoogleSignIn = onCancelGoogleSignIn
     }
 
     private var theme: TaktTheme {
@@ -131,7 +143,11 @@ public struct TaktSettingsView: View {
             AccountsSettingsTab(
                 state: state,
                 actionDelegate: actionDelegate,
-                onSelectBYOOAuthFile: onSelectBYOOAuthFile
+                authState: authState,
+                oauthClientSourceLabel: oauthClientSourceLabel,
+                onSelectBYOOAuthFile: onSelectBYOOAuthFile,
+                onResetBYOClient: onResetBYOClient,
+                onCancelGoogleSignIn: onCancelGoogleSignIn
             )
             .tabItem {
                 Label(SettingsTab.accounts.displayName, systemImage: SettingsTab.accounts.systemImage)

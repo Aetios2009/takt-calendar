@@ -616,16 +616,19 @@ public struct GoogleEventDTO: Codable, Sendable, Equatable {
             reminders = nil
         }
 
-        let mappedAttendees = attendees?.map { attendee in
-            GoogleEventAttendee(
-                email: attendee.email,
-                displayName: attendee.displayName,
-                responseStatus: attendee.responseStatus.rawValue,
-                optional: attendee.isOptional ? true : nil,
-                organizer: attendee.isOrganizer ? true : nil,
-                isSelf: attendee.isSelf ? true : nil,
-                comment: attendee.comment
-            )
+        let mappedAttendees: [GoogleEventAttendee]? = attendees.flatMap { list in
+            guard !list.isEmpty else { return nil }
+            return list.map { attendee in
+                GoogleEventAttendee(
+                    email: attendee.email,
+                    displayName: attendee.displayName,
+                    responseStatus: attendee.responseStatus.rawValue,
+                    optional: attendee.isOptional ? true : nil,
+                    organizer: attendee.isOrganizer ? true : nil,
+                    isSelf: attendee.isSelf ? true : nil,
+                    comment: attendee.comment
+                )
+            }
         }
 
         return GoogleEventDTO(

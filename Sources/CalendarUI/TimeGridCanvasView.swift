@@ -58,6 +58,15 @@ public final class TimeGridCanvasView: NSView {
     public var selectedEventID: String? {
         didSet { needsDisplay = true }
     }
+    /// Transient unsaved draft rendered on the grid while the user finishes editing it
+    /// in the Inspector or floating popover after drag-to-create.
+    public var draftEvent: TaktGridEventItem? {
+        didSet {
+            if oldValue != draftEvent {
+                needsDisplay = true
+            }
+        }
+    }
     public var hourHeight: CGFloat = GridDensity.default.hourHeight {
         didSet {
             invalidateIntrinsicContentSize()
@@ -390,6 +399,89 @@ public final class TimeGridCanvasView: NSView {
                 let drawRect = placed.frame.offsetBy(dx: -panOffsetX, dy: 0)
                 guard drawRect.insetBy(dx: -6, dy: -6).intersects(dirtyRect) else { continue }
                 drawEventCard(placed: placed, rect: drawRect, now: now, px: px, style: style)
+            }
+        }
+
+        // 5. Active unsaved draft preview (kept visible after mouse-up until saved or cancelled).
+        if let draft = draftEvent, !draft.isAllDay {
+            drawDraftPreview(draft, dirtyRect: dirtyRect, cal: cal, colWidth: colWidth, style: style)
+        }
+    }
+
+    private func drawDraftPreview(
+        _ draft: TaktGridEventItem,
+        dirtyRect: NSRect,
+        cal: Calendar,
+        colWidth: CGFloat,
+        style: NSParagraphStyle
+    ) {
+        let tokens = theme.eventCardTokens(forBaseColor: draft.color)
+        for (renderIdx, dayStart) in renderDays.enumerated() {
+            let dayEnd = cal.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart.addingTimeInterval(86_400)
+            let clampedStart = max(draft.startDate, dayStart)
+            let clampedEnd = min(draft.endDate, dayEnd)
+            guard clampedStart < dayEnd, clampedEnd > clampedStart || draft.endDate <= draft.startDate else { continue }
+
+            let visibleIdx = renderIdx - bufferDayCount
+            let startMin = max(0, CGFloat(clampedStart.timeIntervalSince(dayStart) / 60.0))
+            let rawEndMin = max(startMin + 15, CGFloat(clampedEnd.timeIntervalSince(dayStart) / 60.0))
+            let endMin = min(1440, rawEndMin)
+
+            let x = CGFloat(visibleIdx) * colWidth - panOffsetX + TaktMetrics.eventHorizontalInset
+            let width = max(12, colWidth - TaktMetrics.eventHorizontalInset * 2)
+            let y = (startMin / 60.0) * hourHeight
+            let height = max(18, ((endMin - startMin) / 60.0) * hourHeight)
+            let rect = NSRect(x: x, y: y, width: width, height: height)
+            guard rect.insetBy(dx: -4, dy: -4).intersects(dirtyRect) else { continue }
+
+            let radius = TaktMetrics.eventCornerRadius
+            let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+            tokens.fillSelected.nsColor.withAlphaComponent(0.88).setFill()
+            path.fill()
+
+            NSGraphicsContext.saveGraphicsState()
+            path.addClip()
+            tokens.bar.nsColor.setFill()
+            NSRect(x: rect.minX, y: rect.minY, width: TaktMetrics.eventAccentBarWidth, height: rect.height).fill()
+            NSGraphicsContext.restoreGraphicsState()
+
+            let borderPath = NSBezierPath(
+                roundedRect: rect.insetBy(dx: 0.75, dy: 0.75),
+                xRadius: radius,
+                yRadius: radius
+            )
+            borderPath.lineWidth = 1.5
+            borderPath.setLineDash([4, 3], count: 2, phase: 0)
+            tokens.borderSelected.nsColor.setStroke()
+            borderPath.stroke()
+
+            let contentX = rect.minX + TaktMetrics.eventAccentBarWidth + 8
+            let availableWidth = max(0, rect.maxX - 6 - contentX)
+            let displayTitle = draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? "New Event"
+                : draft.title
+            let titleAttrs: [NSAttributedString.Key: Any] = [
+                .font: TaktTypography.eventTitleNSFont,
+                .foregroundColor: tokens.textTitle.nsColor,
+                .paragraphStyle: style
+            ]
+            NSAttributedString(string: displayTitle, attributes: titleAttrs)
+                .draw(in: NSRect(x: contentX, y: rect.minY + 4, width: availableWidth, height: 15))
+
+            if rect.height >= 34 {
+                let timeStr = TaktGridFormatting.timeRange(
+                    start: draft.startDate,
+                    end: draft.endDate,
+                    use24HourTime: use24HourTime,
+                    timeZone: primaryTimeZone
+                )
+                let timeAttrs: [NSAttributedString.Key: Any] = [
+                    .font: TaktTypography.eventTimeNSFont,
+                    .foregroundColor: tokens.textMeta.nsColor,
+                    .paragraphStyle: style
+                ]
+                NSAttributedString(string: timeStr, attributes: timeAttrs)
+                    .draw(in: NSRect(x: contentX, y: rect.minY + 20, width: availableWidth, height: 13))
             }
         }
     }

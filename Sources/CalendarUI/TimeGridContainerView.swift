@@ -30,10 +30,9 @@ public final class TimeGridContainerView: NSView {
     private var didPerformInitialScroll = false
 
     // Horizontal trackpad pan state
-    private let bufferDayCount = 2
+    private let bufferDayCount = 3
     private var panOffsetX: CGFloat = 0
     private var axisLock: ScrollAxisLock = .none
-    private var lastLiveDayShift = 0
     private var panSnapTimer: Timer?
     private var panSnapStartOffset: CGFloat = 0
     private var panSnapTargetOffset: CGFloat = 0
@@ -68,6 +67,8 @@ public final class TimeGridContainerView: NSView {
 
     private func setupHierarchy() {
         wantsLayer = true
+        clipsToBounds = true
+        layer?.masksToBounds = true
 
         timezoneHeaderView.translatesAutoresizingMaskIntoConstraints = false
         dayHeaderView.translatesAutoresizingMaskIntoConstraints = false
@@ -75,10 +76,17 @@ public final class TimeGridContainerView: NSView {
         gutterView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
+        timezoneHeaderView.clipsToBounds = true
+        dayHeaderView.clipsToBounds = true
+        allDayStripView.clipsToBounds = true
+        gutterView.clipsToBounds = true
+
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
         scrollView.scrollerStyle = .overlay
         scrollView.drawsBackground = false
+        scrollView.automaticallyAdjustsContentInsets = false
+        scrollView.contentInsets = NSEdgeInsetsZero
         scrollView.documentView = canvasView
         scrollView.contentView.postsBoundsChangedNotifications = true
         scrollView.onScrollWheel = { [weak self] event in
@@ -170,6 +178,7 @@ public final class TimeGridContainerView: NSView {
         events: [TaktGridEventItem],
         selectedDate: Date,
         selectedEventID: String?,
+        draftEvent: TaktGridEventItem? = nil,
         theme: TaktTheme,
         preferences: TaktPreferences,
         primaryTimeZone: TimeZone = .current,
@@ -188,6 +197,7 @@ public final class TimeGridContainerView: NSView {
             taktEvents: filteredEvents,
             selectedDate: selectedDate,
             selectedEventID: selectedEventID,
+            draftEvent: draftEvent,
             hourHeight: density.hourHeight,
             primaryTimeZone: primaryTimeZone,
             secondaryTimeZone: secondaryTimeZone,
@@ -221,6 +231,7 @@ public final class TimeGridContainerView: NSView {
             taktEvents: events.map(TaktGridEventItem.from(legacy:)),
             selectedDate: days.first ?? Date(),
             selectedEventID: selectedEventID,
+            draftEvent: nil,
             hourHeight: density.hourHeight,
             primaryTimeZone: primaryTimeZone,
             secondaryTimeZone: secondaryTimeZone,
@@ -240,6 +251,7 @@ public final class TimeGridContainerView: NSView {
         taktEvents: [TaktGridEventItem],
         selectedDate: Date,
         selectedEventID: String?,
+        draftEvent: TaktGridEventItem?,
         hourHeight: CGFloat,
         primaryTimeZone: TimeZone,
         secondaryTimeZone: TimeZone?,
@@ -334,6 +346,7 @@ public final class TimeGridContainerView: NSView {
         canvasView.days = days
         canvasView.taktEvents = taktEvents
         canvasView.selectedEventID = selectedEventID
+        canvasView.draftEvent = draftEvent
         canvasView.isAvailabilityMode = isAvailabilityMode
         canvasView.use24HourTime = use24HourTime
         canvasView.availableCalendars = availableCalendars
@@ -383,43 +396,56 @@ public final class TimeGridContainerView: NSView {
     private func handleScrollWheel(_ event: NSEvent) -> Bool {
         guard !currentDays.isEmpty, scrollView.contentSize.width > 10 else { return false }
 
-        // Only handle trackpad gestures with precise deltas for continuous 1:1 panning.
-        guard event.hasPreciseScrollingDeltas else { return false }
+        let dx = event.scrollingDeltaX
+        let dy = event.scrollingDeltaY
 
-        // Reset axis lock on a new gesture.
-        if event.phase == .began {
+        // Discrete scroll wheels (e.g. Shift + mouse wheel) step by ±1 day cleanly.
+        if !event.hasPreciseScrollingDeltas {
+            guard abs(dx) > abs(dy) && abs(dx) > 0.1,
+                  let anchor = currentDays.first else {
+                return false
+            }
+            let step = dx < 0 ? 1 : -1
+            if let shifted = currentCalendar.date(byAdding: .day, value: step, to: anchor) {
+                let cal = currentCalendar
+                let nextDays = currentDays.compactMap { cal.date(byAdding: .day, value: step, to: $0) }
+                if nextDays.count == currentDays.count {
+                    applyLocalDayShift(nextDays)
+                }
+                currentCallbacks.onPanAnchorChanged?(shifted)
+            }
+            return true
+        }
+
+        // Reset axis lock on a new trackpad gesture.
+        if event.phase == .mayBegin || event.phase == .began {
             cancelPanSnapAnimation()
             axisLock = .none
         }
 
-        let dx = event.scrollingDeltaX
-        let dy = event.scrollingDeltaY
-
         if axisLock == .none {
-            if abs(dx) > 4 && abs(dx) > abs(dy) * 1.25 {
+            if abs(dx) > 2.5 && abs(dx) > abs(dy) * 1.15 {
                 axisLock = .horizontal
-            } else if abs(dy) > 4 && abs(dy) >= abs(dx) * 1.25 {
+            } else if abs(dy) > 2.5 && abs(dy) >= abs(dx) * 1.15 {
                 axisLock = .vertical
             } else if abs(dx) > abs(dy) && abs(dx) > 0.5 {
-                return true // wait for decisive axis lock without drifting vertically
+                return true
             } else {
                 return false
             }
         }
 
         if axisLock == .vertical {
-            if event.phase == .ended || event.phase == .cancelled || event.momentumPhase == .ended {
+            if event.phase == .ended || event.phase == .cancelled || event.momentumPhase == .ended || event.momentumPhase == .cancelled {
                 axisLock = .none
             }
             return false
         }
 
-        // Horizontal pan is locked.
         let colWidth = max(1, scrollView.contentSize.width / CGFloat(currentDays.count))
         let maxPan = colWidth * CGFloat(bufferDayCount)
 
         if event.phase == .ended || event.phase == .cancelled {
-            // If no momentum follows, snap immediately to nearest whole day boundary.
             if event.momentumPhase == [] {
                 beginSnapToNearestDay(colWidth: colWidth)
             }
@@ -431,20 +457,15 @@ public final class TimeGridContainerView: NSView {
             return true
         }
 
-        // Track 1:1 with finger delta (swiping left = negative deltaX -> positive panOffsetX -> later days).
+        // Track 1:1 with finger delta without triggering SwiftUI re-renders mid-gesture.
+        // Swiping left (negative deltaX) increases panOffsetX to reveal later days.
         panOffsetX = max(-maxPan, min(maxPan, panOffsetX - dx))
         applyPanOffsetX(panOffsetX)
 
-        // Fire live anchor update when crossing day boundaries during pan.
-        let liveShift = Int((panOffsetX / colWidth).rounded())
-        if liveShift != lastLiveDayShift {
-            lastLiveDayShift = liveShift
-            if let anchor = currentDays.first,
-               let shifted = currentCalendar.date(byAdding: .day, value: liveShift, to: anchor) {
-                currentCallbacks.onPanAnchorChanged?(shifted)
-            }
+        // Synthetic/phase-less horizontal trackpad events snap immediately.
+        if event.phase == [] && event.momentumPhase == [] {
+            beginSnapToNearestDay(colWidth: colWidth)
         }
-
         return true
     }
 
@@ -486,14 +507,42 @@ public final class TimeGridContainerView: NSView {
     }
 
     private func commitPanSnap(targetShift: Int) {
-        panOffsetX = 0
-        lastLiveDayShift = 0
-        applyPanOffsetX(0)
         if targetShift != 0,
            let anchor = currentDays.first,
            let shifted = currentCalendar.date(byAdding: .day, value: targetShift, to: anchor) {
+            let cal = currentCalendar
+            let nextDays = currentDays.compactMap { cal.date(byAdding: .day, value: targetShift, to: $0) }
+            panOffsetX = 0
+            if nextDays.count == currentDays.count {
+                applyLocalDayShift(nextDays)
+            } else {
+                applyPanOffsetX(0)
+            }
             currentCallbacks.onPanAnchorChanged?(shifted)
+        } else {
+            panOffsetX = 0
+            applyPanOffsetX(0)
         }
+    }
+
+    private func applyLocalDayShift(_ nextDays: [Date]) {
+        currentDays = nextDays
+        let cal = currentCalendar
+        let bufferedDays: [Date]
+        if let firstDay = nextDays.first {
+            bufferedDays = ((-bufferDayCount)..<(nextDays.count + bufferDayCount)).map { offset in
+                cal.date(byAdding: .day, value: offset, to: firstDay)
+                    ?? firstDay.addingTimeInterval(Double(offset) * 86_400)
+            }
+        } else {
+            bufferedDays = []
+        }
+        dayHeaderView.days = nextDays
+        dayHeaderView.bufferedDays = bufferedDays
+        dayHeaderView.panOffsetX = 0
+        allDayStripView.panOffsetX = 0
+        canvasView.days = nextDays
+        canvasView.panOffsetX = 0
     }
 
     private func applyPanOffsetX(_ offset: CGFloat) {

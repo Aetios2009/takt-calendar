@@ -7,13 +7,18 @@ public enum EventEditorLogic {
     public static func makeNewDraft(
         selectedDate: Date,
         calendars: [CalendarSource],
+        accounts: [Account] = [],
+        visibleCalendarIDs: Set<UUID> = [],
         defaultDurationMinutes: Int = 30,
         defaultReminderMinutes: Int = 10,
         now: Date = Date(),
         calendar baseCalendar: Calendar = .current
     ) -> EventDraft? {
-        guard let targetCalendar = calendars.first(where: { $0.isPrimary && !$0.isReadOnly })
-            ?? calendars.first(where: { !$0.isReadOnly }) else {
+        guard let targetCalendar = CalendarAppState.preferredNewEventCalendar(
+            calendars: calendars,
+            accounts: accounts,
+            visibleCalendarIDs: visibleCalendarIDs
+        ) else {
             return nil
         }
 

@@ -416,15 +416,28 @@ public actor SyncCoordinator {
                 if !flushResult.conflicts.isEmpty {
                     conflicts.append(contentsOf: flushResult.conflicts)
                 }
+                state.lastErrorSummary = nil
                 state.pendingMutationCount = (try? await eventStore.countPendingMutations(accountID: accountID)) ?? 0
                 accountStates[accountID] = state
                 notifyStateChanged()
             } catch GoogleSyncError.needsReauth {
                 state.needsReauth = true
+                state.lastErrorSummary = GoogleSyncError.needsReauth.errorDescription
                 accountStates[accountID] = state
                 notifyStateChanged()
             } catch {
-                // Keep queued in SQLite; coordinator will retry on reconnect or next sync.
+                state.lastErrorSummary = (error as? LocalizedError)?.errorDescription ?? "Failed to sync change."
+                state.pendingMutationCount = (try? await eventStore.countPendingMutations(accountID: accountID)) ?? 0
+                accountStates[accountID] = state
+                logBuffer.log(
+                    RedactedLogEntry(
+                        level: .error,
+                        category: .mutation,
+                        message: "Immediate mutation flush failed; kept queued",
+                        accountTag: RedactedLogEntry.accountTag(accountID)
+                    )
+                )
+                notifyStateChanged()
             }
         }
     }

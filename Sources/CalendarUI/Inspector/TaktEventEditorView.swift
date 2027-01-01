@@ -1087,10 +1087,6 @@ public struct TaktEventEditorView: View {
     private func beginSave() {
         guard var current = draft else { return }
         if current.existingEventID == nil && current.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            if EventEditorLogic.shouldDiscardEmptyNewDraft(draft: current) {
-                handleClose()
-                return
-            }
             current.title = "(No title)"
             draft = current
         } else if let original = originalDraft,

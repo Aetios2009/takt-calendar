@@ -389,4 +389,62 @@ final class ShellEditorTests: XCTestCase {
         XCTAssertEqual(TaktTimeParser.formatDuration(minutes: 30), "30m")
         XCTAssertEqual(TaktTimeParser.quarterHourSlots().count, 96)
     }
+
+    func testPreferredNewEventCalendarPrefersVisiblePrimaryGoogleCalendar() {
+        let localAccount = Account(provider: .local, displayName: "Local")
+        let googleAccount = Account(provider: .google, displayName: "Google", emailOrHandle: "user@example.com")
+        let localCal = CalendarSource(accountID: localAccount.id, remoteID: "local", title: "Personal", isPrimary: true)
+        let googleSecondary = CalendarSource(accountID: googleAccount.id, remoteID: "sec", title: "Work", isPrimary: false)
+        let googlePrimary = CalendarSource(accountID: googleAccount.id, remoteID: "pri", title: "Main", isPrimary: true)
+        let googleReadOnly = CalendarSource(accountID: googleAccount.id, remoteID: "ro", title: "Holidays", isReadOnly: true, isPrimary: false)
+
+        // Even when local calendar appears first, prefer visible writable primary Google calendar
+        let chosen = CalendarAppState.preferredNewEventCalendar(
+            calendars: [localCal, googleReadOnly, googleSecondary, googlePrimary],
+            accounts: [localAccount, googleAccount],
+            visibleCalendarIDs: [localCal.id, googleSecondary.id, googlePrimary.id, googleReadOnly.id]
+        )
+        XCTAssertEqual(chosen?.id, googlePrimary.id)
+
+        // If primary Google is hidden, prefer visible writable Google secondary over local
+        let fallbackSecondary = CalendarAppState.preferredNewEventCalendar(
+            calendars: [localCal, googleSecondary, googlePrimary],
+            accounts: [localAccount, googleAccount],
+            visibleCalendarIDs: [localCal.id, googleSecondary.id]
+        )
+        XCTAssertEqual(fallbackSecondary?.id, googleSecondary.id)
+
+        // EventEditorLogic.makeNewDraft uses the same preference
+        let now = date(2026, 12, 31, 14, 0)
+        let draft = EventEditorLogic.makeNewDraft(
+            selectedDate: now,
+            calendars: [localCal, googlePrimary],
+            accounts: [localAccount, googleAccount],
+            visibleCalendarIDs: [localCal.id, googlePrimary.id],
+            now: now,
+            calendar: utcCalendar
+        )
+        XCTAssertEqual(draft?.calendarID, googlePrimary.id)
+    }
+
+    @MainActor
+    func testSlideVisibleWindowInWeekViewDoesNotSnapBackToMonday() {
+        // Wednesday 2026-12-30
+        let wednesday = date(2026, 12, 30, 10, 0)
+        let state = CalendarAppState(
+            selectedDate: wednesday,
+            viewMode: .week,
+            preferences: TaktPreferences(weekStartsOn: .monday)
+        )
+        let initialStart = state.visibleDateRange.start
+        // Slide forward 2 days from Monday 2026-12-28 -> Wednesday 2026-12-30
+        let targetStart = utcCalendar.date(byAdding: .day, value: 2, to: initialStart)!
+        state.slideVisibleWindow(toStart: targetStart, calendar: utcCalendar)
+
+        XCTAssertEqual(utcCalendar.startOfDay(for: state.visibleDateRange.start), utcCalendar.startOfDay(for: targetStart))
+        XCTAssertEqual(
+            utcCalendar.dateComponents([.day], from: state.visibleDateRange.start, to: state.visibleDateRange.end).day,
+            7
+        )
+    }
 }

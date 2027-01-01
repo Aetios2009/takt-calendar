@@ -100,8 +100,16 @@ struct TaktApp: App {
             TaktSettingsView(
                 state: controller.state,
                 actionDelegate: controller,
+                authState: controller.welcomeAuthState,
+                oauthClientSourceLabel: controller.oauthClientSourceLabel,
                 onSelectBYOOAuthFile: {
                     controller.selectBYOOAuthFileWithPanel()
+                },
+                onResetBYOClient: {
+                    controller.clearBYOClientConfig()
+                },
+                onCancelGoogleSignIn: {
+                    controller.cancelGoogleSignIn()
                 }
             )
         }
@@ -134,6 +142,8 @@ private struct TaktPrimaryRootView: View {
                     )
                 }
                 .frame(minWidth: TaktMetrics.mainMinWidth, minHeight: TaktMetrics.mainMinHeight)
+                .ignoresSafeArea(.container, edges: .top)
+                .background(TaktWindowChromeConfigurator(theme: theme))
                 .taktTheme(theme)
                 .preferredColorScheme(theme.colorScheme)
             } else {
@@ -193,6 +203,8 @@ private struct TaktCommands: Commands {
                 guard let draft = EventEditorLogic.makeNewDraft(
                     selectedDate: controller.state.selectedDate,
                     calendars: controller.state.calendars,
+                    accounts: controller.state.accounts,
+                    visibleCalendarIDs: controller.state.visibleCalendarIDs,
                     defaultDurationMinutes: controller.state.preferences.defaultEventDurationMinutes,
                     defaultReminderMinutes: controller.state.preferences.defaultReminderMinutes
                 ) else { return }
