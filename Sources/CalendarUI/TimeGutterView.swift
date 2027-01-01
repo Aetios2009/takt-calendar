@@ -82,10 +82,22 @@ public final class TimeGutterView: NSView {
         }
     }
 
+    private struct HourTickEntry {
+        let elapsedHours: CGFloat
+        let primaryLabel: String
+        let secondaryLabel: String?
+    }
+
     private lazy var cachedCalendar: Calendar = TimeGridRenderCache.gregorianCalendar(for: primaryTimeZone)
-    private var cachedPrimaryHourLabels: [String] = []
-    private var cachedSecondaryHourLabels: [String] = []
+    private var cachedHourTicks: [HourTickEntry] = []
     private var hasBuiltHourLabels = false
+
+    internal var hourTickElapsedOffsets: [CGFloat] {
+        if !hasBuiltHourLabels {
+            rebuildHourLabelCache()
+        }
+        return cachedHourTicks.map(\.elapsedHours)
+    }
     private var primaryAttrs: [NSAttributedString.Key: Any] = [:]
     private var secondaryAttrs: [NSAttributedString.Key: Any] = [:]
     private var nowBadgeAttrs: [NSAttributedString.Key: Any] = [:]
@@ -127,41 +139,31 @@ public final class TimeGutterView: NSView {
         let dayStart = cal.startOfDay(for: anchorDate)
         let count = max(1, totalHours)
 
-        var primaryLabels: [String] = []
-        var secondaryLabels: [String] = []
-        primaryLabels.reserveCapacity(count)
-        if secondaryTimeZone != nil {
-            secondaryLabels.reserveCapacity(count)
-        }
+        var entries: [HourTickEntry] = []
+        entries.reserveCapacity(count)
 
         for hour in 0..<count {
             guard let tickDate = cal.date(byAdding: .hour, value: hour, to: dayStart) else {
-                primaryLabels.append("")
-                if secondaryTimeZone != nil {
-                    secondaryLabels.append("")
-                }
+                entries.append(HourTickEntry(elapsedHours: CGFloat(hour), primaryLabel: "", secondaryLabel: nil))
                 continue
             }
-            primaryLabels.append(
+            let elapsedHours = CGFloat(tickDate.timeIntervalSince(dayStart) / 3600.0)
+            let primary = TimeGridRenderCache.hourLabel(
+                date: tickDate,
+                use24HourTime: use24HourTime,
+                timeZone: primaryTimeZone
+            )
+            let secondary = secondaryTimeZone.map { secTZ in
                 TimeGridRenderCache.hourLabel(
                     date: tickDate,
                     use24HourTime: use24HourTime,
-                    timeZone: primaryTimeZone
-                )
-            )
-            if let secTZ = secondaryTimeZone {
-                secondaryLabels.append(
-                    TimeGridRenderCache.hourLabel(
-                        date: tickDate,
-                        use24HourTime: use24HourTime,
-                        timeZone: secTZ
-                    )
+                    timeZone: secTZ
                 )
             }
+            entries.append(HourTickEntry(elapsedHours: elapsedHours, primaryLabel: primary, secondaryLabel: secondary))
         }
 
-        cachedPrimaryHourLabels = primaryLabels
-        cachedSecondaryHourLabels = secondaryLabels
+        cachedHourTicks = entries
         hasBuiltHourLabels = true
     }
 
@@ -195,9 +197,10 @@ public final class TimeGutterView: NSView {
         let edgeX = floor((bounds.width - px) * scale) / scale
         NSRect(x: edgeX, y: dirtyRect.minY, width: px, height: dirtyRect.height).fill()
 
-        let drawHours = min(totalHours, cachedPrimaryHourLabels.count)
+        let drawHours = min(totalHours, cachedHourTicks.count)
         for hour in 1..<drawHours {
-            let y = CGFloat(hour) * hourHeight - scrollOffsetY
+            let entry = cachedHourTicks[hour]
+            let y = entry.elapsedHours * hourHeight - scrollOffsetY
             if y < dirtyRect.minY - 16 || y > dirtyRect.maxY + 16 { continue }
 
             // Suppress hour label when it would collide with the current-time pill.
@@ -206,13 +209,13 @@ public final class TimeGutterView: NSView {
                 if abs(y - pillY) < 12 { continue }
             }
 
-            (cachedPrimaryHourLabels[hour] as NSString).draw(
+            (entry.primaryLabel as NSString).draw(
                 in: NSRect(x: primaryOriginX + 2, y: y - 7, width: Self.primaryRailWidth - 10, height: 14),
                 withAttributes: primaryAttrs
             )
 
-            if secondaryTimeZone != nil, cachedSecondaryHourLabels.indices.contains(hour) {
-                (cachedSecondaryHourLabels[hour] as NSString).draw(
+            if let secondaryLabel = entry.secondaryLabel {
+                (secondaryLabel as NSString).draw(
                     in: NSRect(x: 2, y: y - 7, width: Self.secondaryRailWidth - 8, height: 14),
                     withAttributes: secondaryAttrs
                 )

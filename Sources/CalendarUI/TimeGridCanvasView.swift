@@ -14,14 +14,31 @@ public final class TimeGridCanvasView: NSView {
             event: TaktGridEventItem,
             originDay: Int,
             originStartMinute: Int,
+            originEndMinute: Int,
+            originalSliceStartDate: Date,
             grabOffsetMinutes: Int,
-            durationMinutes: Int,
+            sliceDurationMinutes: Int,
+            isMultiDay: Bool,
             currentDay: Int,
             currentStartMinute: Int,
             isDuplicate: Bool
         )
-        case resizingTop(event: TaktGridEventItem, dayIndex: Int, originalStartMinute: Int, fixedEndMinute: Int, currentStartMinute: Int)
-        case resizingBottom(event: TaktGridEventItem, dayIndex: Int, fixedStartMinute: Int, originalEndMinute: Int, currentEndMinute: Int)
+        case resizingTop(
+            event: TaktGridEventItem,
+            dayIndex: Int,
+            originalStartMinute: Int,
+            originalEndMinute: Int,
+            fixedEndDate: Date,
+            currentStartMinute: Int
+        )
+        case resizingBottom(
+            event: TaktGridEventItem,
+            dayIndex: Int,
+            originalStartMinute: Int,
+            originalEndMinute: Int,
+            fixedStartDate: Date,
+            currentEndMinute: Int
+        )
         case selectingAvailability(dayIndex: Int, anchorMinute: Int, currentMinute: Int)
     }
 
@@ -63,6 +80,7 @@ public final class TimeGridCanvasView: NSView {
         didSet {
             if abs(oldValue - panOffsetX) > 0.01 {
                 updateCurrentTimeLayer()
+                scheduleOverlaySyncIfNeeded()
                 needsDisplay = true
             }
         }
@@ -148,16 +166,18 @@ public final class TimeGridCanvasView: NSView {
     private var renderDays: [Date] = []
     private var renderDayDurationsMinutes: [Int] = []
     private var placedByRenderDay: [[TaktPlacedTimedEvent]] = []
-    private var cachedSortedPlaced: [TaktPlacedTimedEvent] = []
     private var interaction: InteractionState = .idle
     internal private(set) var hoveredEventID: String?
     internal private(set) var layoutRecomputeCount: Int = 0
+    internal private(set) var overlayRefreshCount: Int = 0
     internal private(set) var canvasHours: CGFloat = 24
+    private var lastOverlayPanOffsetX: CGFloat = 0
     private var trackingArea: NSTrackingArea?
     private var tooltipTags: [NSView.ToolTipTag] = []
     private var lastLayoutKey: LayoutKey?
     private var isBatchUpdating = false
     private var didSetNonArrowCursor = false
+    nonisolated(unsafe) private var overlaySyncTimer: Timer?
     nonisolated(unsafe) private var resignKeyObserver: NSObjectProtocol?
 
     private lazy var cachedCalendar: Calendar = TimeGridRenderCache.gregorianCalendar(for: primaryTimeZone)
@@ -217,6 +237,7 @@ public final class TimeGridCanvasView: NSView {
     }
 
     deinit {
+        overlaySyncTimer?.invalidate()
         if let observer = resignKeyObserver {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -264,6 +285,71 @@ public final class TimeGridCanvasView: NSView {
             startMin = max(0, endMin - minStep)
         }
         return (startMin, endMin)
+    }
+
+    /// Computes a clamped create span that supports dragging forward or backward across day columns.
+    internal static func clampedCreateSpan(
+        anchorDay: Int,
+        anchorMinute: Int,
+        currentDay: Int,
+        currentMinute: Int,
+        dayDurationsMinutes: [Int],
+        snapMinutes: Int
+    ) -> (startDay: Int, startMinute: Int, endDay: Int, endMinute: Int) {
+        let durationForDay: (Int) -> Int = { dayIdx in
+            dayDurationsMinutes.indices.contains(dayIdx) ? max(60, dayDurationsMinutes[dayIdx]) : 1440
+        }
+        let minStep = max(1, snapMinutes)
+        if anchorDay == currentDay {
+            let range = clampedCreateRange(
+                anchorMinute: anchorMinute,
+                currentMinute: currentMinute,
+                snapMinutes: minStep,
+                dayDurationMinutes: durationForDay(anchorDay)
+            )
+            return (anchorDay, range.start, anchorDay, range.end)
+        }
+        if currentDay > anchorDay {
+            let clampedStart = max(0, min(durationForDay(anchorDay), anchorMinute))
+            let clampedEnd = max(0, min(durationForDay(currentDay), currentMinute))
+            return (anchorDay, clampedStart, currentDay, clampedEnd)
+        }
+        let clampedStart = max(0, min(durationForDay(currentDay), currentMinute))
+        let clampedEnd = max(0, min(durationForDay(anchorDay), anchorMinute))
+        return (currentDay, clampedStart, anchorDay, clampedEnd)
+    }
+
+    /// Shifts an event's true `[startDate, endDate]` by the dragged slice delta so multi-day
+    /// timed events never lose their true duration when moved from a clipped single-day slice.
+    internal static func movedEventDates(
+        originalStart: Date,
+        originalEnd: Date,
+        originalSliceStart: Date,
+        targetSliceStart: Date
+    ) -> (start: Date, end: Date) {
+        let delta = targetSliceStart.timeIntervalSince(originalSliceStart)
+        return (
+            start: originalStart.addingTimeInterval(delta),
+            end: originalEnd.addingTimeInterval(delta)
+        )
+    }
+
+    internal static func clampedResizeTopDate(
+        candidateStart: Date,
+        fixedEnd: Date,
+        snapMinutes: Int
+    ) -> Date {
+        let minDuration = TimeInterval(max(1, snapMinutes) * 60)
+        return min(candidateStart, fixedEnd.addingTimeInterval(-minDuration))
+    }
+
+    internal static func clampedResizeBottomDate(
+        candidateEnd: Date,
+        fixedStart: Date,
+        snapMinutes: Int
+    ) -> Date {
+        let minDuration = TimeInterval(max(1, snapMinutes) * 60)
+        return max(candidateEnd, fixedStart.addingTimeInterval(minDuration))
     }
 
     internal static func clampedMoveStartMinute(
@@ -343,6 +429,8 @@ public final class TimeGridCanvasView: NSView {
             resignKeyObserver = nil
         }
         if newWindow == nil {
+            overlaySyncTimer?.invalidate()
+            overlaySyncTimer = nil
             cancelActiveInteraction(clearHover: true)
         }
     }
@@ -493,7 +581,8 @@ public final class TimeGridCanvasView: NSView {
             renderDays = []
             renderDayDurationsMinutes = []
             placedByRenderDay = []
-            cachedSortedPlaced = []
+            overlaySyncTimer?.invalidate()
+            overlaySyncTimer = nil
             clearTooltips()
             updateCurrentTimeLayer()
             needsDisplay = true
@@ -520,7 +609,6 @@ public final class TimeGridCanvasView: NSView {
         renderDayDurationsMinutes = durations
 
         var newPlaced: [[TaktPlacedTimedEvent]] = []
-        var allPlaced: [TaktPlacedTimedEvent] = []
         newPlaced.reserveCapacity(buffered.count)
 
         for (renderIdx, dayStart) in buffered.enumerated() {
@@ -537,18 +625,12 @@ public final class TimeGridCanvasView: NSView {
                 hourHeight: hourHeight
             )
             newPlaced.append(dayPlaced)
-            allPlaced.append(contentsOf: dayPlaced)
         }
 
         placedByRenderDay = newPlaced
-        cachedSortedPlaced = allPlaced.sorted { lhs, rhs in
-            if lhs.zIndex != rhs.zIndex { return lhs.zIndex < rhs.zIndex }
-            return lhs.startMinute < rhs.startMinute
-        }
 
         updateCurrentTimeLayer()
-        rebuildTooltips()
-        updateAccessibilityChildren()
+        syncTooltipsAndAccessibilityIfNeeded(force: true)
         needsDisplay = true
         return true
     }
@@ -1060,8 +1142,17 @@ public final class TimeGridCanvasView: NSView {
     // MARK: - Pointer, Hover, Context Menu & Direct Manipulation
 
     private func hitTestPlaced(at point: NSPoint) -> (event: TaktPlacedTimedEvent, zone: EventHitZone)? {
+        guard !days.isEmpty, !placedByRenderDay.isEmpty else { return nil }
         let canvasPoint = NSPoint(x: point.x + panOffsetX, y: point.y)
-        return TaktGridLayoutEngine.hitTest(at: canvasPoint, placedEvents: cachedSortedPlaced)
+        let visibleCol = Int(floor(canvasPoint.x / columnWidth))
+        let renderIdx = visibleCol + bufferDayCount
+        guard placedByRenderDay.indices.contains(renderIdx) else { return nil }
+        return TaktGridLayoutEngine.hitTest(at: canvasPoint, placedEvents: placedByRenderDay[renderIdx])
+    }
+
+    internal func hitTestEventForTesting(at point: NSPoint) -> (id: String, zone: EventHitZone)? {
+        guard let hit = hitTestPlaced(at: point) else { return nil }
+        return (hit.event.event.id, hit.zone)
     }
 
     internal func handleContainerScrolled() {
@@ -1160,7 +1251,8 @@ public final class TimeGridCanvasView: NSView {
                     event: placed.event,
                     dayIndex: placed.dayIndex,
                     originalStartMinute: placed.startMinute,
-                    fixedEndMinute: placed.endMinute,
+                    originalEndMinute: placed.endMinute,
+                    fixedEndDate: placed.event.endDate,
                     currentStartMinute: placed.startMinute
                 )
                 NSCursor.resizeUpDown.set()
@@ -1169,23 +1261,29 @@ public final class TimeGridCanvasView: NSView {
                 interaction = .resizingBottom(
                     event: placed.event,
                     dayIndex: placed.dayIndex,
-                    fixedStartMinute: placed.startMinute,
+                    originalStartMinute: placed.startMinute,
                     originalEndMinute: placed.endMinute,
+                    fixedStartDate: placed.event.startDate,
                     currentEndMinute: placed.endMinute
                 )
                 NSCursor.resizeUpDown.set()
                 didSetNonArrowCursor = true
             case .interior:
-                let duration = max(snap.rawValue, placed.endMinute - placed.startMinute)
+                let sliceDuration = max(snap.rawValue, placed.endMinute - placed.startMinute)
                 let pointerMinute = geom.minuteOffset(forY: point.y, dayIndex: placed.dayIndex, snap: .fiveMinutes)
                 let rawGrabOffset = pointerMinute - placed.startMinute
-                let grabOffset = max(0, min(duration, rawGrabOffset))
+                let grabOffset = max(0, min(sliceDuration, rawGrabOffset))
+                let sliceStartDate = geom.date(forDayIndex: placed.dayIndex, minuteOffset: placed.startMinute)
+                let isMultiDay = placed.event.endDate.timeIntervalSince(placed.event.startDate) > TimeInterval(sliceDuration * 60 + 60)
                 interaction = .moving(
                     event: placed.event,
                     originDay: placed.dayIndex,
                     originStartMinute: placed.startMinute,
+                    originEndMinute: placed.endMinute,
+                    originalSliceStartDate: sliceStartDate,
                     grabOffsetMinutes: grabOffset,
-                    durationMinutes: duration,
+                    sliceDurationMinutes: sliceDuration,
+                    isMultiDay: isMultiDay,
                     currentDay: placed.dayIndex,
                     currentStartMinute: placed.startMinute,
                     isDuplicate: event.modifierFlags.contains(.option)
@@ -1250,43 +1348,58 @@ public final class TimeGridCanvasView: NSView {
         case .idle:
             break
 
-        case .creating(let anchorDay, let anchorMin, _, let currentMin):
-            let dayDuration = geom.dayDurationMinutes(forDayIndex: anchorDay)
-            let range = Self.clampedCreateRange(
+        case .creating(let anchorDay, let anchorMin, let currentDay, let currentMin):
+            let durations = visibleDayDurationsMinutes(geom: geom)
+            let span = Self.clampedCreateSpan(
+                anchorDay: anchorDay,
                 anchorMinute: anchorMin,
+                currentDay: currentDay,
                 currentMinute: currentMin,
-                snapMinutes: snap.rawValue,
-                dayDurationMinutes: dayDuration
+                dayDurationsMinutes: durations,
+                snapMinutes: snap.rawValue
             )
-            let startDate = geom.date(forDayIndex: anchorDay, minuteOffset: range.start)
-            let endDate = geom.date(forDayIndex: anchorDay, minuteOffset: range.end)
+            let startDate = geom.date(forDayIndex: span.startDay, minuteOffset: span.startMinute)
+            let endDate = geom.date(forDayIndex: span.endDay, minuteOffset: span.endMinute)
             callbacks.onCreateEvent?(startDate, endDate)
 
-        case .moving(let movedEvent, _, _, _, let durationMin, let currentDay, let currentStartMin, let isDuplicate):
-            let startDate = geom.date(forDayIndex: currentDay, minuteOffset: currentStartMin)
-            let endDate = geom.date(forDayIndex: currentDay, minuteOffset: currentStartMin + durationMin)
+        case .moving(let movedEvent, _, _, _, let origSliceStart, _, _, _, let currentDay, let currentStartMin, let isDuplicate):
+            let targetSliceStart = geom.date(forDayIndex: currentDay, minuteOffset: currentStartMin)
+            let moved = Self.movedEventDates(
+                originalStart: movedEvent.startDate,
+                originalEnd: movedEvent.endDate,
+                originalSliceStart: origSliceStart,
+                targetSliceStart: targetSliceStart
+            )
             if isDuplicate {
-                callbacks.onDuplicateTaktEvent?(movedEvent, startDate, endDate)
-                callbacks.onDuplicateEvent?(movedEvent.asTimeGridEvent, startDate, endDate)
-            } else if startDate != movedEvent.startDate || endDate != movedEvent.endDate {
-                callbacks.onMoveTaktEvent?(movedEvent, startDate, endDate)
-                callbacks.onMoveEvent?(movedEvent.asTimeGridEvent, startDate, endDate)
+                callbacks.onDuplicateTaktEvent?(movedEvent, moved.start, moved.end)
+                callbacks.onDuplicateEvent?(movedEvent.asTimeGridEvent, moved.start, moved.end)
+            } else if moved.start != movedEvent.startDate || moved.end != movedEvent.endDate {
+                callbacks.onMoveTaktEvent?(movedEvent, moved.start, moved.end)
+                callbacks.onMoveEvent?(movedEvent.asTimeGridEvent, moved.start, moved.end)
             }
 
-        case .resizingTop(let resizedEvent, let dayIdx, _, let fixedEndMin, let currentStartMin):
-            let startDate = geom.date(forDayIndex: dayIdx, minuteOffset: currentStartMin)
-            let endDate = geom.date(forDayIndex: dayIdx, minuteOffset: fixedEndMin)
+        case .resizingTop(let resizedEvent, let dayIdx, _, _, let fixedEndDate, let currentStartMin):
+            let candidateStart = geom.date(forDayIndex: dayIdx, minuteOffset: currentStartMin)
+            let startDate = Self.clampedResizeTopDate(
+                candidateStart: candidateStart,
+                fixedEnd: fixedEndDate,
+                snapMinutes: snap.rawValue
+            )
             if startDate != resizedEvent.startDate {
-                callbacks.onResizeTaktEvent?(resizedEvent, startDate, endDate)
-                callbacks.onResizeEvent?(resizedEvent.asTimeGridEvent, startDate, endDate)
+                callbacks.onResizeTaktEvent?(resizedEvent, startDate, fixedEndDate)
+                callbacks.onResizeEvent?(resizedEvent.asTimeGridEvent, startDate, fixedEndDate)
             }
 
-        case .resizingBottom(let resizedEvent, let dayIdx, let fixedStartMin, _, let currentEndMin):
-            let startDate = geom.date(forDayIndex: dayIdx, minuteOffset: fixedStartMin)
-            let endDate = geom.date(forDayIndex: dayIdx, minuteOffset: currentEndMin)
+        case .resizingBottom(let resizedEvent, let dayIdx, _, _, let fixedStartDate, let currentEndMin):
+            let candidateEnd = geom.date(forDayIndex: dayIdx, minuteOffset: currentEndMin)
+            let endDate = Self.clampedResizeBottomDate(
+                candidateEnd: candidateEnd,
+                fixedStart: fixedStartDate,
+                snapMinutes: snap.rawValue
+            )
             if endDate != resizedEvent.endDate {
-                callbacks.onResizeTaktEvent?(resizedEvent, startDate, endDate)
-                callbacks.onResizeEvent?(resizedEvent.asTimeGridEvent, startDate, endDate)
+                callbacks.onResizeTaktEvent?(resizedEvent, fixedStartDate, endDate)
+                callbacks.onResizeEvent?(resizedEvent.asTimeGridEvent, fixedStartDate, endDate)
             }
 
         case .selectingAvailability(let dayIdx, let anchorMin, let currentMin):
@@ -1342,19 +1455,31 @@ public final class TimeGridCanvasView: NSView {
             return
         case .creating(let anchorDay, let anchorMin, _, _):
             let anchorDuration = geom.dayDurationMinutes(forDayIndex: anchorDay)
-            let minInAnchorDay = geom.minuteOffset(forY: point.y, dayIndex: anchorDay, snap: snap)
+            let minInCurrentDay = geom.minuteOffset(forY: point.y, dayIndex: dayIdx, snap: snap)
             interaction = .creating(
                 anchorDay: anchorDay,
                 anchorMinute: max(0, min(anchorDuration, anchorMin)),
                 currentDay: dayIdx,
-                currentMinute: minInAnchorDay
+                currentMinute: minInCurrentDay
             )
-        case .moving(let ev, let originDay, let originStart, let grabOffset, let duration, _, _, _):
+        case .moving(
+            let ev,
+            let originDay,
+            let originStart,
+            let originEnd,
+            let origSliceStart,
+            let grabOffset,
+            let sliceDuration,
+            let isMultiDay,
+            _,
+            _,
+            _
+        ):
             let dayDuration = geom.dayDurationMinutes(forDayIndex: dayIdx)
             let snappedStart = Self.clampedMoveStartMinute(
                 pointerY: point.y,
                 grabOffsetMinutes: grabOffset,
-                durationMinutes: duration,
+                durationMinutes: isMultiDay ? snap.rawValue : sliceDuration,
                 hourHeight: hourHeight,
                 dayDurationMinutes: dayDuration,
                 snap: snap
@@ -1363,40 +1488,45 @@ public final class TimeGridCanvasView: NSView {
                 event: ev,
                 originDay: originDay,
                 originStartMinute: originStart,
+                originEndMinute: originEnd,
+                originalSliceStartDate: origSliceStart,
                 grabOffsetMinutes: grabOffset,
-                durationMinutes: duration,
+                sliceDurationMinutes: sliceDuration,
+                isMultiDay: isMultiDay,
                 currentDay: dayIdx,
                 currentStartMinute: snappedStart,
                 isDuplicate: modifiers.contains(.option)
             )
-        case .resizingTop(let ev, let fixedDay, let origStart, let fixedEndMin, _):
+        case .resizingTop(let ev, let fixedDay, let origStart, let origEnd, let fixedEndDate, _):
             let minInFixedDay = geom.minuteOffset(forY: point.y, dayIndex: fixedDay, snap: snap)
             let clampedStart = Self.clampedResizeTopMinute(
                 candidateMinute: minInFixedDay,
-                fixedEndMinute: fixedEndMin,
+                fixedEndMinute: origEnd,
                 snapMinutes: snap.rawValue
             )
             interaction = .resizingTop(
                 event: ev,
                 dayIndex: fixedDay,
                 originalStartMinute: origStart,
-                fixedEndMinute: fixedEndMin,
+                originalEndMinute: origEnd,
+                fixedEndDate: fixedEndDate,
                 currentStartMinute: clampedStart
             )
-        case .resizingBottom(let ev, let fixedDay, let fixedStartMin, let origEnd, _):
+        case .resizingBottom(let ev, let fixedDay, let origStart, let origEnd, let fixedStartDate, _):
             let maxMin = geom.dayDurationMinutes(forDayIndex: fixedDay)
             let minInFixedDay = geom.minuteOffset(forY: point.y, dayIndex: fixedDay, snap: snap)
             let clampedEnd = Self.clampedResizeBottomMinute(
                 candidateMinute: minInFixedDay,
-                fixedStartMinute: fixedStartMin,
+                fixedStartMinute: origStart,
                 snapMinutes: snap.rawValue,
                 dayDurationMinutes: maxMin
             )
             interaction = .resizingBottom(
                 event: ev,
                 dayIndex: fixedDay,
-                fixedStartMinute: fixedStartMin,
+                originalStartMinute: origStart,
                 originalEndMinute: origEnd,
+                fixedStartDate: fixedStartDate,
                 currentEndMinute: clampedEnd
             )
         case .selectingAvailability(let fixedDay, let anchorMin, _):
@@ -1411,31 +1541,56 @@ public final class TimeGridCanvasView: NSView {
         modifiers.contains(.option) ? .fiveMinutes : .fifteenMinutes
     }
 
+    private func visibleDayDurationsMinutes(geom: TimeGridGeometry) -> [Int] {
+        days.indices.map { geom.dayDurationMinutes(forDayIndex: $0) }
+    }
+
     private func updateDragPreviewLayer(snap: SnapGranularity) {
         let geom = currentGeometry
         var ghostSpec: (dayIndex: Int, startMin: Int, endMin: Int, color: TaktColor)?
-        let previewSpec: (dayIndex: Int, startMin: Int, endMin: Int, color: TaktColor, prefix: String)?
+        let previewSpec: (startDay: Int, endDay: Int, startMin: Int, endMin: Int, color: TaktColor, prefix: String, labelStart: Date, labelEnd: Date)?
 
         switch interaction {
         case .idle:
             previewSpec = nil
-        case .creating(let day, let anchor, _, let current):
-            let range = Self.clampedCreateRange(
+        case .creating(let anchorDay, let anchor, let currentDay, let current):
+            let span = Self.clampedCreateSpan(
+                anchorDay: anchorDay,
                 anchorMinute: anchor,
+                currentDay: currentDay,
                 currentMinute: current,
-                snapMinutes: snap.rawValue,
-                dayDurationMinutes: geom.dayDurationMinutes(forDayIndex: day)
+                dayDurationsMinutes: visibleDayDurationsMinutes(geom: geom),
+                snapMinutes: snap.rawValue
             )
-            previewSpec = (day, range.start, range.end, theme.accent, "New Event")
-        case .moving(let ev, let originDay, let originStart, _, let dur, let day, let startMin, let isDup):
-            ghostSpec = (originDay, originStart, originStart + dur, ev.color)
-            previewSpec = (day, startMin, startMin + dur, ev.color, isDup ? "Copy: \(ev.title)" : ev.title)
-        case .resizingTop(let ev, let day, let origStart, let fixedEnd, let startMin):
-            ghostSpec = (day, origStart, fixedEnd, ev.color)
-            previewSpec = (day, startMin, fixedEnd, ev.color, ev.title)
-        case .resizingBottom(let ev, let day, let fixedStart, let origEnd, let endMin):
-            ghostSpec = (day, fixedStart, origEnd, ev.color)
-            previewSpec = (day, fixedStart, endMin, ev.color, ev.title)
+            let sDate = geom.date(forDayIndex: span.startDay, minuteOffset: span.startMinute)
+            let eDate = geom.date(forDayIndex: span.endDay, minuteOffset: span.endMinute)
+            previewSpec = (span.startDay, span.endDay, span.startMinute, span.endMinute, theme.accent, "New Event", sDate, eDate)
+        case .moving(let ev, let originDay, let originStart, let originEnd, let origSliceStart, _, let sliceDur, _, let day, let startMin, let isDup):
+            let targetSliceStart = geom.date(forDayIndex: day, minuteOffset: startMin)
+            let moved = Self.movedEventDates(
+                originalStart: ev.startDate,
+                originalEnd: ev.endDate,
+                originalSliceStart: origSliceStart,
+                targetSliceStart: targetSliceStart
+            )
+            ghostSpec = (originDay, originStart, originEnd, ev.color)
+            previewSpec = (day, day, startMin, startMin + sliceDur, ev.color, isDup ? "Copy: \(ev.title)" : ev.title, moved.start, moved.end)
+        case .resizingTop(let ev, let day, let origStart, let origEnd, let fixedEndDate, let startMin):
+            let sDate = Self.clampedResizeTopDate(
+                candidateStart: geom.date(forDayIndex: day, minuteOffset: startMin),
+                fixedEnd: fixedEndDate,
+                snapMinutes: snap.rawValue
+            )
+            ghostSpec = (day, origStart, origEnd, ev.color)
+            previewSpec = (day, day, startMin, origEnd, ev.color, ev.title, sDate, fixedEndDate)
+        case .resizingBottom(let ev, let day, let origStart, let origEnd, let fixedStartDate, let endMin):
+            let eDate = Self.clampedResizeBottomDate(
+                candidateEnd: geom.date(forDayIndex: day, minuteOffset: endMin),
+                fixedStart: fixedStartDate,
+                snapMinutes: snap.rawValue
+            )
+            ghostSpec = (day, origStart, origEnd, ev.color)
+            previewSpec = (day, day, origStart, endMin, ev.color, ev.title, fixedStartDate, eDate)
         case .selectingAvailability(let day, let anchor, let current):
             let range = Self.clampedCreateRange(
                 anchorMinute: anchor,
@@ -1443,7 +1598,9 @@ public final class TimeGridCanvasView: NSView {
                 snapMinutes: snap.rawValue,
                 dayDurationMinutes: geom.dayDurationMinutes(forDayIndex: day)
             )
-            previewSpec = (day, range.start, range.end, theme.eventPalette.teal, "Copy Free Slot")
+            let sDate = geom.date(forDayIndex: day, minuteOffset: range.start)
+            let eDate = geom.date(forDayIndex: day, minuteOffset: range.end)
+            previewSpec = (day, day, range.start, range.end, theme.eventPalette.teal, "Copy Free Slot", sDate, eDate)
         }
 
         guard let spec = previewSpec else {
@@ -1451,14 +1608,21 @@ public final class TimeGridCanvasView: NSView {
             return
         }
 
-        let x = CGFloat(spec.dayIndex) * geom.dayColumnWidth - panOffsetX + TaktMetrics.eventHorizontalInset
-        let width = max(12, geom.dayColumnWidth - TaktMetrics.eventHorizontalInset * 2)
-        let y = (CGFloat(spec.startMin) / 60.0) * hourHeight
-        let height = max(18, (CGFloat(spec.endMin - spec.startMin) / 60.0) * hourHeight)
+        let x = CGFloat(spec.startDay) * geom.dayColumnWidth - panOffsetX + TaktMetrics.eventHorizontalInset
+        let daySpan = max(1, spec.endDay - spec.startDay + 1)
+        let width = max(12, CGFloat(daySpan) * geom.dayColumnWidth - TaktMetrics.eventHorizontalInset * 2)
+        let topMin = spec.startDay == spec.endDay ? spec.startMin : min(spec.startMin, spec.endMin)
+        let bottomMin = spec.startDay == spec.endDay ? spec.endMin : max(spec.startMin, spec.endMin)
+        let y = (CGFloat(topMin) / 60.0) * hourHeight
+        let height = max(18, (CGFloat(bottomMin - topMin) / 60.0) * hourHeight)
 
-        let sDate = geom.date(forDayIndex: spec.dayIndex, minuteOffset: spec.startMin)
-        let eDate = geom.date(forDayIndex: spec.dayIndex, minuteOffset: spec.endMin)
-        let rangeText = "\(spec.prefix) · \(TimeGridRenderCache.timeRange(start: sDate, end: eDate, use24HourTime: use24HourTime, timeZone: primaryTimeZone))"
+        let rangeStr = TimeGridRenderCache.timeRange(
+            start: spec.labelStart,
+            end: spec.labelEnd,
+            use24HourTime: use24HourTime,
+            timeZone: primaryTimeZone
+        )
+        let rangeText = "\(spec.prefix) · \(rangeStr)"
 
         let tokens = theme.eventCardTokens(forBaseColor: spec.color)
 
@@ -1467,9 +1631,10 @@ public final class TimeGridCanvasView: NSView {
 
         if let ghost = ghostSpec {
             let gx = CGFloat(ghost.dayIndex) * geom.dayColumnWidth - panOffsetX + TaktMetrics.eventHorizontalInset
+            let gWidth = max(12, geom.dayColumnWidth - TaktMetrics.eventHorizontalInset * 2)
             let gy = (CGFloat(ghost.startMin) / 60.0) * hourHeight
             let gh = max(18, (CGFloat(ghost.endMin - ghost.startMin) / 60.0) * hourHeight)
-            let ghostRect = CGRect(x: gx, y: gy, width: width, height: gh)
+            let ghostRect = CGRect(x: gx, y: gy, width: gWidth, height: gh)
             dragGhostLayer.isHidden = false
             dragGhostLayer.path = CGPath(
                 roundedRect: ghostRect,
@@ -1502,6 +1667,30 @@ public final class TimeGridCanvasView: NSView {
     }
 
     // MARK: - Tooltips & Accessibility
+
+    private func scheduleOverlaySyncIfNeeded() {
+        guard abs(panOffsetX - lastOverlayPanOffsetX) > 0.5 else { return }
+        overlaySyncTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.12, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.syncTooltipsAndAccessibilityIfNeeded()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        overlaySyncTimer = timer
+    }
+
+    internal func syncTooltipsAndAccessibilityIfNeeded(force: Bool = false) {
+        overlaySyncTimer?.invalidate()
+        overlaySyncTimer = nil
+        if !force && abs(panOffsetX - lastOverlayPanOffsetX) <= 0.5 {
+            return
+        }
+        lastOverlayPanOffsetX = panOffsetX
+        overlayRefreshCount += 1
+        rebuildTooltips()
+        updateAccessibilityChildren()
+    }
 
     private func clearTooltips() {
         removeAllToolTips()

@@ -177,6 +177,85 @@ public final class AllDayStripView: NSView {
         cachedOverflowByDay = counts
     }
 
+    internal static func clippedCornerFlags(
+        barRect: NSRect,
+        viewportWidth: CGFloat,
+        startDayIndex: Int,
+        endDayIndex: Int,
+        bufferDayOffset: Int,
+        dayCount: Int
+    ) -> (flatLeft: Bool, flatRight: Bool) {
+        let flatLeft = (startDayIndex - bufferDayOffset < 0) || (barRect.minX < 0)
+        let flatRight = (endDayIndex - bufferDayOffset > dayCount) || (barRect.maxX > viewportWidth)
+        return (flatLeft, flatRight)
+    }
+
+    /// Builds a bar path (flipped Y coordinates: `minY` top, `maxY` bottom) with flat corners
+    /// on edges that span outside the visible viewport.
+    internal static func barPath(
+        rect: NSRect,
+        radius: CGFloat,
+        flatLeft: Bool,
+        flatRight: Bool
+    ) -> NSBezierPath {
+        if flatLeft && flatRight {
+            return NSBezierPath(rect: rect)
+        }
+        let r = max(0, min(radius, min(rect.width / 2, rect.height / 2)))
+        if !flatLeft && !flatRight {
+            return NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r)
+        }
+        let tl = flatLeft ? 0 : r
+        let bl = flatLeft ? 0 : r
+        let tr = flatRight ? 0 : r
+        let br = flatRight ? 0 : r
+
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: rect.minX + tl, y: rect.minY))
+        path.line(to: NSPoint(x: rect.maxX - tr, y: rect.minY))
+        if tr > 0 {
+            path.appendArc(
+                withCenter: NSPoint(x: rect.maxX - tr, y: rect.minY + tr),
+                radius: tr,
+                startAngle: 270,
+                endAngle: 0,
+                clockwise: false
+            )
+        }
+        path.line(to: NSPoint(x: rect.maxX, y: rect.maxY - br))
+        if br > 0 {
+            path.appendArc(
+                withCenter: NSPoint(x: rect.maxX - br, y: rect.maxY - br),
+                radius: br,
+                startAngle: 0,
+                endAngle: 90,
+                clockwise: false
+            )
+        }
+        path.line(to: NSPoint(x: rect.minX + bl, y: rect.maxY))
+        if bl > 0 {
+            path.appendArc(
+                withCenter: NSPoint(x: rect.minX + bl, y: rect.maxY - bl),
+                radius: bl,
+                startAngle: 90,
+                endAngle: 180,
+                clockwise: false
+            )
+        }
+        path.line(to: NSPoint(x: rect.minX, y: rect.minY + tl))
+        if tl > 0 {
+            path.appendArc(
+                withCenter: NSPoint(x: rect.minX + tl, y: rect.minY + tl),
+                radius: tl,
+                startAngle: 180,
+                endAngle: 270,
+                clockwise: false
+            )
+        }
+        path.close()
+        return path
+    }
+
     public override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         theme.bgCanvas.nsColor.setFill()
@@ -233,33 +312,47 @@ public final class AllDayStripView: NSView {
                 borderWidth = px
             }
 
+            let clipped = Self.clippedCornerFlags(
+                barRect: rect,
+                viewportWidth: bounds.width,
+                startDayIndex: item.startDayIndex,
+                endDayIndex: item.endDayIndex,
+                bufferDayOffset: bufferDayOffset,
+                dayCount: dayCount
+            )
             let alpha: CGFloat = event.isDeclined ? CGFloat(TaktMetrics.declinedEventOpacity) : 1.0
-            let path = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
+            let path = Self.barPath(rect: rect, radius: 4, flatLeft: clipped.flatLeft, flatRight: clipped.flatRight)
             fillColor.withAlphaComponent(fillColor.alphaComponent * alpha).setFill()
             path.fill()
 
-            // Left 3 pt accent bar clipped to left corners.
-            NSGraphicsContext.saveGraphicsState()
-            path.addClip()
-            tokens.bar.nsColor.withAlphaComponent(alpha).setFill()
-            NSRect(x: rect.minX, y: rect.minY, width: TaktMetrics.eventAccentBarWidth, height: rect.height).fill()
-            NSGraphicsContext.restoreGraphicsState()
+            // Left 3 pt accent bar clipped to left corners (omitted when bar continues from off-screen left).
+            if !clipped.flatLeft {
+                NSGraphicsContext.saveGraphicsState()
+                path.addClip()
+                tokens.bar.nsColor.withAlphaComponent(alpha).setFill()
+                NSRect(x: rect.minX, y: rect.minY, width: TaktMetrics.eventAccentBarWidth, height: rect.height).fill()
+                NSGraphicsContext.restoreGraphicsState()
+            }
 
             borderColor.withAlphaComponent(borderColor.alphaComponent * alpha).setStroke()
-            let strokePath = NSBezierPath(
-                roundedRect: rect.insetBy(dx: borderWidth / 2, dy: borderWidth / 2),
-                xRadius: 4,
-                yRadius: 4
+            let strokePath = Self.barPath(
+                rect: rect.insetBy(dx: borderWidth / 2, dy: borderWidth / 2),
+                radius: 4,
+                flatLeft: clipped.flatLeft,
+                flatRight: clipped.flatRight
             )
             strokePath.lineWidth = borderWidth
             strokePath.stroke()
 
             pillAttrs[.foregroundColor] = tokens.textTitle.nsColor.withAlphaComponent(alpha)
             pillAttrs[.strikethroughStyle] = event.isDeclined ? NSUnderlineStyle.single.rawValue : 0
+            let baseTextX = clipped.flatLeft
+                ? max(5, rect.minX + 5)
+                : rect.minX + TaktMetrics.eventAccentBarWidth + 5
             let textRect = NSRect(
-                x: rect.minX + TaktMetrics.eventAccentBarWidth + 5,
+                x: baseTextX,
                 y: rect.minY + 3,
-                width: max(0, rect.width - TaktMetrics.eventAccentBarWidth - 9),
+                width: max(0, min(rect.maxX - 4, bounds.width - 4) - baseTextX),
                 height: rect.height - 4
             )
             (event.title as NSString).draw(in: textRect, withAttributes: pillAttrs)

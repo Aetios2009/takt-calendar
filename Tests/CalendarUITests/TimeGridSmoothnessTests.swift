@@ -527,4 +527,241 @@ final class TimeGridSmoothnessTests: XCTestCase {
         XCTAssertNotNil(sym1)
         XCTAssertTrue(sym1 === sym2)
     }
+
+    // MARK: - Audit Regression Tests
+
+    @MainActor
+    func testO1DayBucketHitTestRespectsPanOffsetAndStagger() {
+        let cal = makeCalendar(identifier: "UTC")
+        let day0 = date(2026, 12, 30, calendar: cal)
+        let day1 = date(2026, 12, 31, calendar: cal)
+        let earlier = TaktGridEventItem(
+            id: "e-early",
+            title: "Earlier",
+            startDate: date(2026, 12, 30, 9, 0, calendar: cal),
+            endDate: date(2026, 12, 30, 11, 0, calendar: cal)
+        )
+        let later = TaktGridEventItem(
+            id: "e-late",
+            title: "Later",
+            startDate: date(2026, 12, 30, 9, 30, calendar: cal),
+            endDate: date(2026, 12, 30, 10, 30, calendar: cal)
+        )
+        let day1Event = TaktGridEventItem(
+            id: "e-d1",
+            title: "Tomorrow",
+            startDate: date(2026, 12, 31, 10, 0, calendar: cal),
+            endDate: date(2026, 12, 31, 11, 0, calendar: cal)
+        )
+
+        let canvas = TimeGridCanvasView(frame: NSRect(x: 0, y: 0, width: 400, height: 1248))
+        canvas.hourHeight = 52
+        canvas.days = [day0, day1]
+        canvas.taktEvents = [earlier, later, day1Event]
+
+        // Hit staggered overlay on day 0 (x in right half of col 0, y inside 9:30-10:30).
+        let overlayHit = canvas.hitTestEventForTesting(at: NSPoint(x: 150, y: 10.0 * 52))
+        XCTAssertEqual(overlayHit?.id, "e-late")
+        XCTAssertEqual(overlayHit?.zone, .interior)
+
+        // Hit day 1 event directly.
+        let day1Hit = canvas.hitTestEventForTesting(at: NSPoint(x: 300, y: 10.5 * 52))
+        XCTAssertEqual(day1Hit?.id, "e-d1")
+
+        // Pan forward by 1 column (200 pt): day 1 event is now at x=100.
+        canvas.panOffsetX = 200
+        let pannedHit = canvas.hitTestEventForTesting(at: NSPoint(x: 100, y: 10.5 * 52))
+        XCTAssertEqual(pannedHit?.id, "e-d1")
+    }
+
+    @MainActor
+    func testOverlaySyncTracksPanOffsetWithoutPerPixelChurn() {
+        let cal = makeCalendar(identifier: "UTC")
+        let day = date(2026, 12, 31, calendar: cal)
+        let canvas = TimeGridCanvasView(frame: NSRect(x: 0, y: 0, width: 400, height: 1248))
+        canvas.days = [day]
+        let initial = canvas.overlayRefreshCount
+
+        // Sub-threshold shift does not rebuild tooltips/accessibility.
+        canvas.panOffsetX = 0.2
+        canvas.syncTooltipsAndAccessibilityIfNeeded()
+        XCTAssertEqual(canvas.overlayRefreshCount, initial)
+
+        // Meaningful pan shift refreshes overlays once and stays clean on repeat call.
+        canvas.panOffsetX = 120
+        canvas.syncTooltipsAndAccessibilityIfNeeded()
+        XCTAssertEqual(canvas.overlayRefreshCount, initial + 1)
+        canvas.syncTooltipsAndAccessibilityIfNeeded()
+        XCTAssertEqual(canvas.overlayRefreshCount, initial + 1)
+    }
+
+    @MainActor
+    func testMultiDayDragToCreateSpanForwardBackwardAndDST() {
+        // Forward cross-day drag: day 0 22:00 -> day 1 02:00 (DST spring-forward 1380 min on day 0).
+        let fwd = TimeGridCanvasView.clampedCreateSpan(
+            anchorDay: 0,
+            anchorMinute: 1320,
+            currentDay: 1,
+            currentMinute: 120,
+            dayDurationsMinutes: [1380, 1440],
+            snapMinutes: 15
+        )
+        XCTAssertEqual(fwd.startDay, 0)
+        XCTAssertEqual(fwd.startMinute, 1320)
+        XCTAssertEqual(fwd.endDay, 1)
+        XCTAssertEqual(fwd.endMinute, 120)
+
+        // Backward cross-day drag: anchored day 2 10:00 -> dragged to day 0 08:00.
+        let bwd = TimeGridCanvasView.clampedCreateSpan(
+            anchorDay: 2,
+            anchorMinute: 600,
+            currentDay: 0,
+            currentMinute: 480,
+            dayDurationsMinutes: [1440, 1440, 1440],
+            snapMinutes: 15
+        )
+        XCTAssertEqual(bwd.startDay, 0)
+        XCTAssertEqual(bwd.startMinute, 480)
+        XCTAssertEqual(bwd.endDay, 2)
+        XCTAssertEqual(bwd.endMinute, 600)
+
+        // Same-day drag clamps to DST day duration.
+        let dstSame = TimeGridCanvasView.clampedCreateSpan(
+            anchorDay: 0,
+            anchorMinute: 1380,
+            currentDay: 0,
+            currentMinute: 1440,
+            dayDurationsMinutes: [1380],
+            snapMinutes: 15
+        )
+        XCTAssertEqual(dstSame.startMinute, 1365)
+        XCTAssertEqual(dstSame.endMinute, 1380)
+    }
+
+    @MainActor
+    func testMultiDayMoveAndResizePreserveTrueDuration() {
+        let cal = makeCalendar(identifier: "UTC")
+        // Multi-day event: Dec 31 22:00 -> Jan 1 02:00 (4 hours).
+        let origStart = date(2026, 12, 31, 22, 0, calendar: cal)
+        let origEnd = date(2027, 1, 1, 2, 0, calendar: cal)
+
+        // Move from day-2 continuation slice (Jan 1 00:00 -> Jan 1 01:30): shifts both ends by +90 min.
+        let moved = TimeGridCanvasView.movedEventDates(
+            originalStart: origStart,
+            originalEnd: origEnd,
+            originalSliceStart: date(2027, 1, 1, 0, 0, calendar: cal),
+            targetSliceStart: date(2027, 1, 1, 1, 30, calendar: cal)
+        )
+        XCTAssertEqual(moved.start, date(2026, 12, 31, 23, 30, calendar: cal))
+        XCTAssertEqual(moved.end, date(2027, 1, 1, 3, 30, calendar: cal))
+        XCTAssertEqual(moved.end.timeIntervalSince(moved.start), 4 * 3600, accuracy: 0.001)
+
+        // Resize top edge keeps true multi-day endDate (Jan 1 02:00), not midnight!
+        let resizedStart = TimeGridCanvasView.clampedResizeTopDate(
+            candidateStart: date(2026, 12, 31, 21, 0, calendar: cal),
+            fixedEnd: origEnd,
+            snapMinutes: 15
+        )
+        XCTAssertEqual(resizedStart, date(2026, 12, 31, 21, 0, calendar: cal))
+        let clampedPastEnd = TimeGridCanvasView.clampedResizeTopDate(
+            candidateStart: date(2027, 1, 1, 4, 0, calendar: cal),
+            fixedEnd: origEnd,
+            snapMinutes: 15
+        )
+        XCTAssertEqual(clampedPastEnd, date(2027, 1, 1, 1, 45, calendar: cal))
+
+        // Resize bottom edge keeps true multi-day startDate (Dec 31 22:00), not Jan 1 00:00!
+        let clampedPastStart = TimeGridCanvasView.clampedResizeBottomDate(
+            candidateEnd: date(2026, 12, 31, 20, 0, calendar: cal),
+            fixedStart: origStart,
+            snapMinutes: 15
+        )
+        XCTAssertEqual(clampedPastStart, date(2026, 12, 31, 22, 15, calendar: cal))
+    }
+
+    @MainActor
+    func testTimeGutterTickOffsetsMatchDSTElapsedHours() {
+        let cal = makeCalendar(identifier: "America/Los_Angeles")
+        let gutter = TimeGutterView(frame: NSRect(x: 0, y: 0, width: 54, height: 1200))
+        gutter.primaryTimeZone = cal.timeZone
+
+        // Spring-forward 2026-03-08 (23 hours)
+        gutter.anchorDate = date(2026, 3, 8, calendar: cal)
+        gutter.totalHours = 23
+        let springOffsets = gutter.hourTickElapsedOffsets
+        XCTAssertEqual(springOffsets.count, 23)
+        XCTAssertEqual(springOffsets[0], 0, accuracy: 0.001)
+        XCTAssertEqual(springOffsets[2], 2, accuracy: 0.001)
+        XCTAssertEqual(springOffsets[22], 22, accuracy: 0.001)
+
+        // Fall-back 2026-11-01 (25 hours)
+        gutter.anchorDate = date(2026, 11, 1, calendar: cal)
+        gutter.totalHours = 25
+        let fallOffsets = gutter.hourTickElapsedOffsets
+        XCTAssertEqual(fallOffsets.count, 25)
+        XCTAssertEqual(fallOffsets[24], 24, accuracy: 0.001)
+    }
+
+    @MainActor
+    func testMinuteTimerDelayAlignsToMinuteBoundary() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000) // exact :40s? compute mod 60
+        let atExactBoundary = base.addingTimeInterval(-(base.timeIntervalSince1970.truncatingRemainder(dividingBy: 60)))
+        XCTAssertEqual(
+            TimeGridContainerView.delayUntilNextMinuteBoundary(from: atExactBoundary),
+            60.05,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            TimeGridContainerView.delayUntilNextMinuteBoundary(from: atExactBoundary.addingTimeInterval(47.0)),
+            13.05,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            TimeGridContainerView.delayUntilNextMinuteBoundary(from: atExactBoundary.addingTimeInterval(59.98)),
+            0.07,
+            accuracy: 0.01
+        )
+    }
+
+    @MainActor
+    func testAllDayBarFlattensClippedCorners() {
+        let clippedBoth = AllDayStripView.clippedCornerFlags(
+            barRect: NSRect(x: -40, y: 4, width: 500, height: 20),
+            viewportWidth: 400,
+            startDayIndex: 0,
+            endDayIndex: 10,
+            bufferDayOffset: 3,
+            dayCount: 5
+        )
+        XCTAssertTrue(clippedBoth.flatLeft)
+        XCTAssertTrue(clippedBoth.flatRight)
+
+        let unclipped = AllDayStripView.clippedCornerFlags(
+            barRect: NSRect(x: 20, y: 4, width: 100, height: 20),
+            viewportWidth: 400,
+            startDayIndex: 3,
+            endDayIndex: 5,
+            bufferDayOffset: 3,
+            dayCount: 5
+        )
+        XCTAssertFalse(unclipped.flatLeft)
+        XCTAssertFalse(unclipped.flatRight)
+
+        let flatPath = AllDayStripView.barPath(
+            rect: NSRect(x: 0, y: 0, width: 100, height: 20),
+            radius: 4,
+            flatLeft: true,
+            flatRight: true
+        )
+        let roundedPath = AllDayStripView.barPath(
+            rect: NSRect(x: 0, y: 0, width: 100, height: 20),
+            radius: 4,
+            flatLeft: false,
+            flatRight: false
+        )
+        // Flat path has only 4 line segments + close (elementCount == 5); rounded has curves too.
+        XCTAssertEqual(flatPath.elementCount, 5)
+        XCTAssertGreaterThan(roundedPath.elementCount, flatPath.elementCount)
+        XCTAssertEqual(flatPath.bounds, NSRect(x: 0, y: 0, width: 100, height: 20))
+    }
 }

@@ -401,6 +401,7 @@ public final class TimeGridContainerView: NSView {
     nonisolated(unsafe) private var minuteTimer: Timer?
     nonisolated(unsafe) private var scrollObserver: NSObjectProtocol?
     nonisolated(unsafe) private var resignKeyObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var wakeObserver: NSObjectProtocol?
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -419,6 +420,9 @@ public final class TimeGridContainerView: NSView {
         }
         if let observer = resignKeyObserver {
             NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
     }
 
@@ -524,6 +528,10 @@ public final class TimeGridContainerView: NSView {
             NotificationCenter.default.removeObserver(observer)
             resignKeyObserver = nil
         }
+        if let observer = wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            wakeObserver = nil
+        }
         if newWindow == nil {
             minuteTimer?.invalidate()
             minuteTimer = nil
@@ -542,6 +550,17 @@ public final class TimeGridContainerView: NSView {
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.finishInterruptedPan()
+                }
+            }
+            wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.refreshCurrentTime()
+                    self.startMinuteTimer()
                 }
             }
         }
@@ -957,6 +976,7 @@ public final class TimeGridContainerView: NSView {
         } else {
             panOffsetX = 0
             applyPanOffsetX(0)
+            canvasView.syncTooltipsAndAccessibilityIfNeeded()
         }
     }
 
@@ -1000,14 +1020,24 @@ public final class TimeGridContainerView: NSView {
         panSnapDisplayLink = nil
     }
 
-    // MARK: - Current Time Timer
+    // MARK: - Current Time Timer (:00-aligned, wake-aware)
+
+    internal static func delayUntilNextMinuteBoundary(from now: Date) -> TimeInterval {
+        let rem = now.timeIntervalSince1970.truncatingRemainder(dividingBy: 60.0)
+        let secondsIntoMinute = rem >= 0 ? rem : rem + 60.0
+        return max(0.05, 60.0 - secondsIntoMinute + 0.05)
+    }
 
     private func startMinuteTimer() {
         minuteTimer?.invalidate()
-        let timer = Timer(timeInterval: 60.0, repeats: true) { [weak self] _ in
+        let delay = Self.delayUntilNextMinuteBoundary(from: Date())
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.window?.isVisible == true else { return }
-                self.refreshCurrentTime()
+                guard let self, self.window != nil else { return }
+                if self.window?.isVisible == true {
+                    self.refreshCurrentTime()
+                }
+                self.startMinuteTimer()
             }
         }
         RunLoop.main.add(timer, forMode: .common)
