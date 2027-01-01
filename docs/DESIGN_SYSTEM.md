@@ -29,7 +29,7 @@ Therefore, `CalendarUI` splits responsibilities:
 
 ## 3. AppKit Time-Grid Architecture
 
-- **Scrolling:** Standard `NSScrollView` with vertical (hours) and optional horizontal (days) scroll, giving native macOS momentum, rubber-banding, and smooth 60Hz frame pacing without unnecessary 120Hz power draw.
+- **Scrolling:** Standard `NSScrollView` with vertical (hours) and optional horizontal (days) scroll, giving native macOS momentum, rubber-banding, and smooth 60Hz frame pacing with low battery draw.
 - **Rendering:**
   - Background hour/half-hour hairlines and past-time shading drawn via lightweight `CALayer`s or `draw(_:)` dirty-rect invalidation.
   - Event blocks rendered as pooled/reused `CALayer` or lightweight `NSView` sublayers with Core Text (`CTFramesetter`) for crisp, zero-overhead text truncation.

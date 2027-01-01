@@ -1,6 +1,6 @@
 # macOS App Lifecycle, Background Sync & Operations Specification
 
-This document locks down how the **Calendar** macOS app behaves as a native desktop process—covering window closing vs. quitting, Menu Bar & Dock behavior, `SMAppService` Launch at Login on `$0` ad-hoc builds, adaptive sync & sleep/wake handling, account disconnect/recovery flows, and zero-telemetry diagnostics.
+This document locks down how the **Takt** macOS app behaves as a native desktop process—covering window closing vs. quitting, Menu Bar & Dock behavior, `SMAppService` Launch at Login on `$0` ad-hoc builds, adaptive sync & sleep/wake handling, account disconnect/recovery flows, and zero-telemetry diagnostics.
 
 > **Design Rule (Anti-Bloat & Transparency):** There is **no hidden background daemon** and **no menu bar item when the app is quit (`Cmd+Q`)**. Everything lives inside one lightweight `.app` process; closing the Main Window (`×` / `Cmd+W`) keeps the app and Menu Bar companion running for the current session, while `Cmd+Q` / **Quit Completely** terminates the process and removes the Menu Bar icon immediately.
 
@@ -31,9 +31,9 @@ Closest to **Notion Calendar** while avoiding hidden background processes and `.
   - **Zombie-State Guard:** Settings enforces that **Dock Icon and Menu Bar Icon cannot both be hidden when windows are closed** (if the user disables the Menu Bar icon, Dock visibility is forced to **Always Show in Dock**).
 
 ### 1.3 Single Main Window Architecture
-- The app uses a **single Main Window** (`Window("Calendar", id: "main")` in SwiftUI on macOS 14+, not a multi-instance `WindowGroup`).
+- The app uses a **single Main Window** (`Window("Takt", id: "main")` in SwiftUI on macOS 14+, not a multi-instance `WindowGroup`).
 - `Cmd+N` is reserved exclusively for **File → New Event** (per [APP_STRUCTURE.md](./APP_STRUCTURE.md)).
-- Clicking the Dock icon (`applicationShouldHandleReopen`), clicking **Open Calendar** in the Menu Bar popover, or clicking a local notification (**Open in Calendar**) focuses/recreates the single Main Window and navigates to the relevant date/event.
+- Clicking the Dock icon (`applicationShouldHandleReopen`), clicking **Open Takt** in the Menu Bar popover, or clicking a local notification (**Open in Takt**) focuses/recreates the single Main Window and navigates to the relevant date/event.
 - **Settings Window (`Cmd+,`) & Welcome Screen:** Managed as singletons; if triggered while the Main Window is closed, the app ensures `.regular` activation (if dynamic mode is enabled) and calls `NSApp.activate(ignoringOtherApps: true)` so the window always opens in the foreground.
 
 ---
@@ -156,8 +156,8 @@ Why `os.Logger` alone isn't enough: `OSLogStore(scope: .currentProcessIdentifier
 
 | Responsibility | Target / Module | Key Components |
 | :--- | :--- | :--- |
-| App lifecycle, `NSApplicationDelegate`, Dock policy, `Window` & `Settings`, `SMAppService` | `CalendarApp` ([App/](../App/)) | `AppDelegate`, `LifecycleManager`, `Info.plist` |
-| Menu Bar `NSStatusItem` & countdown timer | `CalendarUI` + `CalendarApp` | `MenuBarController`, `MenuBarPopoverView` |
+| App lifecycle, `NSApplicationDelegate`, Dock policy, `Window` & `Settings`, `SMAppService` | `TaktApp` ([App/](../App/)) | `AppDelegate`, `LifecycleManager`, `Info.plist` |
+| Menu Bar `NSStatusItem` & countdown timer | `CalendarUI` + `TaktApp` | `MenuBarController`, `MenuBarPopoverView` |
 | Sync scheduling, `NWPathMonitor`, sleep/wake, backoff | `CalendarSync` | `SyncCoordinator`, `GoogleSyncActor` |
 | Account purge, safe cache reset, corruption quarantine | `CalendarStorage` + `CalendarSync` | `DatabaseManager`, `EventStore`, `KeychainStore` |
 | Rolling redacted logger & `.txt` export | `CalendarCore` / `CalendarSync` | `DiagnosticLogger`, `RedactedLogExporter` |

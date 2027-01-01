@@ -63,7 +63,7 @@ Google classifies Calendar API scopes as **Sensitive** (not Restricted), meaning
 | `https://www.googleapis.com/auth/calendar.calendarlist.readonly` | Sensitive | Read `calendarList.list` metadata, colors, timezone, and `accessRole` (narrower than `calendar.readonly`) |
 | `openid` | Non-sensitive | Standard OpenID Connect identity verification (`sub`) |
 | `https://www.googleapis.com/auth/userinfo.email` | Non-sensitive | Display account email and match `is_self` / `is_organizer` attendees |
-| `https://www.googleapis.com/auth/userinfo.profile` | Non-sensitive | Display account `display_name` and `avatar_url` in Top Bar & Sidebar |
+| `https://www.googleapis.com/auth/userinfo.profile` | Non-sensitive | Display account `display_name` and `avatar_url` in Left Sidebar & `Settings → Accounts` |
 
 - **Explicitly Excluded Scopes:** No `contacts.readonly`, no `people.readonly`, no `gmail.*`, no `drive.*`, and no `calendar` (full calendar settings/ACL deletion scope).
 
@@ -162,7 +162,7 @@ Aligned with [EVENT_WORKFLOWS_AND_ICS.md](./EVENT_WORKFLOWS_AND_ICS.md) §5.3:
   - Preserve unknown sub-properties (`focusTimeProperties`, `workingLocationProperties`, `outOfOfficeProperties`) safely when syncing so Takt never strips metadata on unrelated edits.
 
 ### 2.6 Mapping Google `colorId` (1–11 Event, 1–24 Calendar) to Takt's 8 Curated Themes
-Per [VISUAL_SPEC.md](./VISUAL_SPEC.md) §12.3, Takt ships **8 curated themes**, each with a **6-color calendar/event palette** (`Blue`, `Purple`, `Green`, `Amber`, `Red`, `Teal`).
+Per [VISUAL_SPEC.md](./VISUAL_SPEC.md) §14.3, Takt ships **8 curated themes**, each with a **6-color calendar/event palette** (`Blue`, `Purple`, `Green`, `Amber`, `Red`, `Teal`).
 
 - **Lossless Round-Trip Storage:**
   - Store Google's raw `colorId` in `calendars.color_id` (`"1"`–`"24"`) and `events.color_id` (`"1"`–`"11"`), plus Google's `backgroundColor` hex in `calendars.color_hex`.

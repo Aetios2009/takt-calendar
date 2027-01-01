@@ -1,4 +1,4 @@
-name: Calendar
+name: Takt
 options:
   bundleIdPrefix: com.aetios2009
   deploymentTarget:
@@ -6,7 +6,7 @@ options:
   xcodeVersion: "16.0"
 
 packages:
-  CalendarKit:
+  TaktKit:
     path: .
 
 settings:
@@ -17,7 +17,7 @@ settings:
     ENABLE_HARDENED_RUNTIME: NO
 
 targets:
-  CalendarApp:
+  TaktApp:
     type: application
     platform: macOS
     sources:
@@ -26,16 +26,16 @@ targets:
       path: App/Info.plist
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.aetios2009.calendar
-        PRODUCT_NAME: Calendar
+        PRODUCT_BUNDLE_IDENTIFIER: com.aetios2009.takt
+        PRODUCT_NAME: Takt
         INFOPLIST_FILE: App/Info.plist
         MACOSX_DEPLOYMENT_TARGET: "14.0"
     dependencies:
-      - package: CalendarKit
+      - package: TaktKit
         product: CalendarCore
-      - package: CalendarKit
+      - package: TaktKit
         product: CalendarStorage
-      - package: CalendarKit
+      - package: TaktKit
         product: CalendarSync
-      - package: CalendarKit
+      - package: TaktKit
         product: CalendarUI

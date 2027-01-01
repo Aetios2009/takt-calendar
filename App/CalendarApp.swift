@@ -5,11 +5,11 @@ import CalendarSync
 import CalendarUI
 
 @main
-struct CalendarApp: App {
+struct TaktApp: App {
     var body: some Scene {
-        WindowGroup {
+        Window("Takt", id: "main") {
             CalendarRootView()
-                .frame(minWidth: 900, minHeight: 600)
+                .frame(minWidth: 920, minHeight: 620)
         }
     }
 }

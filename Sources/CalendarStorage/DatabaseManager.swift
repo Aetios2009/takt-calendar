@@ -33,7 +33,7 @@ public final class DatabaseManager: Sendable {
             appropriateFor: nil,
             create: true
         )
-        let directory = appSupport.appendingPathComponent("Calendar", isDirectory: true)
+        let directory = appSupport.appendingPathComponent("Takt", isDirectory: true)
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory.appendingPathComponent("calendar.sqlite")
     }

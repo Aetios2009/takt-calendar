@@ -366,12 +366,12 @@ Padding: `16 pt` horizontal, `10 pt` vertical section spacing, `1 px` `border.su
 
 ---
 
-## 11. Settings Window (`Cmd+,`) & Horin-Style Theme Picker
+## 11. Settings Window (`Cmd+,`) & 4×2 Theme Picker
 
 Fixed `540 × 440 pt` native macOS `Settings` `NSWindow` with **3 tabs only** (`General`, `Accounts`, `Shortcuts`):
 
 ### 11.1 Tab 1 — `General`
-1. **Appearance & Theme Picker (Horin-Style 4×2 Swatch Grid):**
+1. **Appearance & Theme Picker (4×2 Swatch Grid):**
    - Renders the 8 curated presets (`Takt Dark`, `Takt Light`, `Catppuccin`, `Gruvbox`, `Nord`, `Rosé Pine`, `Solarized`, `Tokyo Night`) in a **4-column × 2-row grid** (`12 pt` gap).
    - Each card (`112 × 62 pt` preview + label below):
      - Miniature schematic preview inside `cornerRadius: 8 pt` frame: `26 pt` left strip in `bg.sidebar` (with tiny `accent.todayPill` dot), `86 pt` canvas in `bg.canvas` (with 2 tiny `baseAccent` event bars and a hairline `accent.nowLine`).

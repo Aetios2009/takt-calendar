@@ -14,7 +14,7 @@ This project is designed so heavy builds, tests, packaging, and releases run on 
 
 ## 2. GitHub Actions Workflows (`.github/workflows/`)
 
-1. **`ci.yml` (Every PR & Push to `main`):**
+1. **`ci.yml` (Currently paused on `workflow_dispatch:` until Milestone 0.5 build begins; re-enable `push`/`pull_request` then):**
    - Runs on `macos-latest` (Apple Silicon).
    - Executes `swift test` across all SPM modules.
    - Runs `xcodebuild` release build verification.

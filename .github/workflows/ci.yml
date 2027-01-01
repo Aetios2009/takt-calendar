@@ -56,11 +56,11 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Build CalendarApp (Release, ad-hoc signed)
+      - name: Build TaktApp (Release, ad-hoc signed)
         run: |
           xcodebuild \
-            -project Calendar.xcodeproj \
-            -scheme CalendarApp \
+            -project Takt.xcodeproj \
+            -scheme TaktApp \
             -configuration Release \
             -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath DerivedData \
@@ -70,6 +70,6 @@ jobs:
 
       - name: Verify ad-hoc signature
         run: |
-          APP_PATH="DerivedData/Build/Products/Release/Calendar.app"
+          APP_PATH="DerivedData/Build/Products/Release/Takt.app"
           codesign --force --deep --sign - "$APP_PATH"
           codesign --verify --deep --strict "$APP_PATH"

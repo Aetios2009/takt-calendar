@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "Calendar",
+    name: "Takt",
     platforms: [
         .macOS(.v14)
     ],

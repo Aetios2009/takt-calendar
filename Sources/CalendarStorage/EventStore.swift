@@ -31,6 +31,21 @@ public final class EventStore: Sendable {
         }
     }
 
+    public func saveCalendars(_ calendars: [CalendarSource]) async throws {
+        let records = calendars.map(CalendarRecord.init(from:))
+        try await databaseManager.dbWriter.write { db in
+            for record in records {
+                try record.save(db)
+            }
+        }
+    }
+
+    public func deleteCalendar(id: UUID) async throws {
+        try await databaseManager.dbWriter.write { db in
+            try db.execute(sql: "DELETE FROM calendars WHERE id = ?", arguments: [id.uuidString])
+        }
+    }
+
     public func fetchCalendars(accountID: UUID? = nil) async throws -> [CalendarSource] {
         try await databaseManager.dbWriter.read { db in
             if let accountID {
@@ -51,6 +66,24 @@ public final class EventStore: Sendable {
             for record in records {
                 try record.save(db)
             }
+        }
+    }
+
+    public func fetchEvent(id: UUID) async throws -> Event? {
+        try await databaseManager.dbWriter.read { db in
+            try EventRecord
+                .filter(Column("id") == id.uuidString)
+                .fetchOne(db)?
+                .toDomain()
+        }
+    }
+
+    public func fetchEvent(calendarID: UUID, remoteID: String) async throws -> Event? {
+        try await databaseManager.dbWriter.read { db in
+            try EventRecord
+                .filter(Column("calendar_id") == calendarID.uuidString && Column("remote_id") == remoteID)
+                .fetchOne(db)?
+                .toDomain()
         }
     }
 
@@ -136,6 +169,104 @@ public final class EventStore: Sendable {
     public func deleteMutation(id: Int64) async throws {
         try await databaseManager.dbWriter.write { db in
             try db.execute(sql: "DELETE FROM pending_mutations WHERE id = ?", arguments: [id])
+        }
+    }
+
+    public func countPendingMutations(accountID: UUID) async throws -> Int {
+        try await databaseManager.dbWriter.read { db in
+            try PendingMutationRecord
+                .filter(Column("account_id") == accountID.uuidString)
+                .fetchCount(db)
+        }
+    }
+
+    // MARK: - Attendees & Autocomplete
+
+    public func replaceAttendees(_ attendees: [EventAttendee], forEventID eventID: UUID) async throws {
+        let records = attendees.map(EventAttendeeRecord.init(from:))
+        try await databaseManager.dbWriter.write { db in
+            try db.execute(sql: "DELETE FROM event_attendees WHERE event_id = ?", arguments: [eventID.uuidString])
+            for record in records {
+                try record.save(db)
+            }
+        }
+    }
+
+    public func fetchAttendees(forEventID eventID: UUID) async throws -> [EventAttendee] {
+        try await databaseManager.dbWriter.read { db in
+            try EventAttendeeRecord
+                .filter(Column("event_id") == eventID.uuidString)
+                .order(Column("is_organizer").desc, Column("email").asc)
+                .fetchAll(db)
+                .compactMap { $0.toDomain() }
+        }
+    }
+
+    public func upsertRecentAttendees(_ attendees: [RecentAttendee]) async throws {
+        try await databaseManager.dbWriter.write { db in
+            for attendee in attendees {
+                let normalized = attendee.email.lowercased()
+                try db.execute(
+                    sql: """
+                        INSERT INTO recent_attendees (email, display_name, last_seen_at, use_count)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(email) DO UPDATE SET
+                            display_name = COALESCE(excluded.display_name, recent_attendees.display_name),
+                            last_seen_at = MAX(recent_attendees.last_seen_at, excluded.last_seen_at),
+                            use_count = recent_attendees.use_count + 1
+                    """,
+                    arguments: [
+                        normalized,
+                        attendee.displayName,
+                        attendee.lastSeenAt.timeIntervalSince1970,
+                        attendee.useCount
+                    ]
+                )
+            }
+        }
+    }
+
+    public func searchRecentAttendees(prefix: String, limit: Int = 10) async throws -> [RecentAttendee] {
+        let pattern = "%\(prefix.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())%"
+        return try await databaseManager.dbWriter.read { db in
+            try RecentAttendeeRecord
+                .fetchAll(
+                    db,
+                    sql: """
+                        SELECT * FROM recent_attendees
+                        WHERE LOWER(email) LIKE ? OR LOWER(COALESCE(display_name, '')) LIKE ?
+                        ORDER BY use_count DESC, last_seen_at DESC
+                        LIMIT ?
+                    """,
+                    arguments: [pattern, pattern, limit]
+                )
+                .map { $0.toDomain() }
+        }
+    }
+
+    // MARK: - Sign-Out & Cache Reset
+
+    /// Atomically removes an account, its cascaded calendars/events/attendees,
+    /// and its unlinked `pending_mutations` rows (per `LIFECYCLE_AND_OPERATIONS.md` §4.1).
+    public func deleteAccountAndData(accountID: UUID) async throws {
+        try await databaseManager.dbWriter.write { db in
+            try db.execute(sql: "DELETE FROM pending_mutations WHERE account_id = ?", arguments: [accountID.uuidString])
+            try db.execute(sql: "DELETE FROM accounts WHERE id = ?", arguments: [accountID.uuidString])
+        }
+    }
+
+    /// Safe cloud cache reset: clears remote calendars/events/pending_mutations while
+    /// preserving local/ICS accounts, calendars, and events (per `LIFECYCLE_AND_OPERATIONS.md` §4.2).
+    public func resetCloudCache() async throws {
+        try await databaseManager.dbWriter.write { db in
+            try db.execute(sql: """
+                DELETE FROM pending_mutations
+                WHERE account_id IN (SELECT id FROM accounts WHERE provider != 'local')
+            """)
+            try db.execute(sql: """
+                DELETE FROM calendars
+                WHERE account_id IN (SELECT id FROM accounts WHERE provider != 'local')
+            """)
         }
     }
 

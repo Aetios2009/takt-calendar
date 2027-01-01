@@ -125,6 +125,59 @@ public enum CalendarMigrations {
             """)
         }
 
+        migrator.registerMigration("v3_google_and_invites") { db in
+            try db.alter(table: "accounts") { t in
+                t.add(column: "avatar_url", .text)
+                t.add(column: "oauth_client_id", .text)
+            }
+
+            try db.alter(table: "calendars") { t in
+                t.add(column: "color_id", .text)
+                t.add(column: "access_role", .text).notNull().defaults(to: "owner")
+            }
+
+            try db.alter(table: "events") { t in
+                t.add(column: "organizer_email", .text)
+                t.add(column: "organizer_name", .text)
+                t.add(column: "is_organizer", .integer).notNull().defaults(to: 1)
+                t.add(column: "guests_can_modify", .integer).notNull().defaults(to: 0)
+                t.add(column: "guests_can_invite_others", .integer).notNull().defaults(to: 1)
+                t.add(column: "guests_can_see_other_guests", .integer).notNull().defaults(to: 1)
+                t.add(column: "transparency", .text).notNull().defaults(to: "opaque")
+                t.add(column: "visibility", .text).notNull().defaults(to: "default")
+                t.add(column: "color_id", .text)
+                t.add(column: "conference_json", .text)
+                t.add(column: "reminders_json", .text)
+                t.add(column: "recurrence_id", .double)
+            }
+
+            try db.create(table: "event_attendees") { t in
+                t.column("event_id", .text).notNull()
+                    .references("events", onDelete: .cascade)
+                t.column("email", .text).notNull()
+                t.column("display_name", .text)
+                t.column("response_status", .text).notNull().defaults(to: "needsAction")
+                t.column("is_optional", .integer).notNull().defaults(to: 0)
+                t.column("is_organizer", .integer).notNull().defaults(to: 0)
+                t.column("is_self", .integer).notNull().defaults(to: 0)
+                t.column("comment", .text)
+                t.primaryKey(["event_id", "email"])
+            }
+
+            try db.create(table: "recent_attendees") { t in
+                t.column("email", .text).primaryKey()
+                t.column("display_name", .text)
+                t.column("last_seen_at", .double).notNull()
+                t.column("use_count", .integer).notNull().defaults(to: 1)
+            }
+
+            try db.execute(sql: """
+                CREATE INDEX idx_events_master
+                ON events(calendar_id, recurring_master_id)
+                WHERE recurring_master_id IS NOT NULL
+            """)
+        }
+
         return migrator
     }
 }

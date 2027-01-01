@@ -9,6 +9,8 @@ struct AccountRecord: Codable, FetchableRecord, PersistableRecord, Sendable {
     var provider: String
     var displayName: String
     var emailOrHandle: String?
+    var avatarURL: String?
+    var oauthClientID: String?
     var isEnabled: Bool
     var createdAt: Double
 
@@ -17,6 +19,8 @@ struct AccountRecord: Codable, FetchableRecord, PersistableRecord, Sendable {
         case provider
         case displayName = "display_name"
         case emailOrHandle = "email_or_handle"
+        case avatarURL = "avatar_url"
+        case oauthClientID = "oauth_client_id"
         case isEnabled = "is_enabled"
         case createdAt = "created_at"
     }
@@ -26,6 +30,8 @@ struct AccountRecord: Codable, FetchableRecord, PersistableRecord, Sendable {
         self.provider = model.provider.rawValue
         self.displayName = model.displayName
         self.emailOrHandle = model.emailOrHandle
+        self.avatarURL = model.avatarURL?.absoluteString
+        self.oauthClientID = model.oauthClientID
         self.isEnabled = model.isEnabled
         self.createdAt = model.createdAt.timeIntervalSince1970
     }
@@ -41,7 +47,9 @@ struct AccountRecord: Codable, FetchableRecord, PersistableRecord, Sendable {
             displayName: displayName,
             emailOrHandle: emailOrHandle,
             isEnabled: isEnabled,
-            createdAt: Date(timeIntervalSince1970: createdAt)
+            createdAt: Date(timeIntervalSince1970: createdAt),
+            avatarURL: avatarURL.flatMap(URL.init(string:)),
+            oauthClientID: oauthClientID
         )
     }
 }
@@ -53,7 +61,9 @@ struct CalendarRecord: Codable, FetchableRecord, PersistableRecord, Sendable {
     var accountID: String
     var remoteID: String
     var title: String
+    var colorID: String?
     var colorHex: String
+    var accessRole: String
     var isVisible: Bool
     var isReadOnly: Bool
     var isPrimary: Bool
@@ -64,7 +74,9 @@ struct CalendarRecord: Codable, FetchableRecord, PersistableRecord, Sendable {
         case accountID = "account_id"
         case remoteID = "remote_id"
         case title
+        case colorID = "color_id"
         case colorHex = "color_hex"
+        case accessRole = "access_role"
         case isVisible = "is_visible"
         case isReadOnly = "is_read_only"
         case isPrimary = "is_primary"
@@ -76,7 +88,9 @@ struct CalendarRecord: Codable, FetchableRecord, PersistableRecord, Sendable {
         self.accountID = model.accountID.uuidString
         self.remoteID = model.remoteID
         self.title = model.title
+        self.colorID = model.colorID
         self.colorHex = model.colorHex
+        self.accessRole = model.accessRole.rawValue
         self.isVisible = model.isVisible
         self.isReadOnly = model.isReadOnly
         self.isPrimary = model.isPrimary
@@ -97,7 +111,9 @@ struct CalendarRecord: Codable, FetchableRecord, PersistableRecord, Sendable {
             isVisible: isVisible,
             isReadOnly: isReadOnly,
             isPrimary: isPrimary,
-            syncToken: syncToken
+            syncToken: syncToken,
+            colorID: colorID,
+            accessRole: CalendarAccessRole(rawValue: accessRole) ?? .owner
         )
     }
 }
@@ -121,8 +137,20 @@ struct EventRecord: Codable, FetchableRecord, PersistableRecord, Sendable {
     var recurrenceEndTimestamp: Double?
     var exdatesJSON: String?
     var recurringMasterID: String?
+    var recurrenceID: Double?
     var status: String
     var eventType: String
+    var organizerEmail: String?
+    var organizerName: String?
+    var isOrganizer: Bool
+    var guestsCanModify: Bool
+    var guestsCanInviteOthers: Bool
+    var guestsCanSeeOtherGuests: Bool
+    var transparency: String
+    var visibility: String
+    var colorID: String?
+    var conferenceJSON: String?
+    var remindersJSON: String?
     var etag: String?
     var updatedAt: Double
     var isDirty: Bool
@@ -144,8 +172,20 @@ struct EventRecord: Codable, FetchableRecord, PersistableRecord, Sendable {
         case recurrenceEndTimestamp = "recurrence_end_timestamp"
         case exdatesJSON = "exdates_json"
         case recurringMasterID = "recurring_master_id"
+        case recurrenceID = "recurrence_id"
         case status
         case eventType = "event_type"
+        case organizerEmail = "organizer_email"
+        case organizerName = "organizer_name"
+        case isOrganizer = "is_organizer"
+        case guestsCanModify = "guests_can_modify"
+        case guestsCanInviteOthers = "guests_can_invite_others"
+        case guestsCanSeeOtherGuests = "guests_can_see_other_guests"
+        case transparency
+        case visibility
+        case colorID = "color_id"
+        case conferenceJSON = "conference_json"
+        case remindersJSON = "reminders_json"
         case etag
         case updatedAt = "updated_at"
         case isDirty = "is_dirty"
@@ -180,8 +220,20 @@ struct EventRecord: Codable, FetchableRecord, PersistableRecord, Sendable {
             self.exdatesJSON = nil
         }
         self.recurringMasterID = model.recurringMasterID?.uuidString
+        self.recurrenceID = model.recurrenceID?.timeIntervalSince1970
         self.status = model.status.rawValue
         self.eventType = model.eventType.rawValue
+        self.organizerEmail = model.organizerEmail
+        self.organizerName = model.organizerName
+        self.isOrganizer = model.isOrganizer
+        self.guestsCanModify = model.guestsCanModify
+        self.guestsCanInviteOthers = model.guestsCanInviteOthers
+        self.guestsCanSeeOtherGuests = model.guestsCanSeeOtherGuests
+        self.transparency = model.transparency.rawValue
+        self.visibility = model.visibility.rawValue
+        self.colorID = model.colorID
+        self.conferenceJSON = model.conferenceJSON
+        self.remindersJSON = model.remindersJSON
         self.etag = model.eTag
         self.updatedAt = model.updatedAt.timeIntervalSince1970
         self.isDirty = model.isDirty
@@ -222,7 +274,102 @@ struct EventRecord: Codable, FetchableRecord, PersistableRecord, Sendable {
             eventType: EventType(rawValue: eventType) ?? .default,
             eTag: etag,
             updatedAt: Date(timeIntervalSince1970: updatedAt),
-            isDirty: isDirty
+            isDirty: isDirty,
+            recurrenceID: recurrenceID.map { Date(timeIntervalSince1970: $0) },
+            organizerEmail: organizerEmail,
+            organizerName: organizerName,
+            isOrganizer: isOrganizer,
+            guestsCanModify: guestsCanModify,
+            guestsCanInviteOthers: guestsCanInviteOthers,
+            guestsCanSeeOtherGuests: guestsCanSeeOtherGuests,
+            transparency: EventTransparency(rawValue: transparency) ?? .opaque,
+            visibility: EventVisibility(rawValue: visibility) ?? .default,
+            colorID: colorID,
+            conferenceJSON: conferenceJSON,
+            remindersJSON: remindersJSON
+        )
+    }
+}
+
+struct EventAttendeeRecord: Codable, FetchableRecord, PersistableRecord, Sendable {
+    static let databaseTableName = "event_attendees"
+
+    var eventID: String
+    var email: String
+    var displayName: String?
+    var responseStatus: String
+    var isOptional: Bool
+    var isOrganizer: Bool
+    var isSelf: Bool
+    var comment: String?
+
+    enum CodingKeys: String, CodingKey {
+        case eventID = "event_id"
+        case email
+        case displayName = "display_name"
+        case responseStatus = "response_status"
+        case isOptional = "is_optional"
+        case isOrganizer = "is_organizer"
+        case isSelf = "is_self"
+        case comment
+    }
+
+    init(from model: EventAttendee) {
+        self.eventID = model.eventID.uuidString
+        self.email = model.email
+        self.displayName = model.displayName
+        self.responseStatus = model.responseStatus.rawValue
+        self.isOptional = model.isOptional
+        self.isOrganizer = model.isOrganizer
+        self.isSelf = model.isSelf
+        self.comment = model.comment
+    }
+
+    func toDomain() -> EventAttendee? {
+        guard let eventUUID = UUID(uuidString: eventID) else {
+            return nil
+        }
+        return EventAttendee(
+            eventID: eventUUID,
+            email: email,
+            displayName: displayName,
+            responseStatus: AttendeeResponseStatus(rawValue: responseStatus) ?? .needsAction,
+            isOptional: isOptional,
+            isOrganizer: isOrganizer,
+            isSelf: isSelf,
+            comment: comment
+        )
+    }
+}
+
+struct RecentAttendeeRecord: Codable, FetchableRecord, PersistableRecord, Sendable {
+    static let databaseTableName = "recent_attendees"
+
+    var email: String
+    var displayName: String?
+    var lastSeenAt: Double
+    var useCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case email
+        case displayName = "display_name"
+        case lastSeenAt = "last_seen_at"
+        case useCount = "use_count"
+    }
+
+    init(from model: RecentAttendee) {
+        self.email = model.email
+        self.displayName = model.displayName
+        self.lastSeenAt = model.lastSeenAt.timeIntervalSince1970
+        self.useCount = model.useCount
+    }
+
+    func toDomain() -> RecentAttendee {
+        RecentAttendee(
+            email: email,
+            displayName: displayName,
+            lastSeenAt: Date(timeIntervalSince1970: lastSeenAt),
+            useCount: useCount
         )
     }
 }

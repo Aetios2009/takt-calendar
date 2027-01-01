@@ -21,11 +21,42 @@ public enum MutationOperation: String, Codable, Sendable, CaseIterable {
     case delete
 }
 
+public enum CalendarAccessRole: String, Codable, Sendable, CaseIterable {
+    case owner
+    case writer
+    case reader
+    case freeBusyReader
+
+    public var isReadOnly: Bool {
+        self == .reader || self == .freeBusyReader
+    }
+}
+
+public enum EventTransparency: String, Codable, Sendable, CaseIterable {
+    case opaque
+    case transparent
+}
+
+public enum EventVisibility: String, Codable, Sendable, CaseIterable {
+    case `default`
+    case `public`
+    case `private`
+}
+
+public enum AttendeeResponseStatus: String, Codable, Sendable, CaseIterable {
+    case needsAction
+    case accepted
+    case declined
+    case tentative
+}
+
 public struct Account: Identifiable, Hashable, Codable, Sendable {
     public let id: UUID
     public var provider: CalendarProvider
     public var displayName: String
     public var emailOrHandle: String?
+    public var avatarURL: URL?
+    public var oauthClientID: String?
     public var isEnabled: Bool
     public var createdAt: Date
 
@@ -35,12 +66,16 @@ public struct Account: Identifiable, Hashable, Codable, Sendable {
         displayName: String,
         emailOrHandle: String? = nil,
         isEnabled: Bool = true,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        avatarURL: URL? = nil,
+        oauthClientID: String? = nil
     ) {
         self.id = id
         self.provider = provider
         self.displayName = displayName
         self.emailOrHandle = emailOrHandle
+        self.avatarURL = avatarURL
+        self.oauthClientID = oauthClientID
         self.isEnabled = isEnabled
         self.createdAt = createdAt
     }
@@ -51,7 +86,9 @@ public struct CalendarSource: Identifiable, Hashable, Codable, Sendable {
     public let accountID: UUID
     public var remoteID: String
     public var title: String
+    public var colorID: String?
     public var colorHex: String
+    public var accessRole: CalendarAccessRole
     public var isVisible: Bool
     public var isReadOnly: Bool
     public var isPrimary: Bool
@@ -66,13 +103,17 @@ public struct CalendarSource: Identifiable, Hashable, Codable, Sendable {
         isVisible: Bool = true,
         isReadOnly: Bool = false,
         isPrimary: Bool = false,
-        syncToken: String? = nil
+        syncToken: String? = nil,
+        colorID: String? = nil,
+        accessRole: CalendarAccessRole = .owner
     ) {
         self.id = id
         self.accountID = accountID
         self.remoteID = remoteID
         self.title = title
+        self.colorID = colorID
         self.colorHex = colorHex
+        self.accessRole = accessRole
         self.isVisible = isVisible
         self.isReadOnly = isReadOnly
         self.isPrimary = isPrimary
@@ -97,8 +138,20 @@ public struct Event: Identifiable, Hashable, Codable, Sendable {
     public var recurrenceEndDate: Date?
     public var exdates: [Date]
     public var recurringMasterID: UUID?
+    public var recurrenceID: Date?
     public var status: EventStatus
     public var eventType: EventType
+    public var organizerEmail: String?
+    public var organizerName: String?
+    public var isOrganizer: Bool
+    public var guestsCanModify: Bool
+    public var guestsCanInviteOthers: Bool
+    public var guestsCanSeeOtherGuests: Bool
+    public var transparency: EventTransparency
+    public var visibility: EventVisibility
+    public var colorID: String?
+    public var conferenceJSON: String?
+    public var remindersJSON: String?
     public var eTag: String?
     public var updatedAt: Date
     public var isDirty: Bool
@@ -124,7 +177,19 @@ public struct Event: Identifiable, Hashable, Codable, Sendable {
         eventType: EventType = .default,
         eTag: String? = nil,
         updatedAt: Date = Date(),
-        isDirty: Bool = false
+        isDirty: Bool = false,
+        recurrenceID: Date? = nil,
+        organizerEmail: String? = nil,
+        organizerName: String? = nil,
+        isOrganizer: Bool = true,
+        guestsCanModify: Bool = false,
+        guestsCanInviteOthers: Bool = true,
+        guestsCanSeeOtherGuests: Bool = true,
+        transparency: EventTransparency = .opaque,
+        visibility: EventVisibility = .default,
+        colorID: String? = nil,
+        conferenceJSON: String? = nil,
+        remindersJSON: String? = nil
     ) {
         self.id = id
         self.calendarID = calendarID
@@ -142,11 +207,77 @@ public struct Event: Identifiable, Hashable, Codable, Sendable {
         self.recurrenceEndDate = recurrenceEndDate
         self.exdates = exdates
         self.recurringMasterID = recurringMasterID
+        self.recurrenceID = recurrenceID
         self.status = status
         self.eventType = eventType
+        self.organizerEmail = organizerEmail
+        self.organizerName = organizerName
+        self.isOrganizer = isOrganizer
+        self.guestsCanModify = guestsCanModify
+        self.guestsCanInviteOthers = guestsCanInviteOthers
+        self.guestsCanSeeOtherGuests = guestsCanSeeOtherGuests
+        self.transparency = transparency
+        self.visibility = visibility
+        self.colorID = colorID
+        self.conferenceJSON = conferenceJSON
+        self.remindersJSON = remindersJSON
         self.eTag = eTag
         self.updatedAt = updatedAt
         self.isDirty = isDirty
+    }
+}
+
+public struct EventAttendee: Identifiable, Hashable, Codable, Sendable {
+    public var id: String { "\(eventID.uuidString):\(email.lowercased())" }
+
+    public let eventID: UUID
+    public var email: String
+    public var displayName: String?
+    public var responseStatus: AttendeeResponseStatus
+    public var isOptional: Bool
+    public var isOrganizer: Bool
+    public var isSelf: Bool
+    public var comment: String?
+
+    public init(
+        eventID: UUID,
+        email: String,
+        displayName: String? = nil,
+        responseStatus: AttendeeResponseStatus = .needsAction,
+        isOptional: Bool = false,
+        isOrganizer: Bool = false,
+        isSelf: Bool = false,
+        comment: String? = nil
+    ) {
+        self.eventID = eventID
+        self.email = email
+        self.displayName = displayName
+        self.responseStatus = responseStatus
+        self.isOptional = isOptional
+        self.isOrganizer = isOrganizer
+        self.isSelf = isSelf
+        self.comment = comment
+    }
+}
+
+public struct RecentAttendee: Identifiable, Hashable, Codable, Sendable {
+    public var id: String { email.lowercased() }
+
+    public let email: String
+    public var displayName: String?
+    public var lastSeenAt: Date
+    public var useCount: Int
+
+    public init(
+        email: String,
+        displayName: String? = nil,
+        lastSeenAt: Date = Date(),
+        useCount: Int = 1
+    ) {
+        self.email = email
+        self.displayName = displayName
+        self.lastSeenAt = lastSeenAt
+        self.useCount = useCount
     }
 }
 

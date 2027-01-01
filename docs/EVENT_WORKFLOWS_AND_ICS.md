@@ -238,7 +238,7 @@ To support full invites, reminders, visibility, and permissions cleanly, `events
 
 ### 7.2 Export (`File → Export .ics…` & Context Menus)
 - **Single Event Export:** Right-click event or Inspector `•••` menu → `Export .ics…` → `NSSavePanel` (`<sanitized-title>.ics`). Exports the `VCALENDAR` containing `VTIMEZONE`, the `VEVENT` (and if recurring, the master + all its `RECURRENCE-ID` exceptions).
-- **Calendar Export:** Sidebar calendar right-click → `Export .ics…` or `File → Export .ics…` → select one or more calendars + `All events` or `Custom date range`. Writes RFC 5545 `VCALENDAR` (`VERSION:2.0`, `PRODID:-//Calendar//macOS//EN`, `CALSCALE:GREGORIAN`) with proper 75-octet line folding.
+- **Calendar Export:** Sidebar calendar right-click → `Export .ics…` or `File → Export .ics…` → select one or more calendars + `All events` or `Custom date range`. Writes RFC 5545 `VCALENDAR` (`VERSION:2.0`, `PRODID:-//Takt//macOS//EN`, `CALSCALE:GREGORIAN`) with proper 75-octet line folding.
 
 ---
 

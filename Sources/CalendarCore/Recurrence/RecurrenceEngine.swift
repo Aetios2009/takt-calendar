@@ -356,6 +356,6 @@ public enum RecurrenceEngine {
     }
 
     private static func matchingOverride(for occurrenceStart: Date, in overrides: [Event]) -> Event? {
-        overrides.first { abs($0.startDate.timeIntervalSince(occurrenceStart)) < 1.0 }
+        overrides.first { abs(($0.recurrenceID ?? $0.startDate).timeIntervalSince(occurrenceStart)) < 1.0 }
     }
 }

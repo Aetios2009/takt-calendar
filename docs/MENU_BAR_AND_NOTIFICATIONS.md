@@ -33,6 +33,6 @@ Because $0 ad-hoc distribution does not use remote APNs, all alerts are schedule
 - **Actionable Notification Categories:**
   - **Join Meeting:** Opens the detected video conference URL directly.
   - **Snooze (5m / 10m):** Reschedules a one-off local notification.
-  - **Open in Calendar:** Focuses the main window on that event.
+  - **Open in Takt:** Focuses the main window on that event.
 - **Smart Deduplication:** If an event is modified or deleted during background sync, pending `UNNotificationRequest` identifiers (`eventID + triggerOffset`) are automatically updated or removed.
 - **Respects macOS Focus / Do Not Disturb:** Uses standard `UNNotificationInterruptionLevel.timeSensitive` only when the user opts in for imminent meeting alerts.

@@ -5,7 +5,7 @@
 ## 1. Privacy Guarantees
 
 - **Zero Telemetry & Zero Analytics:** The app makes **no** outbound network requests except to calendar/integration endpoints explicitly configured by the user (e.g., Google Calendar, CalDAV server, Notion API, or user-initiated update checks).
-- **Local-First Storage:** All cached events, search indexes, and preferences live strictly on the user's Mac (`~/Library/Application Support/<AppName>/`).
+- **Local-First Storage:** All cached events, search indexes, and preferences live strictly on the user's Mac (`~/Library/Application Support/Takt/`).
 - **No Proprietary Backend:** No intermediate proxy servers see your calendar events, tokens, or availability.
 
 ---

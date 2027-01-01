@@ -7,7 +7,7 @@ The codebase is structured as a modular **Swift Package Manager (SPM)** workspac
 ## 1. Module Dependency Graph
 
 ```text
-CalendarApp (macOS .app target)
+TaktApp (macOS .app target)
  ├── CalendarUI        (SwiftUI views + AppKit TimeGridView + MenuBar)
  │    ├── CalendarCore
  │    └── CalendarStorage
@@ -16,11 +16,11 @@ CalendarApp (macOS .app target)
       └── CalendarStorage
 ```
 
-- **`CalendarCore`** *(zero external dependencies)*: Pure Swift 6 domain models (`Event`, `CalendarAccount`, `CalendarSource`, `RecurrenceRule`), timezone/DST math, `RRULE` expansion engine, RFC 5545 `.ics` parser/exporter, and meeting-link extractor *(plus offline natural-language parser in Milestone 2)*.
+- **`CalendarCore`** *(zero external dependencies)*: Pure Swift 6 domain models (`Event`, `Account`, `CalendarSource`, `EventAttendee`, `RecurrenceRule`), timezone/DST math, `RRULE` expansion engine, RFC 5545 `.ics` parser/exporter, and meeting-link extractor *(plus offline natural-language parser in Milestone 2)*.
 - **`CalendarStorage`** *(depends on `CalendarCore`, `GRDB.swift`)*: SQLite database manager, schema migrations, WAL configuration, reactive observation (`ValueObservation`), and microsecond date-range queries.
 - **`CalendarSync`** *(depends on `CalendarCore`, `CalendarStorage`)*: Provider-specific sync actors (`GoogleSyncActor` in MVP; `EventKitSyncActor`, `CalDAVSyncActor`, `NotionSyncActor` in Milestone 3), OAuth2 PKCE flow, Keychain token store, and offline mutation queue.
 - **`CalendarUI`** *(depends on `CalendarCore`, `CalendarStorage`)*: View models (`@MainActor`), SwiftUI chrome (sidebar, inspector, top bar search, settings), and AppKit `TimeGridView` / `NSStatusItem`.
-- **`CalendarApp`**: App lifecycle (`@main`), dependency wiring, `UNUserNotificationCenter` scheduler, and `Info.plist` / entitlements.
+- **`TaktApp`**: App lifecycle (`@main`), dependency wiring, `UNUserNotificationCenter` scheduler, and `Info.plist` / entitlements.
 
 ---
 

@@ -90,6 +90,6 @@ Always-available lightweight utility (runs even when the Main Window is closed):
 ## 6. Surface 4: Settings Window (`Cmd+,`)
 
 Compact, native macOS `Settings` window (`540 × 440 pt`) with **3 focused tabs**:
-1. **General:** Horin-style 4×2 curated Theme Picker (`Takt Dark`, `Takt Light`, `Catppuccin`, `Gruvbox`, `Nord`, `Rosé Pine`, `Solarized`, `Tokyo Night`) + `Match macOS Light/Dark` toggle, start of week, default view, default event duration, grid density (*Compact / Default / Comfortable*), Dock & Menu Bar visibility, launch at login, diagnostics (`Export Redacted Debug Logs…` / `Reset Local Cache`).
+1. **General:** 4×2 curated Theme Picker (`Takt Dark`, `Takt Light`, `Catppuccin`, `Gruvbox`, `Nord`, `Rosé Pine`, `Solarized`, `Tokyo Night`) + `Match macOS Light/Dark` toggle, start of week, default view, default event duration, grid density (*Compact / Default / Comfortable*), Dock & Menu Bar visibility, launch at login, diagnostics (`Export Redacted Debug Logs…` / `Reset Local Cache`).
 2. **Accounts:** Connect/disconnect **multiple Google accounts** (two-way sync), import/export `.ics` calendar files & manage local calendars, sync status, and collapsed `Advanced` disclosure for custom Google OAuth Client ID (`client_secret_*.json`).
 3. **Shortcuts (Minimal MVP):** Read-only 2-column keycap reference of MVP-active shortcuts (full custom hotkey editor, `Cmd+F`/`Cmd+G`, and global hotkeys deferred to [FUTURE_FEATURES.md](./FUTURE_FEATURES.md)).
