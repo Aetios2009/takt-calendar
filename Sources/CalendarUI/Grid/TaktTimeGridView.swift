@@ -10,6 +10,7 @@ public struct TaktTimeGridView: NSViewRepresentable {
     public let primaryTimeZone: TimeZone
     public let secondaryTimeZone: TimeZone?
     public let attendeesByEventID: [UUID: [EventAttendee]]
+    @State private var selectedOccurrenceID: String?
 
     public init(
         state: CalendarAppState,
@@ -56,8 +57,12 @@ public struct TaktTimeGridView: NSViewRepresentable {
             )
         }
 
-        let selectedOccurrenceID: String? = state.selectedEventID.flatMap { selectedID in
-            state.visibleOccurrences.first(where: { $0.masterEvent.id == selectedID })?.id
+        let resolvedSelectedOccurrenceID: String? = state.selectedEventID.flatMap { selectedID in
+            if let localID = selectedOccurrenceID,
+               state.visibleOccurrences.contains(where: { $0.id == localID && $0.masterEvent.id == selectedID }) {
+                return localID
+            }
+            return state.visibleOccurrences.first(where: { $0.masterEvent.id == selectedID })?.id
         }
 
         let draftGridItem: TaktGridEventItem? = {
@@ -86,6 +91,7 @@ public struct TaktTimeGridView: NSViewRepresentable {
 
         let callbacks = TimeGridCallbacks(
             onSelectTaktEvent: { item in
+                selectedOccurrenceID = item?.id
                 state.presentEvent(id: item?.masterEventID)
             },
             onCreateEvent: { startDate, endDate in
@@ -100,6 +106,7 @@ public struct TaktTimeGridView: NSViewRepresentable {
                     timeZoneID: primaryTimeZone.identifier,
                     reminderMinutes: state.preferences.defaultReminderMinutes
                 )
+                selectedOccurrenceID = nil
                 state.presentEvent(id: nil)
             },
             onMoveTaktEvent: { item, newStart, newEnd in
@@ -143,7 +150,7 @@ public struct TaktTimeGridView: NSViewRepresentable {
             days: days,
             events: gridItems,
             selectedDate: state.selectedDate,
-            selectedEventID: selectedOccurrenceID,
+            selectedEventID: resolvedSelectedOccurrenceID,
             draftEvent: draftGridItem,
             theme: state.resolvedTheme,
             preferences: state.preferences,

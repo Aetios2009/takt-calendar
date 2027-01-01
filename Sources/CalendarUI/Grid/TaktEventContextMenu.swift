@@ -84,19 +84,21 @@ public enum TaktEventContextMenuBuilder {
         let menu = NSMenu(title: event.title)
         var addedLinkSection = false
 
-        // 1. Join Meeting
+        // 1. Join Meeting (omitted for cancelled events)
         if let meetingURL = event.meetingURL {
-            let joinItem = makeActionItem(title: "Join Meeting", systemImage: "video.fill") {
-                handlers.onJoinMeeting?(meetingURL)
+            if event.status != .cancelled {
+                let joinItem = makeActionItem(title: "Join Meeting", systemImage: "video.fill") {
+                    handlers.onJoinMeeting?(meetingURL)
+                }
+                menu.addItem(joinItem)
             }
-            menu.addItem(joinItem)
-            addedLinkSection = true
 
             // 2a. Copy Meeting Link
             let copyMeetingItem = makeActionItem(title: "Copy Meeting Link", systemImage: "doc.on.doc") {
                 handlers.onCopyLink?(meetingURL)
             }
             menu.addItem(copyMeetingItem)
+            addedLinkSection = true
         } else if let htmlLink = event.htmlLink {
             // 2b. Copy Event Link
             let copyEventItem = makeActionItem(title: "Copy Event Link", systemImage: "link") {
@@ -111,8 +113,8 @@ public enum TaktEventContextMenuBuilder {
             menu.addItem(.separator())
         }
 
-        // 4. RSVP (only when `is_self` is an attendee)
-        if event.isSelfAttendee {
+        // 4. RSVP (only when `is_self` is an attendee on a writable, non-cancelled event)
+        if event.isSelfAttendee && !event.isReadOnly && event.status != .cancelled {
             let rsvpItem = NSMenuItem(title: "RSVP", action: nil, keyEquivalent: "")
             let submenu = NSMenu(title: "RSVP")
             let options: [(String, AttendeeResponseStatus)] = [
@@ -157,8 +159,8 @@ public enum TaktEventContextMenuBuilder {
             menu.addItem(moveItem)
         }
 
-        // 7. Color (6 theme color slots — writable Google events)
-        if event.isWritableGoogleEvent {
+        // 7. Color (6 theme color slots — writable, non-cancelled Google events)
+        if event.isWritableGoogleEvent && !event.isReadOnly && event.status != .cancelled {
             let colorItem = NSMenuItem(title: "Color", action: nil, keyEquivalent: "")
             let submenu = NSMenu(title: "Color")
             for (slot, color) in theme.eventPalette.allSlots {

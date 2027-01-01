@@ -28,7 +28,8 @@ public enum TaktGridLayoutEngine {
         calendar: Calendar
     ) -> [Int: TaktGridEventItem] {
         var result: [Int: TaktGridEventItem] = [:]
-        for (idx, dayStart) in days.enumerated() {
+        for (idx, rawDay) in days.enumerated() {
+            let dayStart = calendar.startOfDay(for: rawDay)
             guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { continue }
             if let match = events.first(where: {
                 $0.isWorkingLocation && $0.startDate < dayEnd && $0.endDate > dayStart
@@ -44,9 +45,14 @@ public enum TaktGridLayoutEngine {
         hasWorkingLocation ? TaktMetrics.dayHeaderWorkingLocationHeight : TaktMetrics.dayHeaderHeight
     }
 
+    /// Minimum start-time delta (in minutes) required before applying Notion-style 2-event stagger.
+    /// Shorter deltas split 50/50 side-by-side so the earlier event's title remains legible.
+    public static let minimumStaggerMinutes: Int = 15
+
     /// Computes timed event frames using Notion Calendar's hybrid overlap strategy:
-    /// - 2 overlapping events with distinct start times: earlier spans full width, later indents ~24% left (`zIndex = 1`, cutout border).
-    /// - 2 simultaneous starts or 3+ concurrent clusters: greedy interval coloring equal columns (`colWidth / N`, 2 pt gutter).
+    /// - 2 overlapping events started >= `minimumStaggerMinutes` apart:
+    ///   earlier spans full width, later indents ~24% left (`zIndex = 1`, cutout border).
+    /// - 2 close/simultaneous starts (< `minimumStaggerMinutes` delta) or 3+ concurrent clusters: greedy interval coloring with rightward column-span expansion.
     public static func layoutDayEvents(
         _ events: [TaktGridEventItem],
         dayStart: Date,
@@ -66,12 +72,18 @@ public enum TaktGridLayoutEngine {
         slices.reserveCapacity(events.count)
 
         for event in events where !event.isAllDay && !event.isWorkingLocation {
-            let clampedStart = max(event.startDate, dayStart)
-            let clampedEnd = min(event.endDate, dayEnd)
-            guard clampedStart < dayEnd else { continue }
-            if event.endDate > event.startDate && clampedEnd <= clampedStart {
-                continue
+            let normalizedEnd = max(event.startDate, event.endDate)
+            guard event.startDate < dayEnd else { continue }
+            if normalizedEnd > event.startDate {
+                guard normalizedEnd > dayStart else { continue }
+            } else {
+                // Zero-duration (or corrupted negative-duration normalized to zero):
+                // render only on the day containing `startDate`.
+                guard event.startDate >= dayStart else { continue }
             }
+
+            let clampedStart = max(event.startDate, dayStart)
+            let clampedEnd = min(normalizedEnd, dayEnd)
 
             let startMin = max(0, min(dayDurationMinutes - 1, Int(floor(clampedStart.timeIntervalSince(dayStart) / 60.0))))
             let rawEndMin = Int(ceil(clampedEnd.timeIntervalSince(dayStart) / 60.0))
@@ -128,8 +140,8 @@ public enum TaktGridLayoutEngine {
         result.reserveCapacity(slices.count)
 
         for cluster in clusters {
-            if cluster.count == 2 && cluster[0].startMinute != cluster[1].startMinute {
-                // Hybrid Notion stagger for 2 overlapping events with distinct start times.
+            if cluster.count == 2 && (cluster[1].startMinute - cluster[0].startMinute) >= minimumStaggerMinutes {
+                // Hybrid Notion stagger for 2 overlapping events with start delta >= minimumStaggerMinutes.
                 let earlier = cluster[0]
                 let later = cluster[1]
 
@@ -180,9 +192,10 @@ public enum TaktGridLayoutEngine {
                     )
                 )
             } else {
-                // Single event, simultaneous 2-event start (50/50), or 3+ concurrent cluster (equal columns).
+                // Single event, close 2-event start (< minimumStaggerMinutes -> 50/50), or 3+ concurrent cluster.
                 var columnEnds: [Int] = []
                 var assignedColumns: [Int] = []
+                var slicesByColumn: [[TimedSlice]] = []
                 assignedColumns.reserveCapacity(cluster.count)
 
                 for slice in cluster {
@@ -190,11 +203,13 @@ public enum TaktGridLayoutEngine {
                     for col in 0..<columnEnds.count where columnEnds[col] <= slice.startMinute {
                         chosenColumn = col
                         columnEnds[col] = slice.effectiveEndMinute
+                        slicesByColumn[col].append(slice)
                         break
                     }
                     if chosenColumn == nil {
                         chosenColumn = columnEnds.count
                         columnEnds.append(slice.effectiveEndMinute)
+                        slicesByColumn.append([slice])
                     }
                     assignedColumns.append(chosenColumn!)
                 }
@@ -204,8 +219,26 @@ public enum TaktGridLayoutEngine {
 
                 for (idx, slice) in cluster.enumerated() {
                     let colIndex = assignedColumns[idx]
+                    // Rightward column-span expansion (`swift-agenda-grid-kit` pattern):
+                    // widen into contiguous free columns to the right while guaranteeing zero overlap.
+                    var colSpan = 1
+                    while colIndex + colSpan < totalColumns {
+                        let nextCol = colIndex + colSpan
+                        let collides = slicesByColumn[nextCol].contains { other in
+                            slice.startMinute < other.effectiveEndMinute
+                                && other.startMinute < slice.effectiveEndMinute
+                        }
+                        if collides { break }
+                        colSpan += 1
+                    }
+                    if colSpan > 1 {
+                        for targetCol in (colIndex + 1)..<(colIndex + colSpan) {
+                            slicesByColumn[targetCol].append(slice)
+                        }
+                    }
+
                     let x = baseOriginX + CGFloat(colIndex) * colWidth + (totalColumns > 1 ? innerGutter / 2 : 0)
-                    let width = max(4, totalColumns > 1 ? colWidth - innerGutter : colWidth)
+                    let width = max(4, totalColumns > 1 ? CGFloat(colSpan) * colWidth - innerGutter : colWidth)
                     let y = (CGFloat(slice.startMinute) / 60.0) * hourHeight
                     let rawHeight = (CGFloat(max(1, slice.endMinute - slice.startMinute)) / 60.0) * hourHeight
                     let height = max(minTileHeight, rawHeight)
@@ -252,10 +285,12 @@ public enum TaktGridLayoutEngine {
 
         var slices: [AllDaySlice] = []
         for event in events where event.isAllDay && !event.isWorkingLocation {
+            guard event.endDate > event.startDate else { continue }
             var startIdx: Int?
             var endIdx = 0
 
-            for (idx, dayStart) in days.enumerated() {
+            for (idx, rawDay) in days.enumerated() {
+                let dayStart = calendar.startOfDay(for: rawDay)
                 guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { continue }
                 if event.startDate < dayEnd && event.endDate > dayStart {
                     if startIdx == nil {
@@ -308,56 +343,93 @@ public enum TaktGridLayoutEngine {
         return placed
     }
 
-    /// Hit-tests placed events in reverse draw order so staggered overlays win pointer hits.
+    /// Hit-tests placed events choosing the visually topmost (`zIndex`) card containing `point`.
+    /// On equal `zIndex`, the later entry in `placedEvents` wins (matching draw order).
+    /// Edge resize thresholds are clamped to 25% of card height so compact 15-min cards keep
+    /// at least half their height draggable as `.interior`.
     public static func hitTest(
         at point: CGPoint,
         placedEvents: [TaktPlacedTimedEvent],
         edgeThreshold: CGFloat = 6.0
     ) -> (event: TaktPlacedTimedEvent, zone: EventHitZone)? {
-        for placed in placedEvents.reversed() where placed.frame.contains(point) {
-            let canResize = !placed.event.isReadOnly && placed.frame.height >= 16
-            if canResize {
-                if point.y - placed.frame.minY <= edgeThreshold {
-                    return (placed, .topEdge)
+        var best: TaktPlacedTimedEvent?
+        for placed in placedEvents where placed.frame.contains(point) {
+            if let current = best {
+                if placed.zIndex >= current.zIndex {
+                    best = placed
                 }
-                if placed.frame.maxY - point.y <= edgeThreshold {
-                    return (placed, .bottomEdge)
-                }
+            } else {
+                best = placed
             }
-            return (placed, .interior)
         }
-        return nil
+        guard let winner = best else { return nil }
+
+        let effectiveThreshold = min(edgeThreshold, winner.frame.height * 0.25)
+        let canResize = !winner.event.isReadOnly && winner.frame.height >= 16 && effectiveThreshold >= 2.0
+        if canResize {
+            if point.y - winner.frame.minY <= effectiveThreshold {
+                return (winner, .topEdge)
+            }
+            if winner.frame.maxY - point.y <= effectiveThreshold {
+                return (winner, .bottomEdge)
+            }
+        }
+        return (winner, .interior)
     }
 }
 
 /// Shared 12h/24h time & date formatting helpers for Grid, Month, and Agenda views.
+/// Caches `DateFormatter` instances per `(format, timeZoneID)` in a thread-safe bounded cache.
 public enum TaktGridFormatting {
-    private static func makeFormatter(format: String, timeZone: TimeZone) -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = timeZone
-        formatter.dateFormat = format
-        return formatter
+    private struct FormatterKey: Hashable, Sendable {
+        let format: String
+        let timeZoneID: String
+    }
+
+    private final class FormatterCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cache: [FormatterKey: DateFormatter] = [:]
+        private let maxEntries = 64
+
+        func string(from date: Date, format: String, timeZone: TimeZone) -> String {
+            let key = FormatterKey(format: format, timeZoneID: timeZone.identifier)
+            lock.lock()
+            defer { lock.unlock() }
+            if let existing = cache[key] {
+                return existing.string(from: date)
+            }
+            if cache.count >= maxEntries {
+                cache.removeAll(keepingCapacity: true)
+            }
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = timeZone
+            formatter.dateFormat = format
+            cache[key] = formatter
+            return formatter.string(from: date)
+        }
+    }
+
+    private static let formatterCache = FormatterCache()
+
+    public static func formattedDate(_ date: Date, format: String, timeZone: TimeZone = .current) -> String {
+        formatterCache.string(from: date, format: format, timeZone: timeZone)
     }
 
     public static func hourLabel(date: Date, use24HourTime: Bool, timeZone: TimeZone = .current) -> String {
-        let fmt = makeFormatter(format: use24HourTime ? "HH:mm" : "h a", timeZone: timeZone)
-        return fmt.string(from: date)
+        formattedDate(date, format: use24HourTime ? "HH:mm" : "h a", timeZone: timeZone)
     }
 
     public static func timeLabel(date: Date, use24HourTime: Bool, timeZone: TimeZone = .current) -> String {
-        let fmt = makeFormatter(format: use24HourTime ? "HH:mm" : "h:mm a", timeZone: timeZone)
-        return fmt.string(from: date)
+        formattedDate(date, format: use24HourTime ? "HH:mm" : "h:mm a", timeZone: timeZone)
     }
 
     public static func compactStartTime(date: Date, use24HourTime: Bool, timeZone: TimeZone = .current) -> String {
-        let fmt = makeFormatter(format: use24HourTime ? "HH:mm" : "h:mma", timeZone: timeZone)
-        return fmt.string(from: date).lowercased()
+        formattedDate(date, format: use24HourTime ? "HH:mm" : "h:mma", timeZone: timeZone).lowercased()
     }
 
     public static func nowBadgeLabel(date: Date, use24HourTime: Bool, timeZone: TimeZone = .current) -> String {
-        let fmt = makeFormatter(format: use24HourTime ? "HH:mm" : "h:mm", timeZone: timeZone)
-        return fmt.string(from: date)
+        formattedDate(date, format: use24HourTime ? "HH:mm" : "h:mm", timeZone: timeZone)
     }
 
     public static func timeRange(start: Date, end: Date, use24HourTime: Bool, timeZone: TimeZone = .current) -> String {

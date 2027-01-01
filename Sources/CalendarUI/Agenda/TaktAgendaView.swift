@@ -13,6 +13,7 @@ public struct TaktAgendaView: View {
 
     @State private var hoveredRowID: String?
     @State private var isScrolledAwayFromToday = false
+    @State private var selectedOccurrenceID: String?
 
     public init(
         state: CalendarAppState,
@@ -163,10 +164,22 @@ public struct TaktAgendaView: View {
 
     // MARK: - Event Row
 
+    private func isEventSelected(_ item: TaktGridEventItem) -> Bool {
+        guard state.selectedEventID == item.masterEventID else { return false }
+        if let selectedOccurrenceID,
+           selectedOccurrenceID != item.id,
+           state.visibleOccurrences.contains(where: {
+               $0.id == selectedOccurrenceID && $0.masterEvent.id == item.masterEventID
+           }) {
+            return false
+        }
+        return true
+    }
+
     private func agendaRow(_ row: AgendaEventRow) -> some View {
         let item = row.event
         let tokens = theme.eventCardTokens(forBaseColor: item.color)
-        let isSelected = state.selectedEventID == item.masterEventID
+        let isSelected = isEventSelected(item)
         let isHovered = hoveredRowID == row.id
         let opacity: Double = item.isDeclined
             ? TaktMetrics.declinedEventOpacity
@@ -309,6 +322,7 @@ public struct TaktAgendaView: View {
             hoveredRowID = hovering ? row.id : (hoveredRowID == row.id ? nil : hoveredRowID)
         }
         .onTapGesture {
+            selectedOccurrenceID = item.id
             state.presentEvent(id: item.masterEventID)
         }
         .contextMenu {
@@ -360,8 +374,10 @@ public struct TaktAgendaView: View {
     @ViewBuilder
     private func eventContextMenu(for item: TaktGridEventItem) -> some View {
         if let meetingURL = item.meetingURL {
-            Button("Join Meeting") {
-                actionDelegate?.openMeetingURL(meetingURL)
+            if item.status != .cancelled {
+                Button("Join Meeting") {
+                    actionDelegate?.openMeetingURL(meetingURL)
+                }
             }
             Button("Copy Meeting Link") {
                 NSPasteboard.general.clearContents()
@@ -376,7 +392,7 @@ public struct TaktAgendaView: View {
             Divider()
         }
 
-        if item.isSelfAttendee {
+        if item.isSelfAttendee && !item.isReadOnly && item.status != .cancelled {
             Menu("RSVP") {
                 Button("Yes") { actionDelegate?.updateEventRSVP(eventID: item.masterEventID, status: .accepted) }
                 Button("Maybe") { actionDelegate?.updateEventRSVP(eventID: item.masterEventID, status: .tentative) }
@@ -399,7 +415,7 @@ public struct TaktAgendaView: View {
             }
         }
 
-        if item.isWritableGoogleEvent {
+        if item.isWritableGoogleEvent && !item.isReadOnly && item.status != .cancelled {
             Menu("Color") {
                 ForEach(TaktColorSlot.allCases) { slot in
                     Button(slot.displayName) {

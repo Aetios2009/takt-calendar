@@ -59,12 +59,16 @@ public enum TaktMonthLayoutEngine {
         var calendar = baseCalendar
         calendar.firstWeekday = weekStartsOn.firstWeekday
 
-        let monthStart = calendar.dateInterval(of: .month, for: anchorDate)?.start ?? calendar.startOfDay(for: anchorDate)
-        let startComps = calendar.dateComponents([.yearForWeekOfYear, .weekOfYear], from: monthStart)
-        let gridStart = calendar.date(from: startComps) ?? monthStart
+        let rawMonthStart = calendar.dateInterval(of: .month, for: anchorDate)?.start ?? anchorDate
+        let monthStart = calendar.startOfDay(for: rawMonthStart)
+        let weekday = calendar.component(.weekday, from: monthStart)
+        let leadingDays = (weekday - calendar.firstWeekday + 7) % 7
+        let rawGridStart = calendar.date(byAdding: .day, value: -leadingDays, to: monthStart) ?? monthStart
+        let gridStart = calendar.startOfDay(for: rawGridStart)
 
         let monthRange = calendar.range(of: .day, in: .month, for: monthStart) ?? 1..<32
-        let monthLastDay = calendar.date(byAdding: .day, value: monthRange.count - 1, to: monthStart) ?? monthStart
+        let rawLastDay = calendar.date(byAdding: .day, value: monthRange.count - 1, to: monthStart) ?? monthStart
+        let monthLastDay = calendar.startOfDay(for: rawLastDay)
         let daysFromGridStart = calendar.dateComponents([.day], from: gridStart, to: monthLastDay).day ?? 30
         let weekCount = (daysFromGridStart / 7) + 1
         let clampedWeeks = min(max(weekCount, 5), 6)
@@ -110,18 +114,20 @@ public enum TaktMonthLayoutEngine {
         events: [TaktGridEventItem],
         calendar: Calendar
     ) -> MonthWeekRowLayout {
-        guard let weekStart = days.first,
-              let lastDay = days.last,
-              let weekEnd = calendar.date(byAdding: .day, value: 1, to: lastDay) else {
+        let weekDays = Array(days.prefix(7))
+        guard let firstDay = weekDays.first,
+              let lastDay = weekDays.last,
+              let weekEnd = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: lastDay)) else {
             return MonthWeekRowLayout(
                 weekIndex: weekIndex,
-                days: days,
+                days: weekDays,
                 spanningSegments: [],
                 timedEventsByColumn: Array(repeating: [], count: 7),
                 allEventsByColumn: Array(repeating: [], count: 7),
                 spanRowCountByColumn: Array(repeating: 0, count: 7)
             )
         }
+        let weekStart = calendar.startOfDay(for: firstDay)
 
         // Partition events into spanning/all-day ribbons vs single-day timed rows.
         struct RawSpan {
@@ -136,12 +142,30 @@ public enum TaktMonthLayoutEngine {
         var timedByCol: [[TaktGridEventItem]] = Array(repeating: [], count: 7)
         var allByCol: [[TaktGridEventItem]] = Array(repeating: [], count: 7)
 
-        for event in events where event.startDate < weekEnd && event.endDate > weekStart {
+        for event in events {
+            let normalizedEnd = event.isAllDay ? event.endDate : max(event.startDate, event.endDate)
+            if event.isAllDay {
+                guard normalizedEnd > event.startDate && event.startDate < weekEnd && normalizedEnd > weekStart else {
+                    continue
+                }
+            } else if normalizedEnd > event.startDate {
+                guard event.startDate < weekEnd && normalizedEnd > weekStart else { continue }
+            } else {
+                guard event.startDate >= weekStart && event.startDate < weekEnd else { continue }
+            }
+
             var firstCol: Int?
             var lastColExclusive = 0
-            for (col, dayStart) in days.enumerated() {
+            for (col, rawDay) in weekDays.enumerated() {
+                let dayStart = calendar.startOfDay(for: rawDay)
                 guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { continue }
-                if event.startDate < dayEnd && event.endDate > dayStart {
+                let intersects: Bool
+                if normalizedEnd > event.startDate {
+                    intersects = event.startDate < dayEnd && normalizedEnd > dayStart
+                } else {
+                    intersects = event.startDate >= dayStart && event.startDate < dayEnd
+                }
+                if intersects {
                     if firstCol == nil { firstCol = col }
                     lastColExclusive = col + 1
                     allByCol[col].append(event)
@@ -150,7 +174,10 @@ public enum TaktMonthLayoutEngine {
 
             guard let startCol = firstCol, lastColExclusive > startCol else { continue }
 
-            let isMultiDay = !calendar.isDate(event.startDate, inSameDayAs: event.endDate.addingTimeInterval(-1))
+            let inclusiveEnd = normalizedEnd > event.startDate
+                ? normalizedEnd.addingTimeInterval(-0.001)
+                : event.startDate
+            let isMultiDay = !calendar.isDate(event.startDate, inSameDayAs: inclusiveEnd)
             if event.isAllDay || isMultiDay {
                 rawSpans.append(
                     RawSpan(
@@ -158,7 +185,7 @@ public enum TaktMonthLayoutEngine {
                         startCol: startCol,
                         endCol: min(7, lastColExclusive),
                         clipsStart: event.startDate < weekStart,
-                        clipsEnd: event.endDate > weekEnd
+                        clipsEnd: normalizedEnd > weekEnd
                     )
                 )
             } else {
@@ -208,11 +235,13 @@ public enum TaktMonthLayoutEngine {
             )
         }
 
-        // Sort timed and popover lists chronologically.
+        // Sort timed and popover lists chronologically with deterministic tie-breakers.
         let sortEvents: (TaktGridEventItem, TaktGridEventItem) -> Bool = { lhs, rhs in
             if lhs.isAllDay != rhs.isAllDay { return lhs.isAllDay }
             if lhs.startDate != rhs.startDate { return lhs.startDate < rhs.startDate }
-            return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+            let titleOrder = lhs.title.localizedCaseInsensitiveCompare(rhs.title)
+            if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
+            return lhs.id < rhs.id
         }
 
         for col in 0..<7 {
@@ -222,7 +251,7 @@ public enum TaktMonthLayoutEngine {
 
         return MonthWeekRowLayout(
             weekIndex: weekIndex,
-            days: days,
+            days: weekDays,
             spanningSegments: segments,
             timedEventsByColumn: timedByCol,
             allEventsByColumn: allByCol,
