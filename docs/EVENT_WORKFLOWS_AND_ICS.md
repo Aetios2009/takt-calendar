@@ -8,7 +8,7 @@
 
 ## 1. Design Principles for Event Workflows
 
-1. **Notion-Exact Look, Native Apple Feel:** Visual geometry, spacing, typography, and color derivation match [VISUAL_SPEC.md](./VISUAL_SPEC.md). Where pure SwiftUI hits friction (120Hz grid drags, combobox time entry, tokenized guest chips, popovers), we use lightweight `AppKit` bridges (`NSViewRepresentable`, `NSPopover`, `NSTokenField` / custom `NSTextField`, `NSSavePanel` / `NSOpenPanel`).
+1. **Notion-Exact Look, Native Apple Feel:** Visual geometry, spacing, typography, and color derivation match [VISUAL_SPEC.md](./VISUAL_SPEC.md). Where pure SwiftUI hits friction (60Hz grid drags, combobox time entry, tokenized guest chips, popovers), we use lightweight `AppKit` bridges (`NSViewRepresentable`, `NSPopover`, `NSTokenField` / custom `NSTextField`, `NSSavePanel` / `NSOpenPanel`).
 2. **Draft-First, Zero Phantom Events:** Starting to create an event never pollutes SQLite or triggers Google Calendar API calls until the user commits.
 3. **Never Corrupt Recurring Series or Guest Inboxes:** Every destructive or multi-instance action uses explicit, unambiguous prompts (*This / Following / All*, *Send / Don't send emails*) before enqueueing mutations.
 4. **Offline-First & Undoable:** Committed edits write immediately to SQLite (`is_dirty = 1`) and `pending_mutations`, so the UI responds in `< 16 ms` even offline.
@@ -30,7 +30,7 @@
 ### 2.2 Hybrid Inspector vs. Floating Popover Routing
 Matches [APP_STRUCTURE.md](./APP_STRUCTURE.md):
 - **Right Inspector Open:** Selecting or creating an event populates the docked `280 pt` Right Inspector immediately without opening a floating window.
-- **Right Inspector Closed:** Selecting or creating an event anchors a `280 pt` `NSPopover` (matching Notion Calendar's floating card styling, `cornerRadius: 10 pt`, `bg.sidebar`, `1 px` `border.strong`) to the event block, with a **Dock to Right Panel** icon button in its top-right corner.
+- **Right Inspector Closed:** Selecting or creating an event anchors a `300 pt` `NSPopover` (matching Notion Calendar's floating card styling, `cornerRadius: 10 pt`, `bg.sidebar`, `1 px` `border.strong`) to the event block, with a **Dock to Right Panel** icon button (`rectangle.righthalf.inset.filled`) in its top-right corner.
 
 ### 2.3 Draft State Machine (`Draft` → `Commit` vs. `Discard`)
 
@@ -253,7 +253,7 @@ Resolves the modifier overlap across creation, resizing, duplication, and availa
 | **Drag top/bottom edge (`6 pt` hit zone)** | Resize event (`15 min` snap, min `15 min`) |
 | **Hold `Option` *during* drag / create / resize** | **5-minute fine snap** (min `5 min`) |
 | **`Option + Drag` starting on an existing event** | **Duplicate event** (`+` cursor badge) |
-| **`Shift + Option + Drag` on empty grid** *(or Availability Mode toggle)* | **Copy Free Availability** to clipboard (e.g., `"Thu, Dec 31: 2:00 PM – 4:00 PM PST"`) |
+| **`Shift + Option + Drag` on empty grid** *(Post-MVP — Milestone 2)* | **Copy Free Availability** to clipboard (e.g., `"Thu, Dec 31: 2:00 PM – 4:00 PM PST"`) |
 
 ### 8.2 Midnight Crossing & Multi-Day Promotion
 - **Timed Events `< 24h` crossing midnight:** Render as two linked visual segments across Day N (`start → 24:00`) and Day N+1 (`00:00 → end`). Top corners round on Day N; bottom corners round on Day N+1. Dragging either segment moves the entire event; resizing Day N's bottom edge past `24:00` seamlessly extends onto Day N+1.

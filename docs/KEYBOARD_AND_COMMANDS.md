@@ -4,21 +4,7 @@ A core differentiator over classic macOS calendars is **keyboard-first speed**: 
 
 ---
 
-## 1. Native Quick Navigation & Search
-
-Instead of a separate command palette modal, quick actions live directly in the window chrome and standard macOS menu bar:
-- **Search Events (`/` or `Cmd+F`):** Expands an inline search field in the Top Bar backed by SQLite `events_fts` to jump to any event across history.
-- **Jump to Date (`Cmd+G` or click Month/Year title):** Opens a compact native date-picker popover (`"today"`, `"next friday"`, `"jan 15"`, or calendar picker).
-- **Create Event (`C` or `Cmd+N`):** Opens the Hybrid Event Inspector / Floating Popover with the title auto-focused (or click/drag directly on the grid).
-- **Switch Views (`D`, `W`, `M`, `A`, `1`–`9`):** Instant switching via single-key shortcuts, Top Bar segmented control, or `View` menu.
-- **Calendar Sets (`Ctrl+1`–`Ctrl+9`):** Switch presets (*Work*, *Personal*, *Focus*) from the Left Sidebar preset switcher or `View → Calendar Sets`.
-- **Secondary Timezones:** Click the `+` button in the Primary Time Gutter (`+ PST`) or use `View → Timezones`.
-- **Join Current/Next Meeting (`Cmd+Shift+J`):** Opens the detected video link from anywhere.
-- **Copy Free Availability:** Hold `Shift+Option` (or toggle Availability Mode) and drag across open grid slots.
-
----
-
-## 2. Single-Key & Modifier Shortcuts (Grid Focus)
+## 1. MVP Keyboard Shortcuts (Grid Focus)
 
 When no text field is focused:
 
@@ -27,27 +13,32 @@ When no text field is focused:
 | `T` | Jump to **Today** |
 | `D` | Switch to **Day** view |
 | `W` | Switch to **Week** view |
+| `9` | Switch to **9-Day** view |
 | `M` | Switch to **Month** view |
 | `A` | Switch to **Agenda** view |
-| `1` – `9` | Show `N` days in grid |
-| `J` / `Right` / `L` | Next day / week / month |
-| `K` / `Left` / `H` | Previous day / week / month |
+| `Right` / `Left` | Next / Previous day, week, or month |
 | `C` or `Cmd+N` | Quick-create new event |
-| `Space` or `Enter` | Open/inspect selected event |
+| `Return` | Edit/inspect selected event |
 | `Backspace` / `Delete` | Delete selected event (with confirmation for recurring/shared) |
-| `[` | Toggle left sidebar |
+| `[` or `Cmd+\` | Toggle left sidebar |
 | `]` | Toggle right inspector |
-| `/` or `Cmd+F` | Focus Top Bar event search |
-| `Cmd+G` | Open Go to Date popover |
 | `Cmd+R` | Force sync all accounts |
 | `Cmd+,` | Open Settings |
 
 ---
 
-## 3. Global Shortcuts (Configurable, Optional)
+## 2. Post-MVP Navigation, Search & Power Shortcuts (Milestone 2)
 
-- **Toggle Menu Bar Popover:** e.g., `Ctrl+Opt+C` (user-configurable, disabled by default until enabled in Settings).
-- **Join Current/Next Meeting:** e.g., `Cmd+Shift+J` (works from anywhere when a meeting is starting soon or in progress).
+Planned for Milestone 2 (see [FUTURE_FEATURES.md](./FUTURE_FEATURES.md)):
+- **Search Events (`/` or `Cmd+F`):** Expands an inline search field in the Top Bar backed by SQLite `events_fts` to jump to any event across history.
+- **Jump to Date (`Cmd+G` or click Month/Year title):** Opens a compact native date-picker popover (`"today"`, `"next friday"`, `"jan 15"`, or calendar picker).
+- **Vim-Style & N-Day Switching:** `J` / `L` (Next), `K` / `H` (Previous), `1`–`8` (arbitrary N-day view).
+- **Calendar Sets (`Ctrl+1`–`Ctrl+9`):** Switch presets (*Work*, *Personal*, *Focus*) from the Left Sidebar preset switcher or `View → Calendar Sets`.
+- **Secondary Timezones:** Click the `+` button in the Primary Time Gutter (`+ PST`) or use `View → Timezones`.
+- **Join Current/Next Meeting (`Cmd+Shift+J`):** Global shortcut to open the detected video link from anywhere.
+- **Copy Free Availability (`Shift+Option + Drag`):** Drag across open grid slots to copy formatted availability text.
+- **Toggle Menu Bar Popover:** User-configurable global hotkey (e.g., `Ctrl+Opt+C`, disabled by default).
+- **Custom Shortcut Editor:** Interactive editing inside `Settings → Shortcuts`.
 
 ---
 

@@ -17,14 +17,14 @@ This roadmap breaks the project into incremental, shippable milestones. Each mil
 ## Milestone 1 — Core Native Grid & Direct Google Calendar MVP
 - **Storage & Core:** `Event`, `Calendar`, `Account` models, `RRULE` expansion, and local `.ics` import/export.
 - **Direct Google Calendar REST API (`GoogleSyncActor`):** Multi-account OAuth2 PKCE flow + macOS Keychain token storage, incremental `syncToken` sync, offline `pending_mutations` queue, native Google Meet links, Focus Time, Working Locations, and Google event color palettes.
-- **AppKit Time Grid (`TimeGridView`):** 120Hz `NSScrollView` Day/Week/9-Day/Month/Agenda views, all-day header, current-time hairline, overlapping event column layout, drag-to-create/move/resize.
-- **SwiftUI Chrome & Brand Assets:** Welcome screen, collapsible left sidebar (mini-month + calendar visibility toggles), hybrid right-side event inspector + floating popover, `AppIcon` Asset Catalog exported from `assets/icon.svg` (supporting macOS Dark/Light/Tinted icon modes), and `assets/menubar-icon.svg` template glyph.
-- **Menu Bar MVP & Settings:** Read-only `NSStatusItem` upcoming-events popover and 3-tab Settings window (`General`, `Accounts`, `Shortcuts`).
+- **AppKit Time Grid (`TimeGridView`):** 60Hz `NSScrollView` Day/Week/9-Day views, Month view, Agenda view, all-day header, current-time hairline, overlapping event column layout, drag-to-create/move/resize.
+- **SwiftUI Chrome & Brand Assets:** Welcome screen, collapsible left sidebar (mini-month + Google/Local calendar toggles), hybrid right-side event inspector + floating popover, `AppIcon` Asset Catalog exported from `assets/icon.svg` (supporting macOS Dark/Light/Tinted icon modes), and `assets/menubar-icon.svg` template glyph.
+- **Menu Bar MVP & Settings:** Read-only `NSStatusItem` upcoming-events popover and 3-tab Settings window (`General` with 4×2 Horin-style theme picker, `Accounts`, `Shortcuts`).
 
 ## Milestone 2 — "Swiss-Watch" Craft, Search & Keyboard Ergonomics
 - **Top Bar Search & Go to Date:** Inline `Cmd+F` / `/` event search (`events_fts`) and `Cmd+G` Go-to-Date popover.
-- **Single-Key & Global Shortcuts:** Customizable `T`, `D`, `W`, `M`, `A`, `1`–`9`, `J`/`K`, `C`, `[`/`]`, global `Cmd+Shift+J` (join next meeting), and global menu bar hotkey.
-- **Power-User Scheduling:** Calendar Set Presets (`Ctrl+1`–`Ctrl+9`), Drag-to-Copy Availability, Quick Timezone Switch/Preview, and optional offline Natural-Language Quick Add.
+- **Single-Key & Global Shortcuts:** Customizable `J`/`K`, `[`/`]`, global `Cmd+Shift+J` (join next meeting), global menu bar hotkey, and editable **Shortcuts** tab.
+- **Power-User Scheduling & Chrome:** Calendar Set Presets (`Ctrl+1`–`Ctrl+9`), Drag-to-Copy Availability, Secondary Timezone Rail (`+ PST`) & Sidebar World Clock, and optional offline Natural-Language Quick Add.
 - **Menu Bar & Notifications:** One-click **Join Meeting** & Quick-Add in the menu bar popover; actionable `UNUserNotificationCenter` alerts (**Join Meeting**, **Snooze 5m/10m**, **Open in Calendar**).
 
 ## Milestone 3 — Additional Calendar & Task Providers

@@ -6,7 +6,7 @@
 
 ---
 
-Takt pairs a 120Hz AppKit/SwiftUI planning grid with a lightweight native menu bar companion in a single 5–20 MB binary (~30–80 MB idle RAM). Everything reads from local SQLite, credentials stay in macOS Keychain, and your calendar stays on your Mac.
+Takt pairs a 60Hz AppKit/SwiftUI planning grid with a lightweight native menu bar companion in a single 5–20 MB binary (~30–80 MB idle RAM). Everything reads from local SQLite, credentials stay in macOS Keychain, and your calendar stays on your Mac.
 
 ## Installation
 
@@ -37,7 +37,7 @@ open Takt.xcodeproj
 - [Brand, Identity & Visual Craft](docs/BRAND_AND_IDENTITY.md)
 - [Product Vision & Anti-Bloat Principles](docs/VISION_AND_PRINCIPLES.md)
 - [1:1 Visual Specification](docs/VISUAL_SPEC.md)
-- [Design System & 120Hz Time-Grid Canvas](docs/DESIGN_SYSTEM.md)
+- [Design System & 60Hz Time-Grid Canvas](docs/DESIGN_SYSTEM.md)
 - [App Structure & Minimal Surfaces](docs/APP_STRUCTURE.md)
 - [Features & User Experience Specification](docs/FEATURES_AND_UX.md)
 - [Keyboard Navigation & Shortcuts](docs/KEYBOARD_AND_COMMANDS.md)

@@ -106,7 +106,7 @@ All calendar data is persisted locally in a single SQLite database managed by **
 - `idx_events_recurring` on `events(calendar_id, rrule, recurrence_end_timestamp) WHERE rrule IS NOT NULL` — Fetches only active recurring masters that could intersect the visible window.
 - `idx_events_remote` on `events(calendar_id, remote_id)` — Fast lookup during incremental provider sync.
 - `idx_events_master` on `events(calendar_id, recurring_master_id) WHERE recurring_master_id IS NOT NULL` — Fast lookup/reconciliation of `RECURRENCE-ID` and cancelled exceptions.
-- Optional **FTS5 virtual table** (`events_fts`) on `(title, location, notes)` for instant `Cmd+F` and `/` search across years of history.
+- Optional **FTS5 virtual table** (`events_fts`) on `(title, location, notes)` to power Post-MVP (Milestone 2) `Cmd+F` and `/` search across years of history.
 
 ---
 

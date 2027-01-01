@@ -13,7 +13,7 @@ Because calendar bugs (off-by-one DST shifts, broken `RRULE` recurrences, droppe
 - **Timezone & DST Edge Cases:**
   - Spring-forward (23-hour day) and fall-back (25-hour day) transitions.
   - Events crossing midnight and multi-day spans across timezones.
-- **Natural-Language Parser & Link Extractor:**
+- **Natural-Language Parser *(Milestone 2)* & Link Extractor:**
   - Relative dates (`"tomorrow"`, `"next thu"`, `"in 2h"`), duration parsing, Zoom/Meet/Teams URL extraction.
 - **Overlap Layout Algorithm:**
   - Deterministic column assignment for 2, 5, 20+ concurrent events.
@@ -37,4 +37,4 @@ Because calendar bugs (off-by-one DST shifts, broken `RRULE` recurrences, droppe
   - Date-range query completes in **< 2 ms**.
   - Overlap layout pass completes in **< 5 ms**.
 - **Manual Profiling Checkpoints (Instruments):**
-  - Run Time Profiler & Allocations before each milestone release to verify idle RAM stays within **30–80 MB** and scrolling maintains **120 fps**.
+  - Run Time Profiler & Allocations before each milestone release to verify idle RAM stays within **30–80 MB** and scrolling maintains smooth **60 fps**.

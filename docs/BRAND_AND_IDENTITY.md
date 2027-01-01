@@ -38,10 +38,10 @@ Takt behaves like a **precision measuring instrument**—somewhere between a Die
 | **Welcome Screen (Subtitle)** | `A native macOS calendar. Local-first, zero telemetry, no Takt account required.` |
 | **Welcome Actions** | `Connect Google Calendar` · `Import .ics File…` · `Start Locally` |
 | **Empty Day / Agenda** | `No events` |
-| **Empty Search (`Cmd+F`)** | `No matching events` |
+| **Empty Search (`Cmd+F`, Post-MVP)** | `No matching events` |
 | **Menu Bar Title** | `Standup in 12m` · `Design Review · 4m left` *(icon-only outside lookahead)* |
 | **Menu Bar Footer** | `Open Takt` (`⌘O`) · `Settings…` (`⌘,`) · `Quit` (`⌘Q`) |
-| **Settings Tabs** | `General` · `Accounts` · `Shortcuts` *(plus `Appearance` theme picker)* |
+| **Settings Tabs** | `General` *(incl. Theme Picker)* · `Accounts` · `Shortcuts` |
 | **Settings Labels** | `Grid density` (`Compact` / `Default` / `Comfortable`) · `Launch at login` |
 
 ---
@@ -103,6 +103,6 @@ The default dark and light palettes in [`VISUAL_SPEC.md`](./VISUAL_SPEC.md) are 
 ## 7. Deferred Implementation Milestones (Not Built Yet)
 
 Tracked in [`ROADMAP.md`](./ROADMAP.md) for the coding & distribution phases:
-1. **Milestone 1 (Core UI):** Export `assets/icon.svg` into an Xcode `AppIcon` Asset Catalog supporting macOS Dark, Light, and Tinted icon modes; load `assets/menubar-icon.svg` as a template `NSImage`; update `Settings → Appearance` theme names to `Takt Dark` and `Takt Light`.
+1. **Milestone 1 (Core UI):** Export `assets/icon.svg` into an Xcode `AppIcon` Asset Catalog supporting macOS Dark, Light, and Tinted icon modes; load `assets/menubar-icon.svg` as a template `NSImage`; update `Settings → General` theme names to `Takt Dark` and `Takt Light`.
 2. **Code/Build Config Alignment:** Update `project.yml` (`name: Takt`, `PRODUCT_NAME: Takt`, `PRODUCT_BUNDLE_IDENTIFIER: com.aetios2009.takt`) and `.github/workflows/` app bundle names (`Takt.app`).
 3. **Milestone 4 (Distribution):** Capture and add a single full-resolution `Takt Dark` screenshot to `README.md`, publish `release.yml` builds, and ship the `takt` Homebrew cask.

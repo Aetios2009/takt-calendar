@@ -9,7 +9,7 @@ This document defines the core technology choices, system integrations, local pe
 - **Platform:** macOS (Apple Silicon / universal native `.app`).
 - **Low-bloat & minimal footprint:** Zero bundled browser engines or runtimes (no Electron, no Chromium, no Node). Target ~30–80 MB idle RAM and ~5–20 MB `.app` size.
 - **Single-language codebase:** **Swift (Swift 6)** end-to-end.
-- **High visual craft:** Native macOS typography (`SF Pro` with `.monospacedDigit()`), SF Symbols, Dark Mode, vibrancy/materials, and 120Hz ProMotion responsiveness.
+- **High visual craft:** Native macOS typography (`SF Pro` with `.monospacedDigit()`), SF Symbols, Dark Mode, vibrancy/materials, and smooth 60Hz native responsiveness.
 - **100% Free & Open Source:** Buildable, runnable, and distributable via GitHub Releases and Homebrew with **$0** in Apple Developer fees.
 
 ---
@@ -19,7 +19,7 @@ This document defines the core technology choices, system integrations, local pe
 | Layer | Choice | Rationale |
 | :--- | :--- | :--- |
 | **Language** | **Swift 6** | Compiles via LLVM to native machine code with ARC (deterministic memory, no GC pauses) and direct access to all macOS frameworks. |
-| **UI Framework** | **SwiftUI + Selective AppKit** | **SwiftUI (~85%)** for sidebars, inspectors, settings, `MenuBarExtra`, transitions, and SF Symbols. **AppKit (~15%)** (`NSViewRepresentable`, `NSPanel`, `NSStatusItem`) for a custom 120Hz day/week time-grid canvas (drag-to-create, resize, multi-day spanning) and instant menu bar popovers. |
+| **UI Framework** | **SwiftUI + Selective AppKit** | **SwiftUI (~85%)** for sidebars, inspectors, settings, `NSStatusItem` popover, transitions, and SF Symbols. **AppKit (~15%)** (`NSViewRepresentable`, `NSPanel`, `NSStatusItem`) for a custom 60Hz day/week/9-day time-grid canvas (drag-to-create, resize, multi-day spanning) and instant menu bar popovers. |
 | **Local Storage** | **SQLite via `GRDB.swift`** | WAL mode allows background sync actors to write without blocking the main UI thread. Explicit indexes on `(startDate, endDate, calendarID)` keep date-range queries in microseconds, and Swift `struct` mapping keeps RAM usage low. |
 | **Credentials** | **macOS Keychain (`Security`)** | Stores OAuth tokens and CalDAV credentials in the user's login Keychain without requiring paid provisioning profiles. |
 | **Notifications** | **`UNUserNotificationCenter`** | Local meeting alerts, snooze, and 1-click "Join Meeting" actions. |
@@ -29,17 +29,17 @@ This document defines the core technology choices, system integrations, local pe
 
 ## 3. System & Calendar Integrations
 
-1. **macOS `EventKit` (`EKEventStore`)**
-   - Immediate access to all calendars and reminders already configured in macOS System Settings (iCloud, Google, Exchange, Fastmail, local).
-   - Requires `NSCalendarsFullAccessUsageDescription` (and `NSRemindersFullAccessUsageDescription` if integrating reminders) in `Info.plist`; works with free ad-hoc signing.
-2. **Direct CalDAV (RFC 4791 / 5545)** *(planned / modular)*
-   - Independent of Apple Calendar for iCloud, Fastmail, Nextcloud, etc., using standard `URLSession` and an explicit `RRULE` / `EXDATE` / `RECURRENCE-ID` recurrence engine.
-3. **Google Calendar REST API & Notion API** *(planned / modular)*
-   - Standard HTTPS via `URLSession` + OAuth2 PKCE (`http://127.0.0.1:<port>` or custom URL scheme `calendar://oauth`).
-   - Notion API responses cached locally in SQLite to respect Notion's rate limits (3 req/s).
+1. **Google Calendar REST API v3 *(MVP)***
+   - Direct HTTPS via `URLSession` + OAuth2 PKCE (`http://127.0.0.1:<port>/callback`) for instant `syncToken` updates, multi-account two-way sync, native Google Meet links, Focus Time, Working Locations, and exact event colors.
+2. **Local & `.ics` Calendars *(MVP)***
+   - Zero-account local calendars plus RFC 5545 `.ics` file import/export.
+3. **Post-MVP Providers *(Milestone 3 — [FUTURE_FEATURES.md](./FUTURE_FEATURES.md))***
+   - **macOS `EventKit` (`EKEventStore`):** Access Apple Calendar and Reminders (`NSCalendarsFullAccessUsageDescription` / `NSRemindersFullAccessUsageDescription`).
+   - **Direct CalDAV (RFC 4791 / 5545):** Independent sync for Fastmail, iCloud, Nextcloud, and self-hosted servers.
+   - **Notion REST API:** Link Notion pages and cache dated Notion database items locally in SQLite (3 req/s rate-limit).
 4. **Global Ergonomics**
-   - Menu bar countdown & quick-join popover (`MenuBarExtra` / `NSStatusItem`).
-   - Global & single-key keyboard shortcuts + Top Bar search (`Cmd+F`).
+   - Menu bar countdown & read-only upcoming popover (`NSStatusItem`, with quick-join and quick-add in Milestone 2).
+   - MVP single-key & native shortcuts (with Top Bar `Cmd+F` search, `Cmd+G` date jump, and global hotkeys in Milestone 2).
 
 ---
 
@@ -52,7 +52,7 @@ takt-calendar/
 ├── Sources/
 │   ├── CalendarCore/             # Domain models, timezones, RRULE math
 │   ├── CalendarStorage/          # GRDB/SQLite schema, migrations, date-range queries
-│   ├── CalendarSync/             # EventKit, CalDAV, Google, Notion sync actors
+│   ├── CalendarSync/             # Google REST & .ics (MVP); EventKit/CalDAV/Notion (Post-MVP)
 │   └── CalendarUI/               # Shared SwiftUI views & AppKit time-grid canvas
 ├── Tests/                        # Unit tests (RRULE edge cases, SQLite queries, sync)
 ├── docs/

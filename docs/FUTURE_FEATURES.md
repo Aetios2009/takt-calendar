@@ -23,7 +23,8 @@ Features intentionally deferred from the MVP to keep the initial release fast, m
 - **Drag-to-Copy Availability:** Modifier-drag across open grid slots to copy formatted free time blocks to clipboard.
 - **Calendar Set Presets:** One-click switching between *Work*, *Personal*, and *Focus* calendar groups (`Ctrl+1`–`Ctrl+9`).
 - **Optional Natural-Language Date/Time Parsing:** Offline local parser (no cloud AI).
-- **Quick Timezone Switch / Preview:** Search and pin temporary travel or teammate timezones via `+` in the Primary Time Gutter (`+ PST`) without changing macOS system timezone.
+- **Quick Timezone Switch / Preview & Secondary Timezone Rail:** Search and pin temporary travel or teammate timezones via `+` in the Primary Time Gutter (`+ PST`) without changing macOS system timezone.
+- **Sidebar Bottom World Clock:** Optional compact 1–4 city time list pinned at the bottom of the Left Sidebar (`Warsaw`, `New York`, `Tokyo`).
 
 ## 5. Distribution & Auto-Updates
 - **Automated Release Pipeline:** GitHub Actions `release.yml` producing `.zip`/`.dmg` artifacts with ad-hoc signing, `Aetios2009/homebrew-tap` Cask formula, and optional Sparkle EdDSA auto-updates.

@@ -103,7 +103,7 @@ Base URL: `https://www.googleapis.com/calendar/v3`
 
 | Phase | Request Parameters | Critical Rules |
 | :--- | :--- | :--- |
-| **Initial Full Sync** (`sync_token == NULL`) | `GET /calendars/{calId}/events?singleEvents=false&showDeleted=false&maxResults=2500` | Pulls **full calendar history** so `RRULE` masters and FTS5 `Cmd+F` search are 100% complete. Follow `nextPageToken` until exhausted; store `nextSyncToken` **only from the final page**. |
+| **Initial Full Sync** (`sync_token == NULL`) | `GET /calendars/{calId}/events?singleEvents=false&showDeleted=false&maxResults=2500` | Pulls **full calendar history** so `RRULE` masters (and Milestone 2 FTS5 `Cmd+F` search) are 100% complete. Follow `nextPageToken` until exhausted; store `nextSyncToken` **only from the final page**. |
 | **Incremental Sync** (`sync_token != NULL`) | `GET /calendars/{calId}/events?syncToken={token}&singleEvents=false&maxResults=2500` | **Never** pass `timeMin`, `timeMax`, `orderBy`, `q`, or `showDeleted=false` with `syncToken` (Google rejects them with `400`). Google automatically returns deleted items with `status: "cancelled"`. |
 | **`HTTP 410 Gone`** | Automatic fallback to Initial Full Sync | Clear `sync_token = NULL`, delete non-dirty remote events for that calendar (`is_dirty = 0`), fetch all pages from scratch, and commit the new snapshot + `nextSyncToken` inside a **single GRDB write transaction**. |
 
@@ -178,7 +178,7 @@ Per [VISUAL_SPEC.md](./VISUAL_SPEC.md) §12.3, Takt ships **8 curated themes**, 
     | `4` *(Flamingo)*, `11` *(Tomato)* | Coral / Crimson | **`Red`** |
     | `8` *(Graphite)* | Neutral Gray | **`Teal`** *(or muted neutral `text.secondary` accent)* |
   - **Calendar `colorId` (`1`–`24`):** Mapped via perceptual RGB/hue distance (or static 24-entry table) to the nearest of the 6 theme slots (`Blue`, `Purple`, `Green`, `Amber`, `Red`, `Teal`).
-  - **Optional Low-Bloat Toggle:** `Settings → Appearance` may include a single checkbox **`Use original Google colors`** (Default: `OFF`, using curated theme colors for visual harmony; when `ON`, renders `calendars.color_hex` / Google's `colors.get` hexes directly). No custom hex picker UI.
+  - **Optional Low-Bloat Toggle:** `Settings → General` may include a single checkbox **`Use original Google colors`** (Default: `OFF`, using curated theme colors for visual harmony; when `ON`, renders `calendars.color_hex` / Google's `colors.get` hexes directly). No custom hex picker UI.
 
 ### 2.7 Rate Limits, Exponential Backoff & Offline Conflict Resolution
 

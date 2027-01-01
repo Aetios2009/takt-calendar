@@ -15,11 +15,15 @@ Unlike menu-bar-only utilities (Itsycal, Dato, MeetingBar) or heavy full-window 
 
 ## 2. Menu Bar Popover
 
-Clicking the menu bar item (or pressing the global hotkey) opens an instant `NSPanel` / SwiftUI popover:
-- **Next-Up Hero Card:** Highlights the current or next meeting with time remaining, attendees count, and a prominent **Join Meeting** button (if a Zoom/Meet/Teams/FaceTime link is detected).
-- **Mini-Month & Today/Tomorrow Agenda:** Compact scrollable list of today's and tomorrow's events with color bars.
-- **Quick Add Input:** Single-line natural-language event creation right from the menu bar.
-- **Open Full Calendar:** One-click button (`Cmd+O` / `Return`) to bring the main week-grid window to the front.
+Clicking the menu bar item opens an instant `NSPanel` / SwiftUI popover:
+- **MVP (Read-Only Upcoming List — per [APP_STRUCTURE.md](./APP_STRUCTURE.md) & [VISUAL_SPEC.md](./VISUAL_SPEC.md)):**
+  - Relative-time header (e.g., `Ending in 1 day 5 h 4 min` or `Starting in 12 min`).
+  - Upcoming events grouped by day (`Today`, `Tomorrow`, `Sat Jan 2, 2027`) with colored vertical calendar bars, `.monospacedDigit()` start time, and title.
+  - Footer actions: `Open Takt` (`Cmd+O`), `Settings…` (`Cmd+,`), `Quit Takt Completely` (`Cmd+Q`).
+- **Post-MVP Enhancements *(Milestone 2 — [FUTURE_FEATURES.md](./FUTURE_FEATURES.md))*:**
+  - **Next-Up Hero Card Join Button:** One-click **Join Meeting** button for detected Zoom/Meet/Teams/FaceTime links.
+  - **Quick Add Input:** Single-line natural-language event creation right from the menu bar.
+  - **Global Hotkey:** Configurable shortcut (e.g., `Ctrl+Opt+C`) to toggle the popover from anywhere.
 
 ---
 

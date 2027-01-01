@@ -41,37 +41,37 @@ A clean, minimal first-run screen (shown only when no calendar accounts or local
 Mirrors Notion Calendar's clean dark-first layout, minus the bloat:
 
 ### Top Window Bar
-- **Left:** Sidebar toggle icon, New Event (`+` / compose) icon.
-- **Right:** Connected account avatar(s), View selector dropdown (`Day`, `Week`, `9 days`, `Month`, `Agenda`), `Today` button, `<` `>` navigation arrows, Right Inspector toggle icon.
-- *Excluded from MVP:* `Cmd+K` command palette, AI prompts, natural-language parser bar.
+- **Left:** Sidebar toggle icon (`[`), New Event (`+`) icon, Month + Year + subtle Week pill (`December 2026  W53`).
+- **Right:** Compact View selector dropdown (`Week ▾` → `Day`, `Week`, `9 Days`, `Month`, `Agenda`), `Today` button, `<` `>` navigation arrows, Right Inspector toggle icon (`]`).
+- *Note:* Connected account identity lives in the Left Sidebar (`GOOGLE`, `LOCAL`) and `Settings → Accounts` to keep the Top Bar minimal.
+- *Excluded from MVP:* `Cmd+K` command palette, `Cmd+F` search bar, `Cmd+G` date jump, AI prompts, natural-language parser bar (see [FUTURE_FEATURES.md](./FUTURE_FEATURES.md)).
 
 ### Left Sidebar (Collapsible)
-- **Mini-Month Navigator:** Compact month grid with week numbers and highlighted today pill.
-- **Accounts & Calendars Tree:** Grouped by connected Google account (plus local/imported `.ics` calendars), with color checkboxes and `+ Add calendar account`.
-- *Excluded from MVP:* `Scheduling`, `Meet with...`, `Add Notion database`, `Notion` section.
+- **Mini-Month Navigator:** Compact month grid with highlighted today pill and selected-date ring.
+- **Accounts & Calendars Tree:** Grouped by connected Google account (`GOOGLE`) plus local/imported `.ics` calendars (`LOCAL`), with color checkboxes and `+ Add calendar account`.
+- *Excluded from MVP:* Bottom World Clock, Calendar Set presets, `Scheduling`, `Meet with...`, `Add Notion database`, `Notion` section (see [FUTURE_FEATURES.md](./FUTURE_FEATURES.md)).
 
 ### Center Canvas
-- **Header:** Current Month + Year + Week number (e.g., `December 2026 Week 53`).
-- **Day & Multi-Day Grid (Default):**
-  - Left timezone gutter (`PST`, optional secondary timezone rail).
-  - Day column headers (`Mon 28` … `Tue 5`, today badge highlighted).
+- **Day & Multi-Day Grid (`Day`, `Week`, `9 Days`):**
+  - Left primary timezone gutter (`PST`; secondary timezone columns deferred to Post-MVP).
+  - Day column headers (`Mon 28` … `Sun 3`, today badge highlighted).
   - Collapsible All-Day / Multi-Day event strip at top.
-  - 120Hz AppKit `TimeGridView` with hourly hairlines, event blocks, and live red current-time line + badge.
-- **Month (`M`) & Agenda (`A`) Views:** Swap cleanly inside the same Center Canvas, keeping the Left Sidebar and Right Inspector intact.
+  - 60Hz AppKit `TimeGridView` with hourly hairlines, event blocks, and live red current-time line + badge.
+- **Month (`M`) & Agenda (`A`) Views:** Swap cleanly inside the same Center Canvas, keeping the Left Sidebar and Right Inspector intact. See [VISUAL_SPEC.md](./VISUAL_SPEC.md) for full Month, 9-Day, and Agenda geometry.
 
 ### Event Editing: Hybrid Right-Hand Inspector + Floating Popover
 Matches Notion Calendar's exact dual behavior:
-- **When Right Inspector is OPEN:** Clicking or creating an event selects and edits it directly in the Right-Hand Inspector panel.
-- **When Right Inspector is CLOSED:** Clicking or creating an event opens a **floating Popover** anchored to the event block, with a dock button in its top-right corner to pop it into the Right-Hand Inspector.
-- **Fields included:**
-  - Event Title *(clean text input—no "Press 'space' for AI")*
-  - Start/End time & duration, Date, `All-day | Time zone | Repeat`
-  - Participants & RSVP
-  - Conferencing / Video link (auto-detected)
-  - Location
-  - Links / Attachments
-  - Description / Notes
-  - Calendar / Account selector, Busy/Free, Visibility, Reminders
+- **When Right Inspector is OPEN:** Clicking or creating an event selects and edits it directly in the docked `280 pt` Right Inspector panel.
+- **When Right Inspector is CLOSED:** Clicking or creating an event opens a **`300 pt` floating Popover** anchored to the event block, with a **Dock to Right Panel** button (`rectangle.righthalf.inset.filled`) in its top-right corner to pop it into the Right Inspector.
+- **Fields included (in exact vertical order):**
+  1. Event Title *(clean text input—no "Press 'space' for AI", auto-focused on create)*
+  2. Date & Time block (`Start/End` time combobox + duration pill, `Date`, `All-day` toggle, `Time zone`, `Repeat`)
+  3. Conferencing / Video link (auto-detected `Join Meeting` + copy button, or `Add Google Meet` / video link)
+  4. Location
+  5. Participants & RSVP (`Yes | No | Maybe`)
+  6. Links / Attachments
+  7. Description / Notes
+  8. Metadata Footer *(visible in Docked Inspector, or behind `"More options"` in Floating Popover)*: `Busy / Free`, `Visibility`, `Reminders`
 
 ---
 
@@ -89,7 +89,7 @@ Always-available lightweight utility (runs even when the Main Window is closed):
 
 ## 6. Surface 4: Settings Window (`Cmd+,`)
 
-Compact, native macOS `Settings` window with **3 focused tabs**:
-1. **General:** Start of week, default view/column count, default event duration, grid density (*Compact / Default / Comfortable*), launch at login.
-2. **Accounts:** Connect/disconnect **multiple Google accounts** (two-way sync), import/manage `.ics` calendar files, sync status.
-3. **Shortcuts (Minimal MVP):** Basic read-only reference of built-in macOS menu shortcuts (full custom hotkey editor deferred to [FUTURE_FEATURES.md](./FUTURE_FEATURES.md)).
+Compact, native macOS `Settings` window (`540 × 440 pt`) with **3 focused tabs**:
+1. **General:** Horin-style 4×2 curated Theme Picker (`Takt Dark`, `Takt Light`, `Catppuccin`, `Gruvbox`, `Nord`, `Rosé Pine`, `Solarized`, `Tokyo Night`) + `Match macOS Light/Dark` toggle, start of week, default view, default event duration, grid density (*Compact / Default / Comfortable*), Dock & Menu Bar visibility, launch at login, diagnostics (`Export Redacted Debug Logs…` / `Reset Local Cache`).
+2. **Accounts:** Connect/disconnect **multiple Google accounts** (two-way sync), import/export `.ics` calendar files & manage local calendars, sync status, and collapsed `Advanced` disclosure for custom Google OAuth Client ID (`client_secret_*.json`).
+3. **Shortcuts (Minimal MVP):** Read-only 2-column keycap reference of MVP-active shortcuts (full custom hotkey editor, `Cmd+F`/`Cmd+G`, and global hotkeys deferred to [FUTURE_FEATURES.md](./FUTURE_FEATURES.md)).

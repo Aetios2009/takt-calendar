@@ -1,6 +1,6 @@
-# Design System & 120Hz Time-Grid Canvas
+# Design System & 60Hz Time-Grid Canvas
 
-This document defines the visual language and rendering architecture that give the app a "Swiss-watch" dark-first aesthetic while sustaining 120Hz ProMotion performance.
+This document defines the visual language and rendering architecture that give the app a "Swiss-watch" dark-first aesthetic while sustaining smooth 60Hz native performance and low battery usage.
 
 ---
 
@@ -19,7 +19,7 @@ This document defines the visual language and rendering architecture that give t
 
 ## 2. Why the Time Grid Uses AppKit (Not Pure SwiftUI)
 
-Pure SwiftUI `ForEach` + `GeometryReader` grids struggle when rendering 200+ overlapping events with continuous hover, drag, and 120Hz scrolling due to view-graph diffing and `sizeThatFits` passes.
+Pure SwiftUI `ForEach` + `GeometryReader` grids struggle when rendering 200+ overlapping events with continuous hover, drag, and 60Hz scrolling due to view-graph diffing and `sizeThatFits` passes.
 
 Therefore, `CalendarUI` splits responsibilities:
 - **SwiftUI (~85%):** Sidebar, mini-month, inspector panel, settings window, onboarding, top bar search, and menu bar popover.
@@ -29,7 +29,7 @@ Therefore, `CalendarUI` splits responsibilities:
 
 ## 3. AppKit Time-Grid Architecture
 
-- **Scrolling:** Standard `NSScrollView` with vertical (hours) and optional horizontal (days) scroll, giving native macOS momentum, rubber-banding, and 120Hz ProMotion frame pacing.
+- **Scrolling:** Standard `NSScrollView` with vertical (hours) and optional horizontal (days) scroll, giving native macOS momentum, rubber-banding, and smooth 60Hz frame pacing without unnecessary 120Hz power draw.
 - **Rendering:**
   - Background hour/half-hour hairlines and past-time shading drawn via lightweight `CALayer`s or `draw(_:)` dirty-rect invalidation.
   - Event blocks rendered as pooled/reused `CALayer` or lightweight `NSView` sublayers with Core Text (`CTFramesetter`) for crisp, zero-overhead text truncation.
