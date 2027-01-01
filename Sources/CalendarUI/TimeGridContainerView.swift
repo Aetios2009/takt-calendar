@@ -1,6 +1,356 @@
 import AppKit
 import CalendarCore
 
+// MARK: - Shared Render Cache (Zero Per-Frame Allocation)
+
+/// Main-actor cache for `DateFormatter`, `Calendar`, `NSParagraphStyle`, and tinted SF Symbols
+/// shared across all time-grid AppKit views to eliminate per-frame churn during 60/120Hz panning.
+@MainActor
+internal enum TimeGridRenderCache {
+    private struct FormatterKey: Hashable {
+        let format: String
+        let timeZone: TimeZone
+    }
+
+    private struct TintedSymbolKey: Hashable {
+        let name: String
+        let pointSize: CGFloat
+        let colorRGBA: UInt32
+    }
+
+    private static var dateFormatters: [FormatterKey: DateFormatter] = [:]
+    private static var calendars: [TimeZone: Calendar] = [:]
+    private static var tintedSymbols: [TintedSymbolKey: NSImage] = [:]
+
+    static let rightAlignedStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.alignment = .right
+        return style.copy() as! NSParagraphStyle
+    }()
+
+    static let centerAlignedStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        return style.copy() as! NSParagraphStyle
+    }()
+
+    static let truncatingTailStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        return style.copy() as! NSParagraphStyle
+    }()
+
+    static func gregorianCalendar(for timeZone: TimeZone) -> Calendar {
+        if let cached = calendars[timeZone] {
+            return cached
+        }
+        if calendars.count >= 32 {
+            calendars.removeAll(keepingCapacity: true)
+        }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = timeZone
+        calendars[timeZone] = cal
+        return cal
+    }
+
+    static func dateFormatter(format: String, timeZone: TimeZone) -> DateFormatter {
+        let key = FormatterKey(format: format, timeZone: timeZone)
+        if let cached = dateFormatters[key] {
+            return cached
+        }
+        if dateFormatters.count >= 64 {
+            dateFormatters.removeAll(keepingCapacity: true)
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = gregorianCalendar(for: timeZone)
+        formatter.timeZone = timeZone
+        formatter.dateFormat = format
+        dateFormatters[key] = formatter
+        return formatter
+    }
+
+    static func hourLabel(date: Date, use24HourTime: Bool, timeZone: TimeZone) -> String {
+        dateFormatter(format: use24HourTime ? "HH:mm" : "h a", timeZone: timeZone).string(from: date)
+    }
+
+    static func timeLabel(date: Date, use24HourTime: Bool, timeZone: TimeZone) -> String {
+        dateFormatter(format: use24HourTime ? "HH:mm" : "h:mm a", timeZone: timeZone).string(from: date)
+    }
+
+    static func compactStartTime(date: Date, use24HourTime: Bool, timeZone: TimeZone) -> String {
+        dateFormatter(format: use24HourTime ? "HH:mm" : "h:mma", timeZone: timeZone).string(from: date).lowercased()
+    }
+
+    static func nowBadgeLabel(date: Date, use24HourTime: Bool, timeZone: TimeZone) -> String {
+        dateFormatter(format: use24HourTime ? "HH:mm" : "h:mm", timeZone: timeZone).string(from: date)
+    }
+
+    static func timeRange(start: Date, end: Date, use24HourTime: Bool, timeZone: TimeZone) -> String {
+        let fmt = dateFormatter(format: use24HourTime ? "HH:mm" : "h:mm a", timeZone: timeZone)
+        return "\(fmt.string(from: start)) – \(fmt.string(from: end))"
+    }
+
+    static func timezoneAcronym(for timeZone: TimeZone, at date: Date) -> String {
+        (timeZone.abbreviation(for: date) ?? "LOC").uppercased()
+    }
+
+    static func isWeekend(_ date: Date, calendar: Calendar) -> Bool {
+        let weekday = calendar.component(.weekday, from: date)
+        return weekday == 1 || weekday == 7
+    }
+
+    static func tintedSymbol(name: String, pointSize: CGFloat, color: NSColor) -> NSImage? {
+        guard let rgba = rgbaKey(for: color) else {
+            return renderTintedSymbol(name: name, pointSize: pointSize, color: color)
+        }
+        let key = TintedSymbolKey(name: name, pointSize: pointSize, colorRGBA: rgba)
+        if let cached = tintedSymbols[key] {
+            return cached
+        }
+        guard let rendered = renderTintedSymbol(name: name, pointSize: pointSize, color: color) else {
+            return nil
+        }
+        if tintedSymbols.count >= 256 {
+            tintedSymbols.removeAll(keepingCapacity: true)
+        }
+        tintedSymbols[key] = rendered
+        return rendered
+    }
+
+    private static func rgbaKey(for color: NSColor) -> UInt32? {
+        guard let srgb = color.usingColorSpace(.sRGB) else { return nil }
+        let r = UInt32(max(0, min(255, Int((srgb.redComponent * 255.0).rounded()))))
+        let g = UInt32(max(0, min(255, Int((srgb.greenComponent * 255.0).rounded()))))
+        let b = UInt32(max(0, min(255, Int((srgb.blueComponent * 255.0).rounded()))))
+        let a = UInt32(max(0, min(255, Int((srgb.alphaComponent * 255.0).rounded()))))
+        return (r << 24) | (g << 16) | (b << 8) | a
+    }
+
+    private static func renderTintedSymbol(name: String, pointSize: CGFloat, color: NSColor) -> NSImage? {
+        let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
+        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(config) else { return nil }
+        let size = NSSize(width: pointSize, height: pointSize)
+        return NSImage(size: size, flipped: false) { rect in
+            symbol.draw(in: rect)
+            color.set()
+            rect.fill(using: .sourceAtop)
+            return true
+        }
+    }
+}
+
+// MARK: - Pure Pan Physics & Axis-Lock State Machine
+
+/// Pure velocity-aware snap math and axis-lock state machine for horizontal day panning.
+internal enum TimeGridPanPhysics {
+    enum AxisLock: Equatable, Sendable {
+        case none
+        case horizontal
+        case vertical
+    }
+
+    enum AxisDecision: Equatable, Sendable {
+        case swallow
+        case passThrough
+        case handleHorizontal
+        case endHorizontalSnap
+        case endHorizontalCancel
+        case endMomentum
+    }
+
+    struct AxisState: Equatable, Sendable {
+        var activeLock: AxisLock = .none
+        var lastCommittedAxis: AxisLock = .none
+        var suppressingMomentum: Bool = false
+
+        mutating func reset() {
+            activeLock = .none
+            lastCommittedAxis = .none
+            suppressingMomentum = false
+        }
+    }
+
+    struct VelocitySample: Equatable, Sendable {
+        let time: CFTimeInterval
+        let deltaX: CGFloat
+    }
+
+    static let lockThreshold: CGFloat = 2.5
+    static let lockAxisRatio: CGFloat = 1.15
+    static let flickVelocityThreshold: CGFloat = 350
+    static let velocityProjectionSeconds: CGFloat = 0.16
+    static let minSnapDuration: TimeInterval = 0.14
+    static let maxSnapDuration: TimeInterval = 0.28
+
+    /// Evaluates one scroll-wheel event against the current axis-lock state and returns the action to take.
+    static func advanceAxisState(
+        _ state: inout AxisState,
+        dx: CGFloat,
+        dy: CGFloat,
+        phase: NSEvent.Phase,
+        momentumPhase: NSEvent.Phase
+    ) -> AxisDecision {
+        let isTouchStart = phase == .mayBegin || phase == .began
+        let isTouchEnd = phase == .ended
+        let isTouchCancel = phase == .cancelled
+        let isMomentumEnd = momentumPhase == .ended || momentumPhase == .cancelled
+
+        // A new physical two-finger gesture always cancels residual momentum suppression.
+        if isTouchStart && momentumPhase == [] {
+            state.reset()
+        }
+
+        // Ignore trailing momentum events after a horizontal snap has already been launched.
+        if state.suppressingMomentum {
+            if isMomentumEnd {
+                state.reset()
+                return .endMomentum
+            }
+            if momentumPhase != [] {
+                return .swallow
+            }
+            // No momentum phase present (e.g., synthetic event after a gesture ended).
+            state.reset()
+        }
+
+        // Preserve vertical lock across touch-end -> momentum handoff so diagonal momentum tails
+        // cannot accidentally trigger a horizontal day pan.
+        if state.activeLock == .none && phase == [] && momentumPhase == .began {
+            if state.lastCommittedAxis == .vertical {
+                state.activeLock = .vertical
+                return .passThrough
+            }
+        }
+
+        if state.activeLock == .none {
+            if abs(dx) > lockThreshold && abs(dx) > abs(dy) * lockAxisRatio {
+                state.activeLock = .horizontal
+            } else if abs(dy) > lockThreshold && abs(dy) >= abs(dx) * lockAxisRatio {
+                state.activeLock = .vertical
+            } else {
+                if isTouchCancel || isMomentumEnd {
+                    state.reset()
+                } else if isTouchEnd {
+                    state.activeLock = .none
+                }
+                if abs(dx) > abs(dy) && abs(dx) > 0.5 {
+                    return .swallow
+                }
+                return .passThrough
+            }
+        }
+
+        if state.activeLock == .vertical {
+            if isTouchCancel || isMomentumEnd {
+                state.reset()
+            } else if isTouchEnd {
+                state.activeLock = .none
+                state.lastCommittedAxis = .vertical
+            }
+            return .passThrough
+        }
+
+        // activeLock == .horizontal
+        if isTouchCancel {
+            state.reset()
+            return .endHorizontalCancel
+        }
+        if isTouchEnd {
+            state.activeLock = .none
+            state.lastCommittedAxis = .horizontal
+            state.suppressingMomentum = true
+            return .endHorizontalSnap
+        }
+        if isMomentumEnd {
+            state.reset()
+            return .endHorizontalSnap
+        }
+        return .handleHorizontal
+    }
+
+    /// Computes horizontal pan velocity (pt/s, positive = toward later days) over the recent rolling window.
+    static func computeVelocityX(
+        samples: [VelocitySample],
+        now: CFTimeInterval,
+        windowSeconds: CFTimeInterval = 0.10
+    ) -> CGFloat {
+        let cutoff = now - windowSeconds
+        let recent = samples.filter { $0.time >= cutoff && $0.time <= now }
+        guard let first = recent.first, let last = recent.last else { return 0 }
+        // If the pointer paused before release, treat velocity as zero rather than launching a stale flick.
+        guard now - last.time <= 0.05 else { return 0 }
+        let totalDelta = recent.reduce(CGFloat(0)) { $0 + $1.deltaX }
+        let span = max(now - first.time, last.time - first.time)
+        if span <= 0.004 {
+            // Very short burst fallback using nominal 60Hz frame interval.
+            return totalDelta / CGFloat(1.0 / 60.0)
+        }
+        return totalDelta / CGFloat(span)
+    }
+
+    /// Returns the snapped integer day shift (`-maxShift...maxShift`), honoring flick velocity
+    /// so fast swipes advance or reverse even when dragged less than 50% of a column width.
+    static func targetDayShift(
+        panOffsetX: CGFloat,
+        velocityX: CGFloat,
+        columnWidth: CGFloat,
+        maxShift: Int,
+        flickVelocityThreshold: CGFloat = flickVelocityThreshold,
+        velocityProjectionSeconds: CGFloat = velocityProjectionSeconds
+    ) -> Int {
+        guard columnWidth > 0, maxShift > 0 else { return 0 }
+        let currentPages = panOffsetX / columnWidth
+        let baseShift = Int(currentPages.rounded())
+        let shift: Int
+
+        if abs(velocityX) >= flickVelocityThreshold {
+            let projectedPages = (panOffsetX + velocityX * velocityProjectionSeconds) / columnWidth
+            let projectedShift = Int(projectedPages.rounded())
+            if velocityX > 0 {
+                shift = max(baseShift, projectedShift, Int(floor(currentPages)) + 1)
+            } else {
+                shift = min(baseShift, projectedShift, Int(ceil(currentPages)) - 1)
+            }
+        } else {
+            shift = baseShift
+        }
+
+        return max(-maxShift, min(maxShift, shift))
+    }
+
+    static func snapDuration(distance: CGFloat, columnWidth: CGFloat) -> TimeInterval {
+        let colCount = Double(abs(distance) / max(1, columnWidth))
+        return min(maxSnapDuration, max(minSnapDuration, 0.14 + 0.05 * colCount))
+    }
+
+    static func easeOutCubic(_ progress: Double) -> Double {
+        let clamped = max(0, min(1, progress))
+        return 1.0 - pow(1.0 - clamped, 3.0)
+    }
+}
+
+/// Weak proxy target so `CADisplayLink` never creates a retain cycle with `TimeGridContainerView`.
+@MainActor
+private final class DisplayLinkProxy: NSObject {
+    weak var owner: TimeGridContainerView?
+
+    init(owner: TimeGridContainerView) {
+        self.owner = owner
+    }
+
+    @objc func tick(_ link: CADisplayLink) {
+        guard let owner else {
+            link.invalidate()
+            return
+        }
+        owner.stepPanSnapAnimation(timestamp: link.timestamp)
+    }
+}
+
+// MARK: - Container View
+
 /// Composite AppKit container hosting:
 /// - Pinned top-left timezone acronym header (`PST`)
 /// - Day Column Header row (`34 pt` standard, `52 pt` with `Working Location` pills, hover pill,
@@ -8,13 +358,14 @@ import CalendarCore
 /// - Collapsible All-Day / Multi-Day strip (`0 pt` when empty, max 3 rows + `+N more`)
 /// - Pinned left timezone gutter (`54 pt`, live red current-time badge)
 /// - Scrollable `TimeGridCanvasView` with continuous 1:1 horizontal trackpad panning,
-///   vertical axis-lock, snap-to-day deceleration, and launch scroll anchoring (`now - 2h`, clamped `07:00–15:00`).
+///   vertical axis-lock, velocity-aware snap-to-day deceleration, and launch scroll anchoring (`now - 2h`, clamped `07:00–15:00`).
 @MainActor
 public final class TimeGridContainerView: NSView {
-    private enum ScrollAxisLock {
-        case none
-        case horizontal
-        case vertical
+    private struct ContainerLayoutKey: Equatable {
+        let days: [Date]
+        let events: [TaktGridEventItem]
+        let hourHeight: CGFloat
+        let primaryTimeZone: TimeZone
     }
 
     private let timezoneHeaderView = TimezoneGutterHeaderView()
@@ -32,21 +383,24 @@ public final class TimeGridContainerView: NSView {
     // Horizontal trackpad pan state
     private let bufferDayCount = 3
     private var panOffsetX: CGFloat = 0
-    private var axisLock: ScrollAxisLock = .none
-    private var panSnapTimer: Timer?
+    private var axisState = TimeGridPanPhysics.AxisState()
+    private var velocitySamples: [TimeGridPanPhysics.VelocitySample] = []
+    private var panSnapDisplayLink: CADisplayLink?
     private var panSnapStartOffset: CGFloat = 0
     private var panSnapTargetOffset: CGFloat = 0
     private var panSnapTargetShift: Int = 0
     private var panSnapStartTime: CFTimeInterval = 0
-    private let panSnapDuration: TimeInterval = 0.16
+    private var panSnapDuration: TimeInterval = 0.16
 
     private var currentDays: [Date] = []
     private var currentCallbacks = TimeGridCallbacks()
     private var currentTimeZone: TimeZone = .current
     private var currentLaunchAnchorHour: Int = 9
+    private var lastContainerLayoutKey: ContainerLayoutKey?
 
     nonisolated(unsafe) private var minuteTimer: Timer?
     nonisolated(unsafe) private var scrollObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var resignKeyObserver: NSObjectProtocol?
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -61,6 +415,9 @@ public final class TimeGridContainerView: NSView {
     deinit {
         minuteTimer?.invalidate()
         if let observer = scrollObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = resignKeyObserver {
             NotificationCenter.default.removeObserver(observer)
         }
     }
@@ -138,8 +495,9 @@ public final class TimeGridContainerView: NSView {
             object: scrollView.contentView,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 self?.syncGutterScroll()
+                self?.canvasView.handleContainerScrolled()
             }
         }
     }
@@ -147,10 +505,11 @@ public final class TimeGridContainerView: NSView {
     public override func layout() {
         super.layout()
         let contentWidth = max(1, scrollView.contentSize.width)
-        let contentHeight = canvasView.hourHeight * 24
+        let contentHeight = canvasView.contentHeight
         if abs(canvasView.frame.width - contentWidth) > 0.5 || abs(canvasView.frame.height - contentHeight) > 0.5 {
             canvasView.frame = NSRect(x: 0, y: 0, width: contentWidth, height: contentHeight)
         }
+        gutterView.totalHours = canvasView.totalHours
         syncGutterScroll()
 
         if !didPerformInitialScroll && scrollView.contentSize.height > 10 {
@@ -159,15 +518,32 @@ public final class TimeGridContainerView: NSView {
         }
     }
 
-    public override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window != nil {
-            startMinuteTimer()
-        } else {
+    public override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if let observer = resignKeyObserver {
+            NotificationCenter.default.removeObserver(observer)
+            resignKeyObserver = nil
+        }
+        if newWindow == nil {
             minuteTimer?.invalidate()
             minuteTimer = nil
-            panSnapTimer?.invalidate()
-            panSnapTimer = nil
+            finishInterruptedPan()
+        }
+    }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window {
+            startMinuteTimer()
+            resignKeyObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignKeyNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.finishInterruptedPan()
+                }
+            }
         }
     }
 
@@ -268,43 +644,28 @@ public final class TimeGridContainerView: NSView {
         currentCallbacks = callbacks
         currentTimeZone = primaryTimeZone
 
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = primaryTimeZone
-
-        let bufferedDays: [Date]
-        if let firstDay = days.first {
-            bufferedDays = ((-bufferDayCount)..<(days.count + bufferDayCount)).map { offset in
-                cal.date(byAdding: .day, value: offset, to: firstDay) ?? firstDay.addingTimeInterval(Double(offset) * 86_400)
-            }
-        } else {
-            bufferedDays = []
-        }
-
-        let workingLocations = TaktGridLayoutEngine.workingLocationsByDay(
+        let layoutKey = ContainerLayoutKey(
+            days: days,
             events: taktEvents,
-            days: bufferedDays,
-            calendar: cal
+            hourHeight: hourHeight,
+            primaryTimeZone: primaryTimeZone
         )
-        let visibleHasWorkingLocation = workingLocations.keys.contains { idx in
-            idx >= bufferDayCount && idx < bufferDayCount + days.count
-        }
-        let headerHeight = TaktGridLayoutEngine.dayHeaderHeight(hasWorkingLocation: visibleHasWorkingLocation)
-        dayHeaderHeightConstraint?.constant = headerHeight
+        let layoutInputsChanged = layoutKey != lastContainerLayoutKey
+        lastContainerLayoutKey = layoutKey
 
-        layer?.backgroundColor = theme.bgCanvas.cgColor
+        if layer?.backgroundColor != theme.bgCanvas.cgColor {
+            layer?.backgroundColor = theme.bgCanvas.cgColor
+        }
 
         timezoneHeaderView.theme = theme
         timezoneHeaderView.primaryTimeZone = primaryTimeZone
         timezoneHeaderView.anchorDate = days.first ?? Date()
 
         dayHeaderView.theme = theme
-        dayHeaderView.days = days
-        dayHeaderView.bufferedDays = bufferedDays
         dayHeaderView.bufferDayOffset = bufferDayCount
         dayHeaderView.panOffsetX = panOffsetX
         dayHeaderView.selectedDate = selectedDate
         dayHeaderView.primaryTimeZone = primaryTimeZone
-        dayHeaderView.workingLocationsByBufferedDay = workingLocations
         dayHeaderView.onSelectDate = callbacks.onSelectDate
         dayHeaderView.onDrillDownDay = callbacks.onDrillDownDay
 
@@ -312,11 +673,6 @@ public final class TimeGridContainerView: NSView {
         allDayStripView.dayCount = max(1, days.count)
         allDayStripView.bufferDayOffset = bufferDayCount
         allDayStripView.panOffsetX = panOffsetX
-        allDayStripView.taktPlacedEvents = TaktGridLayoutEngine.layoutAllDayEvents(
-            taktEvents,
-            days: bufferedDays,
-            calendar: cal
-        )
         allDayStripView.selectedEventID = selectedEventID
         allDayStripView.availableCalendars = availableCalendars
         allDayStripView.menuHandlers = menuHandlers
@@ -326,41 +682,81 @@ public final class TimeGridContainerView: NSView {
         allDayStripView.onSelectEvent = { event in
             callbacks.onSelectEvent?(event)
         }
-        allDayHeightConstraint?.constant = allDayStripView.requiredHeight
+
+        if layoutInputsChanged {
+            let cal = TimeGridRenderCache.gregorianCalendar(for: primaryTimeZone)
+            let bufferedDays = makeBufferedDays(from: days, calendar: cal)
+            let workingLocations = TaktGridLayoutEngine.workingLocationsByDay(
+                events: taktEvents,
+                days: bufferedDays,
+                calendar: cal
+            )
+            let visibleHasWorkingLocation = workingLocations.keys.contains { idx in
+                idx >= bufferDayCount && idx < bufferDayCount + days.count
+            }
+            let headerHeight = TaktGridLayoutEngine.dayHeaderHeight(hasWorkingLocation: visibleHasWorkingLocation)
+            if dayHeaderHeightConstraint?.constant != headerHeight {
+                dayHeaderHeightConstraint?.constant = headerHeight
+            }
+
+            dayHeaderView.days = days
+            dayHeaderView.bufferedDays = bufferedDays
+            dayHeaderView.workingLocationsByBufferedDay = workingLocations
+
+            let placedAllDay = TaktGridLayoutEngine.layoutAllDayEvents(
+                taktEvents,
+                days: bufferedDays,
+                calendar: cal
+            )
+            allDayStripView.taktPlacedEvents = placedAllDay
+            let requiredAllDay = allDayStripView.requiredHeight
+            if allDayHeightConstraint?.constant != requiredAllDay {
+                allDayHeightConstraint?.constant = requiredAllDay
+            }
+        }
+
+        canvasView.applyBatch(
+            theme: theme,
+            primaryTimeZone: primaryTimeZone,
+            bufferDayCount: bufferDayCount,
+            panOffsetX: panOffsetX,
+            hourHeight: hourHeight,
+            workingHoursStart: workingHoursStart,
+            workingHoursEnd: workingHoursEnd,
+            days: days,
+            taktEvents: taktEvents,
+            selectedEventID: selectedEventID,
+            draftEvent: draftEvent,
+            isAvailabilityMode: isAvailabilityMode,
+            use24HourTime: use24HourTime,
+            availableCalendars: availableCalendars,
+            menuHandlers: menuHandlers,
+            callbacks: callbacks
+        )
 
         gutterView.theme = theme
         gutterView.primaryTimeZone = primaryTimeZone
         gutterView.secondaryTimeZone = secondaryTimeZone
         gutterView.anchorDate = days.first ?? Date()
         gutterView.hourHeight = hourHeight
+        gutterView.totalHours = canvasView.totalHours
         gutterView.use24HourTime = use24HourTime
-        gutterWidthConstraint?.constant = gutterView.requiredWidth
-
-        canvasView.theme = theme
-        canvasView.primaryTimeZone = primaryTimeZone
-        canvasView.bufferDayCount = bufferDayCount
-        canvasView.panOffsetX = panOffsetX
-        canvasView.hourHeight = hourHeight
-        canvasView.workingHoursStart = workingHoursStart
-        canvasView.workingHoursEnd = workingHoursEnd
-        canvasView.days = days
-        canvasView.taktEvents = taktEvents
-        canvasView.selectedEventID = selectedEventID
-        canvasView.draftEvent = draftEvent
-        canvasView.isAvailabilityMode = isAvailabilityMode
-        canvasView.use24HourTime = use24HourTime
-        canvasView.availableCalendars = availableCalendars
-        canvasView.menuHandlers = menuHandlers
-        canvasView.callbacks = callbacks
+        let requiredGutter = gutterView.requiredWidth
+        if gutterWidthConstraint?.constant != requiredGutter {
+            gutterWidthConstraint?.constant = requiredGutter
+        }
 
         refreshCurrentTime()
-        needsLayout = true
+        if layoutInputsChanged {
+            needsLayout = true
+        }
     }
 
     // MARK: - Scrolling Helpers
 
     public func scrollToHour(_ hour: Int, animated: Bool = false) {
-        let clampedHour = max(0, min(23, hour))
+        let maxHour = max(0, canvasView.totalHours - 1)
+        let clampedHour = max(0, min(maxHour, hour))
         let maxScrollY = max(0, canvasView.frame.height - scrollView.contentSize.height)
         let targetY = min(maxScrollY, max(0, CGFloat(clampedHour) * canvasView.hourHeight))
         let targetOrigin = NSPoint(x: 0, y: targetY)
@@ -382,9 +778,15 @@ public final class TimeGridContainerView: NSView {
     }
 
     private var currentCalendar: Calendar {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = currentTimeZone
-        return cal
+        TimeGridRenderCache.gregorianCalendar(for: currentTimeZone)
+    }
+
+    private func makeBufferedDays(from days: [Date], calendar: Calendar) -> [Date] {
+        guard let firstDay = days.first else { return [] }
+        return ((-bufferDayCount)..<(days.count + bufferDayCount)).map { offset in
+            calendar.date(byAdding: .day, value: offset, to: firstDay)
+                ?? firstDay.addingTimeInterval(Double(offset) * 86_400)
+        }
     }
 
     private func syncGutterScroll() {
@@ -405,76 +807,88 @@ public final class TimeGridContainerView: NSView {
                   let anchor = currentDays.first else {
                 return false
             }
+            cancelPanSnapAnimation()
+            axisState.reset()
+            velocitySamples.removeAll(keepingCapacity: true)
             let step = dx < 0 ? 1 : -1
-            if let shifted = currentCalendar.date(byAdding: .day, value: step, to: anchor) {
-                let cal = currentCalendar
+            let cal = currentCalendar
+            if let shifted = cal.date(byAdding: .day, value: step, to: anchor) {
                 let nextDays = currentDays.compactMap { cal.date(byAdding: .day, value: step, to: $0) }
                 if nextDays.count == currentDays.count {
-                    applyLocalDayShift(nextDays)
+                    applyLocalDayShift(nextDays, shift: step)
                 }
                 currentCallbacks.onPanAnchorChanged?(shifted)
             }
             return true
         }
 
-        // Reset axis lock on a new trackpad gesture.
-        if event.phase == .mayBegin || event.phase == .began {
+        // Catch an in-flight snap animation seamlessly if the user puts fingers back down.
+        if (event.phase == .mayBegin || event.phase == .began) && event.momentumPhase == [] {
             cancelPanSnapAnimation()
-            axisLock = .none
+            velocitySamples.removeAll(keepingCapacity: true)
         }
 
-        if axisLock == .none {
-            if abs(dx) > 2.5 && abs(dx) > abs(dy) * 1.15 {
-                axisLock = .horizontal
-            } else if abs(dy) > 2.5 && abs(dy) >= abs(dx) * 1.15 {
-                axisLock = .vertical
-            } else if abs(dx) > abs(dy) && abs(dx) > 0.5 {
-                return true
-            } else {
-                return false
-            }
-        }
-
-        if axisLock == .vertical {
-            if event.phase == .ended || event.phase == .cancelled || event.momentumPhase == .ended || event.momentumPhase == .cancelled {
-                axisLock = .none
-            }
-            return false
-        }
+        let decision = TimeGridPanPhysics.advanceAxisState(
+            &axisState,
+            dx: dx,
+            dy: dy,
+            phase: event.phase,
+            momentumPhase: event.momentumPhase
+        )
 
         let colWidth = max(1, scrollView.contentSize.width / CGFloat(currentDays.count))
         let maxPan = colWidth * CGFloat(bufferDayCount)
 
-        if event.phase == .ended || event.phase == .cancelled {
-            if event.momentumPhase == [] {
-                beginSnapToNearestDay(colWidth: colWidth)
+        switch decision {
+        case .passThrough:
+            return false
+        case .swallow, .endMomentum:
+            return true
+        case .endHorizontalCancel:
+            velocitySamples.removeAll(keepingCapacity: true)
+            beginSnapToTargetDay(colWidth: colWidth, velocityX: 0)
+            return true
+        case .endHorizontalSnap:
+            let now = CACurrentMediaTime()
+            let velocityX = TimeGridPanPhysics.computeVelocityX(samples: velocitySamples, now: now)
+            velocitySamples.removeAll(keepingCapacity: true)
+            beginSnapToTargetDay(colWidth: colWidth, velocityX: velocityX)
+            return true
+        case .handleHorizontal:
+            // Swiping left (negative scrollingDeltaX) increases panOffsetX to reveal later days.
+            let delta = -dx
+            let now = CACurrentMediaTime()
+            velocitySamples.append(TimeGridPanPhysics.VelocitySample(time: now, deltaX: delta))
+            let cutoff = now - 0.12
+            velocitySamples.removeAll { $0.time < cutoff }
+
+            panOffsetX = max(-maxPan, min(maxPan, panOffsetX + delta))
+            applyPanOffsetX(panOffsetX)
+
+            // Synthetic/phase-less horizontal trackpad events snap immediately.
+            if event.phase == [] && event.momentumPhase == [] {
+                axisState.reset()
+                velocitySamples.removeAll(keepingCapacity: true)
+                beginSnapToTargetDay(colWidth: colWidth, velocityX: 0)
             }
             return true
         }
-
-        if event.momentumPhase == .ended || event.momentumPhase == .cancelled {
-            beginSnapToNearestDay(colWidth: colWidth)
-            return true
-        }
-
-        // Track 1:1 with finger delta without triggering SwiftUI re-renders mid-gesture.
-        // Swiping left (negative deltaX) increases panOffsetX to reveal later days.
-        panOffsetX = max(-maxPan, min(maxPan, panOffsetX - dx))
-        applyPanOffsetX(panOffsetX)
-
-        // Synthetic/phase-less horizontal trackpad events snap immediately.
-        if event.phase == [] && event.momentumPhase == [] {
-            beginSnapToNearestDay(colWidth: colWidth)
-        }
-        return true
     }
 
-    private func beginSnapToNearestDay(colWidth: CGFloat) {
-        let targetShift = Int((panOffsetX / colWidth).rounded())
+    private func beginSnapToTargetDay(colWidth: CGFloat, velocityX: CGFloat) {
+        let targetShift = TimeGridPanPhysics.targetDayShift(
+            panOffsetX: panOffsetX,
+            velocityX: velocityX,
+            columnWidth: colWidth,
+            maxShift: bufferDayCount
+        )
         let targetOffset = CGFloat(targetShift) * colWidth
-        axisLock = .none
+        let distance = targetOffset - panOffsetX
 
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || abs(targetOffset - panOffsetX) < 0.5 {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            || abs(distance) < 0.5
+            || window == nil {
+            cancelPanSnapAnimation()
             commitPanSnap(targetShift: targetShift)
             return
         }
@@ -484,25 +898,46 @@ public final class TimeGridContainerView: NSView {
         panSnapTargetOffset = targetOffset
         panSnapTargetShift = targetShift
         panSnapStartTime = CACurrentMediaTime()
+        panSnapDuration = TimeGridPanPhysics.snapDuration(distance: distance, columnWidth: colWidth)
 
-        panSnapTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.stepPanSnapAnimation()
-            }
-        }
+        let proxy = DisplayLinkProxy(owner: self)
+        let link = displayLink(target: proxy, selector: #selector(DisplayLinkProxy.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        panSnapDisplayLink = link
     }
 
-    private func stepPanSnapAnimation() {
-        let elapsed = CACurrentMediaTime() - panSnapStartTime
-        let progress = min(1.0, elapsed / panSnapDuration)
-        // Ease-out cubic deceleration.
-        let eased = 1.0 - pow(1.0 - progress, 3.0)
+    fileprivate func stepPanSnapAnimation(timestamp: CFTimeInterval) {
+        let elapsed = max(0, timestamp - panSnapStartTime)
+        let progress = min(1.0, elapsed / max(0.001, panSnapDuration))
+        let eased = TimeGridPanPhysics.easeOutCubic(progress)
         panOffsetX = panSnapStartOffset + (panSnapTargetOffset - panSnapStartOffset) * CGFloat(eased)
         applyPanOffsetX(panOffsetX)
 
         if progress >= 1.0 {
             cancelPanSnapAnimation()
             commitPanSnap(targetShift: panSnapTargetShift)
+        }
+    }
+
+    private func finishInterruptedPan() {
+        axisState.reset()
+        velocitySamples.removeAll(keepingCapacity: true)
+        if panSnapDisplayLink != nil {
+            let shift = panSnapTargetShift
+            cancelPanSnapAnimation()
+            commitPanSnap(targetShift: shift)
+        } else if abs(panOffsetX) > 0.5 && !currentDays.isEmpty && scrollView.contentSize.width > 10 {
+            let colWidth = max(1, scrollView.contentSize.width / CGFloat(currentDays.count))
+            let shift = TimeGridPanPhysics.targetDayShift(
+                panOffsetX: panOffsetX,
+                velocityX: 0,
+                columnWidth: colWidth,
+                maxShift: bufferDayCount
+            )
+            commitPanSnap(targetShift: shift)
+        } else if panOffsetX != 0 {
+            panOffsetX = 0
+            applyPanOffsetX(0)
         }
     }
 
@@ -514,7 +949,7 @@ public final class TimeGridContainerView: NSView {
             let nextDays = currentDays.compactMap { cal.date(byAdding: .day, value: targetShift, to: $0) }
             panOffsetX = 0
             if nextDays.count == currentDays.count {
-                applyLocalDayShift(nextDays)
+                applyLocalDayShift(nextDays, shift: targetShift)
             } else {
                 applyPanOffsetX(0)
             }
@@ -525,24 +960,33 @@ public final class TimeGridContainerView: NSView {
         }
     }
 
-    private func applyLocalDayShift(_ nextDays: [Date]) {
+    private func applyLocalDayShift(_ nextDays: [Date], shift: Int) {
         currentDays = nextDays
         let cal = currentCalendar
-        let bufferedDays: [Date]
-        if let firstDay = nextDays.first {
-            bufferedDays = ((-bufferDayCount)..<(nextDays.count + bufferDayCount)).map { offset in
-                cal.date(byAdding: .day, value: offset, to: firstDay)
-                    ?? firstDay.addingTimeInterval(Double(offset) * 86_400)
+        let bufferedDays = makeBufferedDays(from: nextDays, calendar: cal)
+
+        var shiftedWorkingLocations: [Int: TaktGridEventItem] = [:]
+        for (idx, item) in dayHeaderView.workingLocationsByBufferedDay {
+            let newIdx = idx - shift
+            if bufferedDays.indices.contains(newIdx) {
+                shiftedWorkingLocations[newIdx] = item
             }
-        } else {
-            bufferedDays = []
         }
+
         dayHeaderView.days = nextDays
         dayHeaderView.bufferedDays = bufferedDays
+        dayHeaderView.workingLocationsByBufferedDay = shiftedWorkingLocations
         dayHeaderView.panOffsetX = 0
+
+        // Shift all-day offset temporarily so pills stay pinned to the same column
+        // until the parent calls `applyTakt` with freshly laid-out buffered all-day events.
+        allDayStripView.bufferDayOffset += shift
         allDayStripView.panOffsetX = 0
-        canvasView.days = nextDays
-        canvasView.panOffsetX = 0
+
+        canvasView.applyLocalDayShift(days: nextDays)
+        gutterView.totalHours = canvasView.totalHours
+        // Force the next authoritative applyTakt to reconcile even if the parent keeps the old days.
+        lastContainerLayoutKey = nil
     }
 
     private func applyPanOffsetX(_ offset: CGFloat) {
@@ -552,31 +996,39 @@ public final class TimeGridContainerView: NSView {
     }
 
     private func cancelPanSnapAnimation() {
-        panSnapTimer?.invalidate()
-        panSnapTimer = nil
+        panSnapDisplayLink?.invalidate()
+        panSnapDisplayLink = nil
     }
 
     // MARK: - Current Time Timer
 
     private func startMinuteTimer() {
         minuteTimer?.invalidate()
-        minuteTimer = Timer.scheduledTimer(withTimeInterval: 60.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
+        let timer = Timer(timeInterval: 60.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
                 guard let self, self.window?.isVisible == true else { return }
                 self.refreshCurrentTime()
             }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        minuteTimer = timer
     }
 
     private func refreshCurrentTime() {
         let now = Date()
-        canvasView.currentDate = now
-        gutterView.currentDate = now
+        if abs(canvasView.currentDate.timeIntervalSince(now)) >= 1.0 {
+            canvasView.currentDate = now
+        }
+        if abs(gutterView.currentDate.timeIntervalSince(now)) >= 1.0 {
+            gutterView.currentDate = now
+        }
 
         let cal = currentCalendar
         let todayStart = cal.startOfDay(for: now)
+        let dayEnd = cal.date(byAdding: .day, value: 1, to: todayStart) ?? todayStart.addingTimeInterval(86_400)
+        let dayDuration = dayEnd.timeIntervalSince(todayStart)
         let elapsed = now.timeIntervalSince(todayStart)
-        if elapsed >= 0 && elapsed <= 86_400 {
+        if elapsed >= 0 && elapsed <= dayDuration {
             gutterView.currentTimeY = CGFloat(elapsed / 3600.0) * canvasView.hourHeight
         } else {
             gutterView.currentTimeY = nil
@@ -600,30 +1052,55 @@ private final class HorizontalPanInterceptingScrollView: NSScrollView {
 /// Pinned top-left cell above `TimeGutterView` showing the primary timezone acronym (`PST`).
 @MainActor
 private final class TimezoneGutterHeaderView: NSView {
-    var theme: TaktTheme = .taktDark { didSet { needsDisplay = true } }
-    var primaryTimeZone: TimeZone = .current { didSet { needsDisplay = true } }
-    var anchorDate: Date = Date() { didSet { needsDisplay = true } }
+    var theme: TaktTheme = .taktDark {
+        didSet {
+            guard oldValue != theme else { return }
+            rebuildCachedText()
+            needsDisplay = true
+        }
+    }
+    var primaryTimeZone: TimeZone = .current {
+        didSet {
+            guard oldValue != primaryTimeZone else { return }
+            rebuildCachedText()
+            needsDisplay = true
+        }
+    }
+    var anchorDate: Date = Date() {
+        didSet {
+            guard oldValue != anchorDate else { return }
+            rebuildCachedText()
+            needsDisplay = true
+        }
+    }
+
+    private var cachedAttributedAcronym: NSAttributedString?
 
     override var isFlipped: Bool { true }
+
+    private func rebuildCachedText() {
+        let acronym = TimeGridRenderCache.timezoneAcronym(for: primaryTimeZone, at: anchorDate)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: TaktTypography.timezoneAcronymNSFont,
+            .foregroundColor: theme.textMuted.nsColor,
+            .paragraphStyle: TimeGridRenderCache.rightAlignedStyle
+        ]
+        cachedAttributedAcronym = NSAttributedString(string: acronym, attributes: attrs)
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         theme.bgCanvas.nsColor.setFill()
         dirtyRect.fill()
 
+        if cachedAttributedAcronym == nil {
+            rebuildCachedText()
+        }
+
         let scale = window?.backingScaleFactor ?? 2.0
         let px = TaktMetrics.hairlineWidth(scale: scale)
 
-        let acronym = TaktGridFormatting.timezoneAcronym(for: primaryTimeZone, at: anchorDate)
-        let style = NSMutableParagraphStyle()
-        style.alignment = .right
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: TaktTypography.timezoneAcronymNSFont,
-            .foregroundColor: theme.textMuted.nsColor,
-            .paragraphStyle: style
-        ]
-        NSAttributedString(string: acronym, attributes: attrs)
-            .draw(in: NSRect(x: 4, y: 11, width: max(0, bounds.width - 12), height: 14))
+        cachedAttributedAcronym?.draw(in: NSRect(x: 4, y: 11, width: max(0, bounds.width - 12), height: 14))
 
         // Right & bottom hairlines.
         theme.borderGridVertical.nsColor.setFill()
@@ -637,21 +1114,109 @@ private final class TimezoneGutterHeaderView: NSView {
 /// Supports subtle `bg.hover` pill, single-click select date, and double-click drill-down to Day view.
 @MainActor
 private final class DayHeaderRowView: NSView {
-    var theme: TaktTheme = .taktDark { didSet { needsDisplay = true } }
-    var days: [Date] = [] { didSet { needsDisplay = true } }
-    var bufferedDays: [Date] = [] { didSet { needsDisplay = true } }
-    var bufferDayOffset: Int = 0 { didSet { needsDisplay = true } }
-    var panOffsetX: CGFloat = 0 { didSet { needsDisplay = true } }
-    var selectedDate: Date = Date() { didSet { needsDisplay = true } }
-    var primaryTimeZone: TimeZone = .current { didSet { needsDisplay = true } }
-    var workingLocationsByBufferedDay: [Int: TaktGridEventItem] = [:] { didSet { needsDisplay = true } }
+    var theme: TaktTheme = .taktDark {
+        didSet {
+            guard oldValue != theme else { return }
+            rebuildCachedAttributes()
+            needsDisplay = true
+        }
+    }
+    var days: [Date] = [] {
+        didSet {
+            guard oldValue != days else { return }
+            needsDisplay = true
+        }
+    }
+    var bufferedDays: [Date] = [] {
+        didSet {
+            guard oldValue != bufferedDays else { return }
+            needsDisplay = true
+        }
+    }
+    var bufferDayOffset: Int = 0 {
+        didSet {
+            guard oldValue != bufferDayOffset else { return }
+            needsDisplay = true
+        }
+    }
+    var panOffsetX: CGFloat = 0 {
+        didSet {
+            guard abs(oldValue - panOffsetX) > 0.01 else { return }
+            needsDisplay = true
+        }
+    }
+    var selectedDate: Date = Date() {
+        didSet {
+            guard oldValue != selectedDate else { return }
+            needsDisplay = true
+        }
+    }
+    var primaryTimeZone: TimeZone = .current {
+        didSet {
+            guard oldValue != primaryTimeZone else { return }
+            cachedCalendar = TimeGridRenderCache.gregorianCalendar(for: primaryTimeZone)
+            cachedWeekdayFormatter = TimeGridRenderCache.dateFormatter(format: "EEE", timeZone: primaryTimeZone)
+            needsDisplay = true
+        }
+    }
+    var workingLocationsByBufferedDay: [Int: TaktGridEventItem] = [:] {
+        didSet {
+            guard oldValue != workingLocationsByBufferedDay else { return }
+            needsDisplay = true
+        }
+    }
     var onSelectDate: ((Date) -> Void)?
     var onDrillDownDay: ((Date) -> Void)?
 
     private var hoveredBufferedIndex: Int?
+    private var didSetHandCursor = false
     private var trackingArea: NSTrackingArea?
+    nonisolated(unsafe) private var resignKeyObserver: NSObjectProtocol?
+
+    private lazy var cachedCalendar: Calendar = TimeGridRenderCache.gregorianCalendar(for: primaryTimeZone)
+    private lazy var cachedWeekdayFormatter: DateFormatter = TimeGridRenderCache.dateFormatter(
+        format: "EEE",
+        timeZone: primaryTimeZone
+    )
+    private var weekdayMutedAttrs: [NSAttributedString.Key: Any] = [:]
+    private var weekdayTodayAttrs: [NSAttributedString.Key: Any] = [:]
+    private var numberPrimaryAttrs: [NSAttributedString.Key: Any] = [:]
+    private var numberTodayAttrs: [NSAttributedString.Key: Any] = [:]
+    private var chipAttrs: [NSAttributedString.Key: Any] = [:]
+    private var hasBuiltAttributes = false
 
     override var isFlipped: Bool { true }
+
+    deinit {
+        if let observer = resignKeyObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if let observer = resignKeyObserver {
+            NotificationCenter.default.removeObserver(observer)
+            resignKeyObserver = nil
+        }
+        if newWindow == nil {
+            clearHoverAndCursor()
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        resignKeyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.clearHoverAndCursor()
+            }
+        }
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -668,6 +1233,31 @@ private final class DayHeaderRowView: NSView {
         trackingArea = area
     }
 
+    private func rebuildCachedAttributes() {
+        weekdayMutedAttrs = [
+            .font: TaktTypography.dayHeaderWeekdayNSFont,
+            .foregroundColor: theme.textMuted.nsColor
+        ]
+        weekdayTodayAttrs = [
+            .font: TaktTypography.dayHeaderWeekdayNSFont,
+            .foregroundColor: theme.textPrimary.nsColor
+        ]
+        numberPrimaryAttrs = [
+            .font: TaktTypography.dayHeaderNumberNSFont,
+            .foregroundColor: theme.textPrimary.nsColor
+        ]
+        numberTodayAttrs = [
+            .font: TaktTypography.dayHeaderNumberNSFont,
+            .foregroundColor: theme.todayText.nsColor
+        ]
+        chipAttrs = [
+            .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
+            .foregroundColor: theme.textSecondary.nsColor,
+            .paragraphStyle: TimeGridRenderCache.truncatingTailStyle
+        ]
+        hasBuiltAttributes = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         theme.bgCanvas.nsColor.setFill()
@@ -675,15 +1265,14 @@ private final class DayHeaderRowView: NSView {
 
         guard !days.isEmpty else { return }
 
-        let colWidth = bounds.width / CGFloat(days.count)
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = primaryTimeZone
-        let now = Date()
+        if !hasBuiltAttributes {
+            rebuildCachedAttributes()
+        }
 
-        let weekdayFmt = DateFormatter()
-        weekdayFmt.locale = Locale(identifier: "en_US_POSIX")
-        weekdayFmt.timeZone = primaryTimeZone
-        weekdayFmt.dateFormat = "EEE"
+        let colWidth = bounds.width / CGFloat(days.count)
+        let cal = cachedCalendar
+        let weekdayFmt = cachedWeekdayFormatter
+        let now = Date()
 
         let scale = window?.backingScaleFactor ?? 2.0
         let px = TaktMetrics.hairlineWidth(scale: scale)
@@ -711,14 +1300,8 @@ private final class DayHeaderRowView: NSView {
             let weekdayText = weekdayFmt.string(from: day)
             let dayNumText = "\(cal.component(.day, from: day))"
 
-            let weekdayAttrs: [NSAttributedString.Key: Any] = [
-                .font: TaktTypography.dayHeaderWeekdayNSFont,
-                .foregroundColor: (isToday ? theme.textPrimary : theme.textMuted).nsColor
-            ]
-            let numberAttrs: [NSAttributedString.Key: Any] = [
-                .font: TaktTypography.dayHeaderNumberNSFont,
-                .foregroundColor: (isToday ? theme.todayText : theme.textPrimary).nsColor
-            ]
+            let weekdayAttrs = isToday ? weekdayTodayAttrs : weekdayMutedAttrs
+            let numberAttrs = isToday ? numberTodayAttrs : numberPrimaryAttrs
 
             let weekdaySize = (weekdayText as NSString).size(withAttributes: weekdayAttrs)
             let numberSize = (dayNumText as NSString).size(withAttributes: numberAttrs)
@@ -729,16 +1312,20 @@ private final class DayHeaderRowView: NSView {
             let startX = x + (colWidth - totalWidth) / 2
             let rowCenterY: CGFloat = 17
 
-            NSAttributedString(string: weekdayText, attributes: weekdayAttrs)
-                .draw(at: NSPoint(x: startX, y: rowCenterY - weekdaySize.height / 2))
+            (weekdayText as NSString).draw(
+                at: NSPoint(x: startX, y: rowCenterY - weekdaySize.height / 2),
+                withAttributes: weekdayAttrs
+            )
 
             let numX = startX + weekdaySize.width + gap
             if isToday {
                 let pillRect = NSRect(x: numX, y: rowCenterY - pillHeight / 2, width: pillWidth, height: pillHeight)
                 theme.todayPill.nsColor.setFill()
                 NSBezierPath(roundedRect: pillRect, xRadius: 6, yRadius: 6).fill()
-                NSAttributedString(string: dayNumText, attributes: numberAttrs)
-                    .draw(at: NSPoint(x: pillRect.midX - numberSize.width / 2, y: pillRect.midY - numberSize.height / 2))
+                (dayNumText as NSString).draw(
+                    at: NSPoint(x: pillRect.midX - numberSize.width / 2, y: pillRect.midY - numberSize.height / 2),
+                    withAttributes: numberAttrs
+                )
             } else {
                 if isSelected {
                     let ringRect = NSRect(
@@ -752,8 +1339,10 @@ private final class DayHeaderRowView: NSView {
                     ring.lineWidth = px
                     ring.stroke()
                 }
-                NSAttributedString(string: dayNumText, attributes: numberAttrs)
-                    .draw(at: NSPoint(x: numX, y: rowCenterY - numberSize.height / 2))
+                (dayNumText as NSString).draw(
+                    at: NSPoint(x: numX, y: rowCenterY - numberSize.height / 2),
+                    withAttributes: numberAttrs
+                )
             }
 
             // Working Location slim 18 pt pill in Day Column Header.
@@ -764,32 +1353,28 @@ private final class DayHeaderRowView: NSView {
                 NSBezierPath(roundedRect: chipRect, xRadius: 4, yRadius: 4).fill()
 
                 let glyphSize: CGFloat = 10
-                if let symbol = NSImage(systemSymbolName: workingLoc.workingLocationSymbolName, accessibilityDescription: nil)?
-                    .withSymbolConfiguration(.init(pointSize: glyphSize, weight: .medium)) {
-                    let glyphColor = theme.textSecondary.nsColor
-                    let tinted = NSImage(size: NSSize(width: glyphSize, height: glyphSize), flipped: false) { rect in
-                        symbol.draw(in: rect)
-                        glyphColor.set()
-                        rect.fill(using: .sourceAtop)
-                        return true
-                    }
-                    tinted.draw(in: NSRect(x: chipRect.minX + 5, y: chipRect.midY - glyphSize / 2, width: glyphSize, height: glyphSize))
+                if let tinted = TimeGridRenderCache.tintedSymbol(
+                    name: workingLoc.workingLocationSymbolName,
+                    pointSize: glyphSize,
+                    color: theme.textSecondary.nsColor
+                ) {
+                    tinted.draw(
+                        in: NSRect(
+                            x: chipRect.minX + 5,
+                            y: chipRect.midY - glyphSize / 2,
+                            width: glyphSize,
+                            height: glyphSize
+                        )
+                    )
                 }
 
-                let chipStyle = NSMutableParagraphStyle()
-                chipStyle.lineBreakMode = .byTruncatingTail
-                let chipAttrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
-                    .foregroundColor: theme.textSecondary.nsColor,
-                    .paragraphStyle: chipStyle
-                ]
                 let labelRect = NSRect(
                     x: chipRect.minX + 19,
                     y: chipRect.minY + 2.5,
                     width: max(0, chipRect.width - 24),
                     height: 14
                 )
-                NSAttributedString(string: workingLoc.title, attributes: chipAttrs).draw(in: labelRect)
+                (workingLoc.title as NSString).draw(in: labelRect, withAttributes: chipAttrs)
             }
 
             // Vertical column separator.
@@ -814,15 +1399,25 @@ private final class DayHeaderRowView: NSView {
         }
         if hit != nil {
             NSCursor.pointingHand.set()
-        } else {
+            didSetHandCursor = true
+        } else if didSetHandCursor {
             NSCursor.arrow.set()
+            didSetHandCursor = false
         }
     }
 
     override func mouseExited(with event: NSEvent) {
+        clearHoverAndCursor()
+    }
+
+    private func clearHoverAndCursor() {
         if hoveredBufferedIndex != nil {
             hoveredBufferedIndex = nil
             needsDisplay = true
+        }
+        if didSetHandCursor {
+            NSCursor.arrow.set()
+            didSetHandCursor = false
         }
     }
 

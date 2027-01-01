@@ -1,10 +1,10 @@
 import AppKit
 import CalendarCore
 
-/// 60Hz battery-friendly AppKit canvas for the `1–9` Day Time Grid (`VISUAL_SPEC.md` §7.1 & §8).
+/// 60/120Hz battery-friendly AppKit canvas for the `1–9` Day Time Grid (`VISUAL_SPEC.md` §7.1 & §8).
 /// Uses `TaktTheme` + `TaktMetrics` + `TaktTypography`, supports hybrid 2-event stagger overlaps,
 /// Google special event types (`focusTime`, `outOfOffice`), continuous 1:1 horizontal pan offsets,
-/// drag-to-create/move/resize, current-time indicator, and native `NSMenu` context menus.
+/// drag-to-create/move/resize, DST-safe day durations, current-time indicator, and native `NSMenu` context menus.
 @MainActor
 public final class TimeGridCanvasView: NSView {
     private enum InteractionState {
@@ -25,29 +25,55 @@ public final class TimeGridCanvasView: NSView {
         case selectingAvailability(dayIndex: Int, anchorMinute: Int, currentMinute: Int)
     }
 
+    private struct LayoutKey: Equatable {
+        let days: [Date]
+        let taktEvents: [TaktGridEventItem]
+        let hourHeight: CGFloat
+        let primaryTimeZone: TimeZone
+        let bufferDayCount: Int
+        let width: CGFloat
+    }
+
     public var theme: TaktTheme = .taktDark {
         didSet {
+            guard oldValue != theme else { return }
             layer?.backgroundColor = theme.bgCanvas.cgColor
             updateCurrentTimeLayer()
             needsDisplay = true
         }
     }
     public var days: [Date] = [] {
-        didSet { recomputeLayout() }
+        didSet {
+            guard oldValue != days else { return }
+            updateCanvasDuration()
+            if !isBatchUpdating {
+                recomputeLayout()
+            }
+        }
     }
     public var bufferDayCount: Int = 2 {
-        didSet { recomputeLayout() }
+        didSet {
+            guard oldValue != bufferDayCount else { return }
+            if !isBatchUpdating {
+                recomputeLayout()
+            }
+        }
     }
     public var panOffsetX: CGFloat = 0 {
         didSet {
-            if abs(oldValue - panOffsetX) > 0.1 {
+            if abs(oldValue - panOffsetX) > 0.01 {
                 updateCurrentTimeLayer()
                 needsDisplay = true
             }
         }
     }
     public var taktEvents: [TaktGridEventItem] = [] {
-        didSet { recomputeLayout() }
+        didSet {
+            guard oldValue != taktEvents else { return }
+            if !isBatchUpdating {
+                recomputeLayout()
+            }
+        }
     }
     /// Legacy compatibility setter forwarding into `taktEvents`.
     public var events: [TimeGridEvent] = [] {
@@ -56,7 +82,10 @@ public final class TimeGridCanvasView: NSView {
         }
     }
     public var selectedEventID: String? {
-        didSet { needsDisplay = true }
+        didSet {
+            guard oldValue != selectedEventID else { return }
+            needsDisplay = true
+        }
     }
     /// Transient unsaved draft rendered on the grid while the user finishes editing it
     /// in the Inspector or floating popover after drag-to-create.
@@ -69,22 +98,44 @@ public final class TimeGridCanvasView: NSView {
     }
     public var hourHeight: CGFloat = GridDensity.default.hourHeight {
         didSet {
+            guard oldValue != hourHeight else { return }
             invalidateIntrinsicContentSize()
-            recomputeLayout()
+            if !isBatchUpdating {
+                recomputeLayout()
+            }
         }
     }
     public var primaryTimeZone: TimeZone = .current {
-        didSet { recomputeLayout() }
+        didSet {
+            guard oldValue != primaryTimeZone else { return }
+            cachedCalendar = TimeGridRenderCache.gregorianCalendar(for: primaryTimeZone)
+            updateCanvasDuration()
+            if !isBatchUpdating {
+                recomputeLayout()
+            }
+        }
     }
     public var workingHoursStart: Int = 9 {
-        didSet { needsDisplay = true }
+        didSet {
+            guard oldValue != workingHoursStart else { return }
+            needsDisplay = true
+        }
     }
     public var workingHoursEnd: Int = 18 {
-        didSet { needsDisplay = true }
+        didSet {
+            guard oldValue != workingHoursEnd else { return }
+            needsDisplay = true
+        }
     }
     public var isAvailabilityMode: Bool = false
     public var use24HourTime: Bool = false {
-        didSet { needsDisplay = true }
+        didSet {
+            guard oldValue != use24HourTime else { return }
+            if !isBatchUpdating {
+                rebuildTooltips()
+            }
+            needsDisplay = true
+        }
     }
     public var availableCalendars: [CalendarSource] = []
     public var menuHandlers = TaktEventContextMenuHandlers()
@@ -95,11 +146,43 @@ public final class TimeGridCanvasView: NSView {
 
     /// Buffered day list covering `(-bufferDayCount)...(days.count - 1 + bufferDayCount)`.
     private var renderDays: [Date] = []
+    private var renderDayDurationsMinutes: [Int] = []
     private var placedByRenderDay: [[TaktPlacedTimedEvent]] = []
+    private var cachedSortedPlaced: [TaktPlacedTimedEvent] = []
     private var interaction: InteractionState = .idle
-    private var hoveredEventID: String?
+    internal private(set) var hoveredEventID: String?
+    internal private(set) var layoutRecomputeCount: Int = 0
+    internal private(set) var canvasHours: CGFloat = 24
     private var trackingArea: NSTrackingArea?
     private var tooltipTags: [NSView.ToolTipTag] = []
+    private var lastLayoutKey: LayoutKey?
+    private var isBatchUpdating = false
+    private var didSetNonArrowCursor = false
+    nonisolated(unsafe) private var resignKeyObserver: NSObjectProtocol?
+
+    private lazy var cachedCalendar: Calendar = TimeGridRenderCache.gregorianCalendar(for: primaryTimeZone)
+    private lazy var titleAttrs: [NSAttributedString.Key: Any] = [
+        .font: TaktTypography.eventTitleNSFont,
+        .paragraphStyle: TimeGridRenderCache.truncatingTailStyle
+    ]
+    private lazy var compactTitleAttrs: [NSAttributedString.Key: Any] = [
+        .font: TaktTypography.eventCompactTitleNSFont,
+        .paragraphStyle: TimeGridRenderCache.truncatingTailStyle
+    ]
+    private lazy var timeAttrs: [NSAttributedString.Key: Any] = [
+        .font: TaktTypography.eventTimeNSFont,
+        .paragraphStyle: TimeGridRenderCache.truncatingTailStyle
+    ]
+    private lazy var inlineTimeAttrs: [NSAttributedString.Key: Any] = [
+        .font: TaktTypography.eventTimeNSFont
+    ]
+    private lazy var selectedShadow: NSShadow = {
+        let shadow = NSShadow()
+        shadow.shadowOffset = NSSize(width: 0, height: -2)
+        shadow.shadowBlurRadius = 8
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.28)
+        return shadow
+    }()
 
     private let dragPreviewLayer = CALayer()
     private let dragLabelLayer = CATextLayer()
@@ -107,6 +190,21 @@ public final class TimeGridCanvasView: NSView {
     private let currentTimeLayer = CALayer()
     private let currentTimeDotLayer = CALayer()
     private var nonTodayNowLayers: [CALayer] = []
+
+    internal var contentHeight: CGFloat {
+        canvasHours * hourHeight
+    }
+
+    internal var totalHours: Int {
+        max(1, Int(ceil(canvasHours)))
+    }
+
+    internal var isInteracting: Bool {
+        if case .idle = interaction {
+            return false
+        }
+        return true
+    }
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -118,12 +216,97 @@ public final class TimeGridCanvasView: NSView {
         setupLayers()
     }
 
+    deinit {
+        if let observer = resignKeyObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
     public override var isFlipped: Bool { true }
     public override var acceptsFirstResponder: Bool { true }
 
     public override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric, height: hourHeight * 24)
+        NSSize(width: NSView.noIntrinsicMetric, height: contentHeight)
     }
+
+    // MARK: - Pure DST & Drag Clamping Helpers
+
+    /// Returns the tallest visible day duration in hours (e.g. `23` on single-day spring-forward,
+    /// `24` normally, `25` when any visible day is a fall-back DST transition).
+    internal static func canvasDurationHours(for days: [Date], calendar: Calendar) -> CGFloat {
+        guard !days.isEmpty else { return 24 }
+        var maxMinutes = 0
+        for dayStart in days {
+            let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart.addingTimeInterval(86_400)
+            let minutes = max(60, Int(round(dayEnd.timeIntervalSince(dayStart) / 60.0)))
+            if minutes > maxMinutes {
+                maxMinutes = minutes
+            }
+        }
+        return CGFloat(maxMinutes) / 60.0
+    }
+
+    internal static func clampedCreateRange(
+        anchorMinute: Int,
+        currentMinute: Int,
+        snapMinutes: Int,
+        dayDurationMinutes: Int
+    ) -> (start: Int, end: Int) {
+        let minStep = max(1, snapMinutes)
+        let maxMinute = max(minStep, dayDurationMinutes)
+        var startMin = max(0, min(maxMinute, min(anchorMinute, currentMinute)))
+        var endMin = max(startMin + minStep, min(maxMinute, max(anchorMinute, currentMinute)))
+        if endMin > maxMinute {
+            endMin = maxMinute
+            startMin = max(0, endMin - minStep)
+        }
+        if startMin >= endMin {
+            startMin = max(0, endMin - minStep)
+        }
+        return (startMin, endMin)
+    }
+
+    internal static func clampedMoveStartMinute(
+        pointerY: CGFloat,
+        grabOffsetMinutes: Int,
+        durationMinutes: Int,
+        hourHeight: CGFloat,
+        dayDurationMinutes: Int,
+        snap: SnapGranularity
+    ) -> Int {
+        let safeHourHeight = max(1, hourHeight)
+        let safeDuration = max(0, durationMinutes)
+        let clampedGrab = max(0, min(safeDuration, grabOffsetMinutes))
+        let maxStart = max(0, dayDurationMinutes - safeDuration)
+        let adjustedY = pointerY - (CGFloat(clampedGrab) / 60.0) * safeHourHeight
+        let rawMinutes = (Double(adjustedY) / Double(safeHourHeight)) * 60.0
+        let step = Double(snap.rawValue)
+        let snapped = Int(round(rawMinutes / step)) * snap.rawValue
+        return max(0, min(maxStart, snapped))
+    }
+
+    internal static func clampedResizeTopMinute(
+        candidateMinute: Int,
+        fixedEndMinute: Int,
+        snapMinutes: Int
+    ) -> Int {
+        let minStep = max(1, snapMinutes)
+        let maxStart = max(0, fixedEndMinute - minStep)
+        return max(0, min(maxStart, candidateMinute))
+    }
+
+    internal static func clampedResizeBottomMinute(
+        candidateMinute: Int,
+        fixedStartMinute: Int,
+        snapMinutes: Int,
+        dayDurationMinutes: Int
+    ) -> Int {
+        let minStep = max(1, snapMinutes)
+        let minEnd = min(dayDurationMinutes, fixedStartMinute + minStep)
+        return max(minEnd, min(dayDurationMinutes, candidateMinute))
+    }
+
+    // MARK: - Setup & Lifecycle
 
     private func setupLayers() {
         wantsLayer = true
@@ -153,10 +336,41 @@ public final class TimeGridCanvasView: NSView {
         layer?.addSublayer(currentTimeDotLayer)
     }
 
+    public override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if let observer = resignKeyObserver {
+            NotificationCenter.default.removeObserver(observer)
+            resignKeyObserver = nil
+        }
+        if newWindow == nil {
+            cancelActiveInteraction(clearHover: true)
+        }
+    }
+
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         dragLabelLayer.contentsScale = window?.backingScaleFactor ?? 2.0
         updateCurrentTimeLayer()
+
+        if let window {
+            resignKeyObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignKeyNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    _ = self?.cancelActiveInteraction(clearHover: true)
+                }
+            }
+        }
+    }
+
+    public override func resignFirstResponder() -> Bool {
+        let result = super.resignFirstResponder()
+        if result {
+            cancelActiveInteraction(clearHover: false)
+        }
+        return result
     }
 
     public override func setFrameSize(_ newSize: NSSize) {
@@ -184,10 +398,66 @@ public final class TimeGridCanvasView: NSView {
         trackingArea = area
     }
 
-    private var primaryCalendar: Calendar {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = primaryTimeZone
-        return cal
+    // MARK: - Batched Update & Layout Idempotency
+
+    internal func applyBatch(
+        theme: TaktTheme,
+        primaryTimeZone: TimeZone,
+        bufferDayCount: Int,
+        panOffsetX: CGFloat,
+        hourHeight: CGFloat,
+        workingHoursStart: Int,
+        workingHoursEnd: Int,
+        days: [Date],
+        taktEvents: [TaktGridEventItem],
+        selectedEventID: String?,
+        draftEvent: TaktGridEventItem?,
+        isAvailabilityMode: Bool,
+        use24HourTime: Bool,
+        availableCalendars: [CalendarSource],
+        menuHandlers: TaktEventContextMenuHandlers,
+        callbacks: TimeGridCallbacks
+    ) {
+        let use24Changed = self.use24HourTime != use24HourTime
+        isBatchUpdating = true
+        self.theme = theme
+        self.primaryTimeZone = primaryTimeZone
+        self.bufferDayCount = bufferDayCount
+        self.panOffsetX = panOffsetX
+        self.hourHeight = hourHeight
+        self.workingHoursStart = workingHoursStart
+        self.workingHoursEnd = workingHoursEnd
+        self.days = days
+        self.taktEvents = taktEvents
+        self.selectedEventID = selectedEventID
+        self.draftEvent = draftEvent
+        self.isAvailabilityMode = isAvailabilityMode
+        self.use24HourTime = use24HourTime
+        self.availableCalendars = availableCalendars
+        self.menuHandlers = menuHandlers
+        self.callbacks = callbacks
+        isBatchUpdating = false
+
+        let didRecompute = recomputeLayout()
+        if !didRecompute && use24Changed {
+            rebuildTooltips()
+        }
+    }
+
+    internal func applyLocalDayShift(days nextDays: [Date]) {
+        isBatchUpdating = true
+        days = nextDays
+        panOffsetX = 0
+        isBatchUpdating = false
+        recomputeLayout()
+    }
+
+    private func updateCanvasDuration() {
+        let nextHours = Self.canvasDurationHours(for: days, calendar: cachedCalendar)
+        if abs(nextHours - canvasHours) > 0.001 {
+            canvasHours = nextHours
+            invalidateIntrinsicContentSize()
+        }
     }
 
     private var columnWidth: CGFloat {
@@ -197,34 +467,60 @@ public final class TimeGridCanvasView: NSView {
     private var currentGeometry: TimeGridGeometry {
         TimeGridGeometry(
             days: days,
-            calendar: primaryCalendar,
+            calendar: cachedCalendar,
             dayColumnWidth: columnWidth,
             hourHeight: hourHeight
         )
     }
 
-    private func recomputeLayout() {
+    @discardableResult
+    internal func recomputeLayout(force: Bool = false) -> Bool {
+        let key = LayoutKey(
+            days: days,
+            taktEvents: taktEvents,
+            hourHeight: hourHeight,
+            primaryTimeZone: primaryTimeZone,
+            bufferDayCount: bufferDayCount,
+            width: (bounds.width * 2.0).rounded() / 2.0
+        )
+        if !force && key == lastLayoutKey {
+            return false
+        }
+        lastLayoutKey = key
+        layoutRecomputeCount += 1
+
         guard !days.isEmpty, bounds.width > 0 else {
             renderDays = []
+            renderDayDurationsMinutes = []
             placedByRenderDay = []
+            cachedSortedPlaced = []
             clearTooltips()
+            updateCurrentTimeLayer()
             needsDisplay = true
-            return
+            return true
         }
 
-        let cal = primaryCalendar
+        let cal = cachedCalendar
         let colWidth = columnWidth
         let firstDay = days[0]
 
         var buffered: [Date] = []
+        var durations: [Int] = []
         buffered.reserveCapacity(days.count + bufferDayCount * 2)
+        durations.reserveCapacity(days.count + bufferDayCount * 2)
+
         for offset in (-bufferDayCount)..<(days.count + bufferDayCount) {
-            let day = cal.date(byAdding: .day, value: offset, to: firstDay) ?? firstDay.addingTimeInterval(Double(offset) * 86_400)
+            let day = cal.date(byAdding: .day, value: offset, to: firstDay)
+                ?? firstDay.addingTimeInterval(Double(offset) * 86_400)
+            let dayEnd = cal.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86_400)
             buffered.append(day)
+            durations.append(max(60, Int(round(dayEnd.timeIntervalSince(day) / 60.0))))
         }
         renderDays = buffered
+        renderDayDurationsMinutes = durations
 
         var newPlaced: [[TaktPlacedTimedEvent]] = []
+        var allPlaced: [TaktPlacedTimedEvent] = []
         newPlaced.reserveCapacity(buffered.count)
 
         for (renderIdx, dayStart) in buffered.enumerated() {
@@ -241,13 +537,20 @@ public final class TimeGridCanvasView: NSView {
                 hourHeight: hourHeight
             )
             newPlaced.append(dayPlaced)
+            allPlaced.append(contentsOf: dayPlaced)
         }
 
         placedByRenderDay = newPlaced
+        cachedSortedPlaced = allPlaced.sorted { lhs, rhs in
+            if lhs.zIndex != rhs.zIndex { return lhs.zIndex < rhs.zIndex }
+            return lhs.startMinute < rhs.startMinute
+        }
+
         updateCurrentTimeLayer()
         rebuildTooltips()
         updateAccessibilityChildren()
         needsDisplay = true
+        return true
     }
 
     // MARK: - Current-Time Overlay
@@ -260,7 +563,7 @@ public final class TimeGridCanvasView: NSView {
             return
         }
 
-        let cal = primaryCalendar
+        let cal = cachedCalendar
         let colWidth = columnWidth
         let now = currentDate
 
@@ -292,16 +595,21 @@ public final class TimeGridCanvasView: NSView {
             currentTimeLayer.isHidden = false
             currentTimeDotLayer.isHidden = false
             currentTimeLayer.frame = CGRect(x: todayX, y: y - 0.75, width: colWidth, height: 1.5)
-            currentTimeDotLayer.frame = CGRect(x: todayX - dotSize / 2, y: y - dotSize / 2, width: dotSize, height: dotSize)
+            currentTimeDotLayer.frame = CGRect(
+                x: todayX - dotSize / 2,
+                y: y - dotSize / 2,
+                width: dotSize,
+                height: dotSize
+            )
 
-            // Non-today columns get a faint 1 px hairline at 0.22 opacity.
+            // Non-today columns get a faint 1 px hairline at 0.22 opacity, clamped to canvas bounds.
             ensureNonTodayNowLayers(count: 2)
-            let leftWidth = max(0, todayX)
+            let leftWidth = max(0, min(bounds.width, todayX))
             nonTodayNowLayers[0].isHidden = leftWidth <= 0
             nonTodayNowLayers[0].backgroundColor = theme.nowLine.withOpacity(0.22).cgColor
             nonTodayNowLayers[0].frame = CGRect(x: 0, y: y - px / 2, width: leftWidth, height: px)
 
-            let rightX = todayX + colWidth
+            let rightX = max(0, todayX + colWidth)
             let rightWidth = max(0, bounds.width - rightX)
             nonTodayNowLayers[1].isHidden = rightWidth <= 0
             nonTodayNowLayers[1].backgroundColor = theme.nowLine.withOpacity(0.22).cgColor
@@ -323,7 +631,7 @@ public final class TimeGridCanvasView: NSView {
         }
     }
 
-    // MARK: - Drawing (60Hz On-Demand)
+    // MARK: - Drawing (60/120Hz On-Demand)
 
     public override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
@@ -334,11 +642,12 @@ public final class TimeGridCanvasView: NSView {
         let scale = window?.backingScaleFactor ?? 2.0
         let px = TaktMetrics.hairlineWidth(scale: scale)
         let colWidth = columnWidth
-        let cal = primaryCalendar
+        let cal = cachedCalendar
         let now = currentDate
         let offHoursColor = theme.bgOffHours.nsColor
+        let drawHours = totalHours
 
-        // 1. Working hours & weekend shading (`bg.offHours`, no text labels).
+        // 1. Working hours, weekend, and DST out-of-day tail shading (`bg.offHours`, no text labels).
         let clampedWorkStart = max(0, min(24, workingHoursStart))
         let clampedWorkEnd = max(clampedWorkStart, min(24, workingHoursEnd))
 
@@ -348,25 +657,33 @@ public final class TimeGridCanvasView: NSView {
             let colRect = NSRect(x: x, y: 0, width: colWidth, height: bounds.height)
             guard colRect.intersects(dirtyRect) else { continue }
 
+            let dayDurationHours: CGFloat
+            if renderDayDurationsMinutes.indices.contains(renderIdx) {
+                dayDurationHours = CGFloat(renderDayDurationsMinutes[renderIdx]) / 60.0
+            } else {
+                dayDurationHours = 24
+            }
+            let dayBottomY = dayDurationHours * hourHeight
+
             offHoursColor.setFill()
-            if TaktGridFormatting.isWeekend(dayStart, calendar: cal) {
+            if TimeGridRenderCache.isWeekend(dayStart, calendar: cal) {
                 colRect.intersection(dirtyRect).fill()
             } else {
                 if clampedWorkStart > 0 {
-                    let topH = CGFloat(clampedWorkStart) * hourHeight
+                    let topH = min(dayBottomY, CGFloat(clampedWorkStart) * hourHeight)
                     NSRect(x: x, y: 0, width: colWidth, height: topH).intersection(dirtyRect).fill()
                 }
-                if clampedWorkEnd < 24 {
-                    let bottomY = CGFloat(clampedWorkEnd) * hourHeight
-                    NSRect(x: x, y: bottomY, width: colWidth, height: max(0, bounds.height - bottomY))
+                let workEndY = min(dayBottomY, CGFloat(clampedWorkEnd) * hourHeight)
+                if workEndY < bounds.height {
+                    NSRect(x: x, y: workEndY, width: colWidth, height: max(0, bounds.height - workEndY))
                         .intersection(dirtyRect)
                         .fill()
                 }
             }
         }
 
-        // 2. Hour & half-hour hairlines.
-        for hour in 0..<24 {
+        // 2. Hour & half-hour hairlines (DST-aware up to `totalHours`).
+        for hour in 0..<drawHours {
             let y = floor(CGFloat(hour) * hourHeight * scale) / scale
             if y >= dirtyRect.minY - 2 && y <= dirtyRect.maxY + 2 {
                 theme.borderGridHour.nsColor.setFill()
@@ -390,21 +707,28 @@ public final class TimeGridCanvasView: NSView {
             }
         }
 
-        // 4. Event cards.
-        let style = NSMutableParagraphStyle()
-        style.lineBreakMode = .byTruncatingTail
-
+        // 4. Event cards with reused cached attribute dictionaries to avoid per-frame heap churn.
         for dayEvents in placedByRenderDay {
             for placed in dayEvents {
                 let drawRect = placed.frame.offsetBy(dx: -panOffsetX, dy: 0)
                 guard drawRect.insetBy(dx: -6, dy: -6).intersects(dirtyRect) else { continue }
-                drawEventCard(placed: placed, rect: drawRect, now: now, px: px, style: style)
+                drawEventCard(
+                    placed: placed,
+                    rect: drawRect,
+                    now: now,
+                    px: px
+                )
             }
         }
 
         // 5. Active unsaved draft preview (kept visible after mouse-up until saved or cancelled).
         if let draft = draftEvent, !draft.isAllDay {
-            drawDraftPreview(draft, dirtyRect: dirtyRect, cal: cal, colWidth: colWidth, style: style)
+            drawDraftPreview(
+                draft,
+                dirtyRect: dirtyRect,
+                cal: cal,
+                colWidth: colWidth
+            )
         }
     }
 
@@ -412,20 +736,34 @@ public final class TimeGridCanvasView: NSView {
         _ draft: TaktGridEventItem,
         dirtyRect: NSRect,
         cal: Calendar,
-        colWidth: CGFloat,
-        style: NSParagraphStyle
+        colWidth: CGFloat
     ) {
         let tokens = theme.eventCardTokens(forBaseColor: draft.color)
+        titleAttrs[.foregroundColor] = tokens.textTitle.nsColor
+        titleAttrs[.strikethroughStyle] = 0
+        timeAttrs[.foregroundColor] = tokens.textMeta.nsColor
+
         for (renderIdx, dayStart) in renderDays.enumerated() {
             let dayEnd = cal.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart.addingTimeInterval(86_400)
             let clampedStart = max(draft.startDate, dayStart)
             let clampedEnd = min(draft.endDate, dayEnd)
-            guard clampedStart < dayEnd, clampedEnd > clampedStart || draft.endDate <= draft.startDate else { continue }
+            if draft.endDate > draft.startDate {
+                guard clampedEnd > clampedStart else { continue }
+            } else {
+                guard draft.startDate >= dayStart && draft.startDate < dayEnd else { continue }
+            }
+
+            let dayDurationMin: CGFloat
+            if renderDayDurationsMinutes.indices.contains(renderIdx) {
+                dayDurationMin = CGFloat(renderDayDurationsMinutes[renderIdx])
+            } else {
+                dayDurationMin = max(60, CGFloat(dayEnd.timeIntervalSince(dayStart) / 60.0))
+            }
 
             let visibleIdx = renderIdx - bufferDayCount
             let startMin = max(0, CGFloat(clampedStart.timeIntervalSince(dayStart) / 60.0))
             let rawEndMin = max(startMin + 15, CGFloat(clampedEnd.timeIntervalSince(dayStart) / 60.0))
-            let endMin = min(1440, rawEndMin)
+            let endMin = min(dayDurationMin, rawEndMin)
 
             let x = CGFloat(visibleIdx) * colWidth - panOffsetX + TaktMetrics.eventHorizontalInset
             let width = max(12, colWidth - TaktMetrics.eventHorizontalInset * 2)
@@ -460,28 +798,22 @@ public final class TimeGridCanvasView: NSView {
             let displayTitle = draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? "New Event"
                 : draft.title
-            let titleAttrs: [NSAttributedString.Key: Any] = [
-                .font: TaktTypography.eventTitleNSFont,
-                .foregroundColor: tokens.textTitle.nsColor,
-                .paragraphStyle: style
-            ]
-            NSAttributedString(string: displayTitle, attributes: titleAttrs)
-                .draw(in: NSRect(x: contentX, y: rect.minY + 4, width: availableWidth, height: 15))
+            (displayTitle as NSString).draw(
+                in: NSRect(x: contentX, y: rect.minY + 4, width: availableWidth, height: 15),
+                withAttributes: titleAttrs
+            )
 
             if rect.height >= 34 {
-                let timeStr = TaktGridFormatting.timeRange(
+                let timeStr = TimeGridRenderCache.timeRange(
                     start: draft.startDate,
                     end: draft.endDate,
                     use24HourTime: use24HourTime,
                     timeZone: primaryTimeZone
                 )
-                let timeAttrs: [NSAttributedString.Key: Any] = [
-                    .font: TaktTypography.eventTimeNSFont,
-                    .foregroundColor: tokens.textMeta.nsColor,
-                    .paragraphStyle: style
-                ]
-                NSAttributedString(string: timeStr, attributes: timeAttrs)
-                    .draw(in: NSRect(x: contentX, y: rect.minY + 20, width: availableWidth, height: 13))
+                (timeStr as NSString).draw(
+                    in: NSRect(x: contentX, y: rect.minY + 20, width: availableWidth, height: 13),
+                    withAttributes: timeAttrs
+                )
             }
         }
     }
@@ -490,8 +822,7 @@ public final class TimeGridCanvasView: NSView {
         placed: TaktPlacedTimedEvent,
         rect: NSRect,
         now: Date,
-        px: CGFloat,
-        style: NSParagraphStyle
+        px: CGFloat
     ) {
         let event = placed.event
         let tokens = theme.eventCardTokens(forBaseColor: event.color)
@@ -522,11 +853,7 @@ public final class TimeGridCanvasView: NSView {
         // Selection shadow (`0 2px 8px rgba(0,0,0,0.28)`).
         if isSelected && !event.isDeclined {
             NSGraphicsContext.saveGraphicsState()
-            let shadow = NSShadow()
-            shadow.shadowOffset = NSSize(width: 0, height: -2)
-            shadow.shadowBlurRadius = 8
-            shadow.shadowColor = NSColor.black.withAlphaComponent(0.28)
-            shadow.set()
+            selectedShadow.set()
             tokens.fillSelected.nsColor.withAlphaComponent(alpha).setFill()
             cardPath.fill()
             NSGraphicsContext.restoreGraphicsState()
@@ -626,42 +953,36 @@ public final class TimeGridCanvasView: NSView {
             let glyphSize: CGFloat = 10.5
             if availableWidth >= glyphSize + 4 {
                 let glyphY = presentation.isCompact ? rect.midY - glyphSize / 2 : rect.minY + 6
-                drawTintedSymbol(
-                    name: symbolName,
-                    pointSize: glyphSize,
-                    color: metaColor,
-                    in: NSRect(x: contentX, y: glyphY, width: glyphSize, height: glyphSize)
-                )
+                if let tinted = TimeGridRenderCache.tintedSymbol(name: symbolName, pointSize: glyphSize, color: metaColor) {
+                    tinted.draw(in: NSRect(x: contentX, y: glyphY, width: glyphSize, height: glyphSize))
+                }
                 contentX += glyphSize + 4
                 availableWidth = max(0, rect.maxX - rightPadding - contentX)
             }
         }
 
+        let strikeRaw = presentation.useStrikethrough ? NSUnderlineStyle.single.rawValue : 0
+
         if presentation.isCompact {
             // Strictly single-line `Title` + `10.5 pt` start time; zero trailing icons.
-            let startText = TaktGridFormatting.compactStartTime(
+            let startText = TimeGridRenderCache.compactStartTime(
                 date: event.startDate,
                 use24HourTime: use24HourTime,
                 timeZone: primaryTimeZone
             )
-            let timeAttrs: [NSAttributedString.Key: Any] = [
-                .font: TaktTypography.eventTimeNSFont,
-                .foregroundColor: metaColor
-            ]
-            let timeSize = (startText as NSString).size(withAttributes: timeAttrs)
+            inlineTimeAttrs[.foregroundColor] = metaColor
+            let timeSize = (startText as NSString).size(withAttributes: inlineTimeAttrs)
             let showInlineTime = availableWidth >= timeSize.width + 36
             let titleWidth = showInlineTime ? max(0, availableWidth - timeSize.width - 5) : availableWidth
 
-            let titleAttrs: [NSAttributedString.Key: Any] = [
-                .font: TaktTypography.eventCompactTitleNSFont,
-                .foregroundColor: titleColor,
-                .paragraphStyle: style,
-                .strikethroughStyle: presentation.useStrikethrough ? NSUnderlineStyle.single.rawValue : 0
-            ]
+            compactTitleAttrs[.foregroundColor] = titleColor
+            compactTitleAttrs[.strikethroughStyle] = strikeRaw
             let titleHeight: CGFloat = 14
             let textY = rect.midY - titleHeight / 2
-            NSAttributedString(string: event.title, attributes: titleAttrs)
-                .draw(in: NSRect(x: contentX, y: textY, width: titleWidth, height: titleHeight))
+            (event.title as NSString).draw(
+                in: NSRect(x: contentX, y: textY, width: titleWidth, height: titleHeight),
+                withAttributes: compactTitleAttrs
+            )
 
             if showInlineTime {
                 let timeRect = NSRect(
@@ -670,57 +991,54 @@ public final class TimeGridCanvasView: NSView {
                     width: timeSize.width,
                     height: timeSize.height
                 )
-                NSAttributedString(string: startText, attributes: timeAttrs).draw(in: timeRect)
+                (startText as NSString).draw(in: timeRect, withAttributes: inlineTimeAttrs)
             }
         } else {
             // Standard card (`>= 45 min` or `31...44 min` without badges).
-            var trailingWidth: CGFloat = 0
-            var badges: [String] = []
-            if presentation.showPrivateBadge { badges.append("lock.fill") }
-            if presentation.showVideoBadge { badges.append("video.fill") }
+            var badgeCount = 0
+            if presentation.showPrivateBadge { badgeCount += 1 }
+            if presentation.showVideoBadge { badgeCount += 1 }
 
             let badgeSize: CGFloat = 10
             let badgeGap: CGFloat = 3
-            if !badges.isEmpty {
-                trailingWidth = CGFloat(badges.count) * badgeSize + CGFloat(badges.count - 1) * badgeGap + 4
-            }
+            let trailingWidth = badgeCount > 0
+                ? CGFloat(badgeCount) * badgeSize + CGFloat(badgeCount - 1) * badgeGap + 4
+                : 0
 
             let titleWidth = max(0, availableWidth - trailingWidth)
-            let titleAttrs: [NSAttributedString.Key: Any] = [
-                .font: TaktTypography.eventTitleNSFont,
-                .foregroundColor: titleColor,
-                .paragraphStyle: style,
-                .strikethroughStyle: presentation.useStrikethrough ? NSUnderlineStyle.single.rawValue : 0
-            ]
-            let titleRect = NSRect(x: contentX, y: rect.minY + 5, width: titleWidth, height: 15)
-            NSAttributedString(string: event.title, attributes: titleAttrs).draw(in: titleRect)
+            titleAttrs[.foregroundColor] = titleColor
+            titleAttrs[.strikethroughStyle] = strikeRaw
+            (event.title as NSString).draw(
+                in: NSRect(x: contentX, y: rect.minY + 5, width: titleWidth, height: 15),
+                withAttributes: titleAttrs
+            )
 
             // Trailing micro-badges (`video.fill`, `lock.fill`).
             var badgeX = rect.maxX - rightPadding - badgeSize
-            for symbol in badges {
-                drawTintedSymbol(
-                    name: symbol,
-                    pointSize: badgeSize,
-                    color: metaColor,
-                    in: NSRect(x: badgeX, y: rect.minY + 7, width: badgeSize, height: badgeSize)
-                )
+            if presentation.showPrivateBadge {
+                if let tinted = TimeGridRenderCache.tintedSymbol(name: "lock.fill", pointSize: badgeSize, color: metaColor) {
+                    tinted.draw(in: NSRect(x: badgeX, y: rect.minY + 7, width: badgeSize, height: badgeSize))
+                }
                 badgeX -= badgeSize + badgeGap
+            }
+            if presentation.showVideoBadge {
+                if let tinted = TimeGridRenderCache.tintedSymbol(name: "video.fill", pointSize: badgeSize, color: metaColor) {
+                    tinted.draw(in: NSRect(x: badgeX, y: rect.minY + 7, width: badgeSize, height: badgeSize))
+                }
             }
 
             if rect.height >= 34 {
-                let timeStr = TaktGridFormatting.timeRange(
+                let timeStr = TimeGridRenderCache.timeRange(
                     start: event.startDate,
                     end: event.endDate,
                     use24HourTime: use24HourTime,
                     timeZone: primaryTimeZone
                 )
-                let timeAttrs: [NSAttributedString.Key: Any] = [
-                    .font: TaktTypography.eventTimeNSFont,
-                    .foregroundColor: metaColor,
-                    .paragraphStyle: style
-                ]
-                let timeRect = NSRect(x: contentX, y: rect.minY + 21, width: availableWidth, height: 13)
-                NSAttributedString(string: timeStr, attributes: timeAttrs).draw(in: timeRect)
+                timeAttrs[.foregroundColor] = metaColor
+                (timeStr as NSString).draw(
+                    in: NSRect(x: contentX, y: rect.minY + 21, width: availableWidth, height: 13),
+                    withAttributes: timeAttrs
+                )
             }
         }
     }
@@ -739,33 +1057,31 @@ public final class TimeGridCanvasView: NSView {
         path.stroke()
     }
 
-    private func drawTintedSymbol(name: String, pointSize: CGFloat, color: NSColor, in rect: NSRect) {
-        let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
-        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(config) else { return }
-        let tinted = NSImage(size: rect.size, flipped: false) { drawRect in
-            symbol.draw(in: drawRect)
-            color.set()
-            drawRect.fill(using: .sourceAtop)
-            return true
-        }
-        tinted.draw(in: rect)
-    }
-
     // MARK: - Pointer, Hover, Context Menu & Direct Manipulation
 
     private func hitTestPlaced(at point: NSPoint) -> (event: TaktPlacedTimedEvent, zone: EventHitZone)? {
         let canvasPoint = NSPoint(x: point.x + panOffsetX, y: point.y)
-        let allPlaced = placedByRenderDay.flatMap { $0 }
-        let sorted = allPlaced.sorted { lhs, rhs in
-            if lhs.zIndex != rhs.zIndex { return lhs.zIndex < rhs.zIndex }
-            return lhs.startMinute < rhs.startMinute
-        }
-        return TaktGridLayoutEngine.hitTest(at: canvasPoint, placedEvents: sorted)
+        return TaktGridLayoutEngine.hitTest(at: canvasPoint, placedEvents: cachedSortedPlaced)
     }
 
-    public override func mouseMoved(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
+    internal func handleContainerScrolled() {
+        guard let window, window.isKeyWindow else {
+            cancelActiveInteraction(clearHover: true)
+            return
+        }
+        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        if isInteracting {
+            applyDragUpdate(at: point, modifiers: NSEvent.modifierFlags)
+            return
+        }
+        guard visibleRect.contains(point) else {
+            clearHoverAndResetCursor()
+            return
+        }
+        updateHoverAndCursor(at: point, modifiers: NSEvent.modifierFlags)
+    }
+
+    private func updateHoverAndCursor(at point: NSPoint, modifiers: NSEvent.ModifierFlags) {
         let hit = hitTestPlaced(at: point)
         let newHoverID = hit?.event.event.id
         if newHoverID != hoveredEventID {
@@ -776,22 +1092,41 @@ public final class TimeGridCanvasView: NSView {
         switch hit?.zone {
         case .topEdge, .bottomEdge:
             NSCursor.resizeUpDown.set()
+            didSetNonArrowCursor = true
         case .interior:
             NSCursor.pointingHand.set()
+            didSetNonArrowCursor = true
         case .none:
-            if isAvailabilityMode || event.modifierFlags.contains(.shift) {
+            if isAvailabilityMode || modifiers.contains(.shift) {
                 NSCursor.crosshair.set()
-            } else {
+                didSetNonArrowCursor = true
+            } else if didSetNonArrowCursor {
                 NSCursor.arrow.set()
+                didSetNonArrowCursor = false
             }
         }
     }
 
-    public override func mouseExited(with event: NSEvent) {
+    private func clearHoverAndResetCursor() {
         if hoveredEventID != nil {
             hoveredEventID = nil
             needsDisplay = true
         }
+        if didSetNonArrowCursor {
+            NSCursor.arrow.set()
+            didSetNonArrowCursor = false
+        }
+    }
+
+    public override func mouseMoved(with event: NSEvent) {
+        guard case .idle = interaction else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        updateHoverAndCursor(at: point, modifiers: event.modifierFlags)
+    }
+
+    public override func mouseExited(with event: NSEvent) {
+        guard case .idle = interaction else { return }
+        clearHoverAndResetCursor()
     }
 
     public override func menu(for event: NSEvent) -> NSMenu? {
@@ -828,6 +1163,8 @@ public final class TimeGridCanvasView: NSView {
                     fixedEndMinute: placed.endMinute,
                     currentStartMinute: placed.startMinute
                 )
+                NSCursor.resizeUpDown.set()
+                didSetNonArrowCursor = true
             case .bottomEdge:
                 interaction = .resizingBottom(
                     event: placed.event,
@@ -836,10 +1173,13 @@ public final class TimeGridCanvasView: NSView {
                     originalEndMinute: placed.endMinute,
                     currentEndMinute: placed.endMinute
                 )
+                NSCursor.resizeUpDown.set()
+                didSetNonArrowCursor = true
             case .interior:
-                let pointerMinute = geom.minuteOffset(forY: point.y, dayIndex: placed.dayIndex, snap: .fiveMinutes)
-                let grabOffset = max(0, pointerMinute - placed.startMinute)
                 let duration = max(snap.rawValue, placed.endMinute - placed.startMinute)
+                let pointerMinute = geom.minuteOffset(forY: point.y, dayIndex: placed.dayIndex, snap: .fiveMinutes)
+                let rawGrabOffset = pointerMinute - placed.startMinute
+                let grabOffset = max(0, min(duration, rawGrabOffset))
                 interaction = .moving(
                     event: placed.event,
                     originDay: placed.dayIndex,
@@ -851,16 +1191,24 @@ public final class TimeGridCanvasView: NSView {
                     isDuplicate: event.modifierFlags.contains(.option)
                 )
                 NSCursor.closedHand.set()
+                didSetNonArrowCursor = true
             }
         } else {
             callbacks.onSelectTaktEvent?(nil)
             callbacks.onSelectEvent?(nil)
             let dayIdx = geom.dayIndex(forX: point.x + panOffsetX)
+            let dayDuration = geom.dayDurationMinutes(forDayIndex: dayIdx)
             let minute = geom.minuteOffset(forY: point.y, dayIndex: dayIdx, snap: snap)
+            let range = Self.clampedCreateRange(
+                anchorMinute: minute,
+                currentMinute: minute + snap.rawValue,
+                snapMinutes: snap.rawValue,
+                dayDurationMinutes: dayDuration
+            )
             if isAvailabilityMode || event.modifierFlags.contains(.shift) {
-                interaction = .selectingAvailability(dayIndex: dayIdx, anchorMinute: minute, currentMinute: minute + snap.rawValue)
+                interaction = .selectingAvailability(dayIndex: dayIdx, anchorMinute: range.start, currentMinute: range.end)
             } else {
-                interaction = .creating(anchorDay: dayIdx, anchorMinute: minute, currentDay: dayIdx, currentMinute: minute + snap.rawValue)
+                interaction = .creating(anchorDay: dayIdx, anchorMinute: range.start, currentDay: dayIdx, currentMinute: range.end)
             }
         }
 
@@ -868,6 +1216,7 @@ public final class TimeGridCanvasView: NSView {
     }
 
     public override func mouseDragged(with event: NSEvent) {
+        guard isInteracting else { return }
         autoscroll(with: event)
         let point = convert(event.locationInWindow, from: nil)
         applyDragUpdate(at: point, modifiers: event.modifierFlags)
@@ -875,12 +1224,14 @@ public final class TimeGridCanvasView: NSView {
 
     public override func flagsChanged(with event: NSEvent) {
         super.flagsChanged(with: event)
-        guard case .idle = interaction else {
-            if let windowPoint = window?.mouseLocationOutsideOfEventStream {
-                let point = convert(windowPoint, from: nil)
-                applyDragUpdate(at: point, modifiers: event.modifierFlags)
+        guard let windowPoint = window?.mouseLocationOutsideOfEventStream else { return }
+        let point = convert(windowPoint, from: nil)
+        if case .idle = interaction {
+            if visibleRect.contains(point) {
+                updateHoverAndCursor(at: point, modifiers: event.modifierFlags)
             }
-            return
+        } else {
+            applyDragUpdate(at: point, modifiers: event.modifierFlags)
         }
     }
 
@@ -889,6 +1240,7 @@ public final class TimeGridCanvasView: NSView {
             interaction = .idle
             hideDragPreviewLayer()
             NSCursor.arrow.set()
+            didSetNonArrowCursor = false
         }
 
         let geom = currentGeometry
@@ -899,10 +1251,15 @@ public final class TimeGridCanvasView: NSView {
             break
 
         case .creating(let anchorDay, let anchorMin, _, let currentMin):
-            let startMin = min(anchorMin, currentMin)
-            let endMin = max(startMin + snap.rawValue, max(anchorMin, currentMin))
-            let startDate = geom.date(forDayIndex: anchorDay, minuteOffset: startMin)
-            let endDate = geom.date(forDayIndex: anchorDay, minuteOffset: endMin)
+            let dayDuration = geom.dayDurationMinutes(forDayIndex: anchorDay)
+            let range = Self.clampedCreateRange(
+                anchorMinute: anchorMin,
+                currentMinute: currentMin,
+                snapMinutes: snap.rawValue,
+                dayDurationMinutes: dayDuration
+            )
+            let startDate = geom.date(forDayIndex: anchorDay, minuteOffset: range.start)
+            let endDate = geom.date(forDayIndex: anchorDay, minuteOffset: range.end)
             callbacks.onCreateEvent?(startDate, endDate)
 
         case .moving(let movedEvent, _, _, _, let durationMin, let currentDay, let currentStartMin, let isDuplicate):
@@ -933,10 +1290,15 @@ public final class TimeGridCanvasView: NSView {
             }
 
         case .selectingAvailability(let dayIdx, let anchorMin, let currentMin):
-            let startMin = min(anchorMin, currentMin)
-            let endMin = max(startMin + snap.rawValue, max(anchorMin, currentMin))
-            let startDate = geom.date(forDayIndex: dayIdx, minuteOffset: startMin)
-            let endDate = geom.date(forDayIndex: dayIdx, minuteOffset: endMin)
+            let dayDuration = geom.dayDurationMinutes(forDayIndex: dayIdx)
+            let range = Self.clampedCreateRange(
+                anchorMinute: anchorMin,
+                currentMinute: currentMin,
+                snapMinutes: snap.rawValue,
+                dayDurationMinutes: dayDuration
+            )
+            let startDate = geom.date(forDayIndex: dayIdx, minuteOffset: range.start)
+            let endDate = geom.date(forDayIndex: dayIdx, minuteOffset: range.end)
             let formatted = AvailabilityFormatter.format(startDate: startDate, endDate: endDate, timeZone: primaryTimeZone)
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(formatted, forType: .string)
@@ -945,35 +1307,57 @@ public final class TimeGridCanvasView: NSView {
     }
 
     public override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { // Escape cancels active drag/resize.
-            if case .idle = interaction {
-                super.keyDown(with: event)
-            } else {
-                interaction = .idle
-                hideDragPreviewLayer()
-                NSCursor.arrow.set()
+        if event.keyCode == 53 { // Escape cancels active drag/resize/create.
+            if cancelActiveInteraction(clearHover: false) {
+                return
             }
+            super.keyDown(with: event)
             return
         }
         super.keyDown(with: event)
+    }
+
+    @discardableResult
+    internal func cancelActiveInteraction(clearHover: Bool = false) -> Bool {
+        let wasInteracting = isInteracting
+        if wasInteracting {
+            interaction = .idle
+            hideDragPreviewLayer()
+            NSCursor.arrow.set()
+            didSetNonArrowCursor = false
+        }
+        if clearHover {
+            clearHoverAndResetCursor()
+        }
+        return wasInteracting
     }
 
     private func applyDragUpdate(at point: CGPoint, modifiers: NSEvent.ModifierFlags) {
         let geom = currentGeometry
         let snap = snapGranularity(for: modifiers)
         let dayIdx = geom.dayIndex(forX: point.x + panOffsetX)
-        let minute = geom.minuteOffset(forY: point.y, dayIndex: dayIdx, snap: snap)
 
         switch interaction {
         case .idle:
             return
         case .creating(let anchorDay, let anchorMin, _, _):
-            interaction = .creating(anchorDay: anchorDay, anchorMinute: anchorMin, currentDay: dayIdx, currentMinute: minute)
+            let anchorDuration = geom.dayDurationMinutes(forDayIndex: anchorDay)
+            let minInAnchorDay = geom.minuteOffset(forY: point.y, dayIndex: anchorDay, snap: snap)
+            interaction = .creating(
+                anchorDay: anchorDay,
+                anchorMinute: max(0, min(anchorDuration, anchorMin)),
+                currentDay: dayIdx,
+                currentMinute: minInAnchorDay
+            )
         case .moving(let ev, let originDay, let originStart, let grabOffset, let duration, _, _, _):
-            let maxStart = max(0, geom.dayDurationMinutes(forDayIndex: dayIdx) - duration)
-            let snappedStart = max(
-                0,
-                min(maxStart, geom.minuteOffset(forY: point.y - (CGFloat(grabOffset) / 60.0) * hourHeight, dayIndex: dayIdx, snap: snap))
+            let dayDuration = geom.dayDurationMinutes(forDayIndex: dayIdx)
+            let snappedStart = Self.clampedMoveStartMinute(
+                pointerY: point.y,
+                grabOffsetMinutes: grabOffset,
+                durationMinutes: duration,
+                hourHeight: hourHeight,
+                dayDurationMinutes: dayDuration,
+                snap: snap
             )
             interaction = .moving(
                 event: ev,
@@ -986,23 +1370,34 @@ public final class TimeGridCanvasView: NSView {
                 isDuplicate: modifiers.contains(.option)
             )
         case .resizingTop(let ev, let fixedDay, let origStart, let fixedEndMin, _):
-            let clampedStart = min(fixedEndMin - snap.rawValue, minute)
+            let minInFixedDay = geom.minuteOffset(forY: point.y, dayIndex: fixedDay, snap: snap)
+            let clampedStart = Self.clampedResizeTopMinute(
+                candidateMinute: minInFixedDay,
+                fixedEndMinute: fixedEndMin,
+                snapMinutes: snap.rawValue
+            )
             interaction = .resizingTop(
                 event: ev,
                 dayIndex: fixedDay,
                 originalStartMinute: origStart,
                 fixedEndMinute: fixedEndMin,
-                currentStartMinute: max(0, clampedStart)
+                currentStartMinute: clampedStart
             )
         case .resizingBottom(let ev, let fixedDay, let fixedStartMin, let origEnd, _):
             let maxMin = geom.dayDurationMinutes(forDayIndex: fixedDay)
-            let clampedEnd = max(fixedStartMin + snap.rawValue, minute)
+            let minInFixedDay = geom.minuteOffset(forY: point.y, dayIndex: fixedDay, snap: snap)
+            let clampedEnd = Self.clampedResizeBottomMinute(
+                candidateMinute: minInFixedDay,
+                fixedStartMinute: fixedStartMin,
+                snapMinutes: snap.rawValue,
+                dayDurationMinutes: maxMin
+            )
             interaction = .resizingBottom(
                 event: ev,
                 dayIndex: fixedDay,
                 fixedStartMinute: fixedStartMin,
                 originalEndMinute: origEnd,
-                currentEndMinute: min(maxMin, clampedEnd)
+                currentEndMinute: clampedEnd
             )
         case .selectingAvailability(let fixedDay, let anchorMin, _):
             let minInFixedDay = geom.minuteOffset(forY: point.y, dayIndex: fixedDay, snap: snap)
@@ -1025,9 +1420,13 @@ public final class TimeGridCanvasView: NSView {
         case .idle:
             previewSpec = nil
         case .creating(let day, let anchor, _, let current):
-            let s = min(anchor, current)
-            let e = max(s + snap.rawValue, max(anchor, current))
-            previewSpec = (day, s, e, theme.accent, "New Event")
+            let range = Self.clampedCreateRange(
+                anchorMinute: anchor,
+                currentMinute: current,
+                snapMinutes: snap.rawValue,
+                dayDurationMinutes: geom.dayDurationMinutes(forDayIndex: day)
+            )
+            previewSpec = (day, range.start, range.end, theme.accent, "New Event")
         case .moving(let ev, let originDay, let originStart, _, let dur, let day, let startMin, let isDup):
             ghostSpec = (originDay, originStart, originStart + dur, ev.color)
             previewSpec = (day, startMin, startMin + dur, ev.color, isDup ? "Copy: \(ev.title)" : ev.title)
@@ -1038,9 +1437,13 @@ public final class TimeGridCanvasView: NSView {
             ghostSpec = (day, fixedStart, origEnd, ev.color)
             previewSpec = (day, fixedStart, endMin, ev.color, ev.title)
         case .selectingAvailability(let day, let anchor, let current):
-            let s = min(anchor, current)
-            let e = max(s + snap.rawValue, max(anchor, current))
-            previewSpec = (day, s, e, theme.eventPalette.teal, "Copy Free Slot")
+            let range = Self.clampedCreateRange(
+                anchorMinute: anchor,
+                currentMinute: current,
+                snapMinutes: snap.rawValue,
+                dayDurationMinutes: geom.dayDurationMinutes(forDayIndex: day)
+            )
+            previewSpec = (day, range.start, range.end, theme.eventPalette.teal, "Copy Free Slot")
         }
 
         guard let spec = previewSpec else {
@@ -1055,7 +1458,7 @@ public final class TimeGridCanvasView: NSView {
 
         let sDate = geom.date(forDayIndex: spec.dayIndex, minuteOffset: spec.startMin)
         let eDate = geom.date(forDayIndex: spec.dayIndex, minuteOffset: spec.endMin)
-        let rangeText = "\(spec.prefix) · \(TaktGridFormatting.timeRange(start: sDate, end: eDate, use24HourTime: use24HourTime, timeZone: primaryTimeZone))"
+        let rangeText = "\(spec.prefix) · \(TimeGridRenderCache.timeRange(start: sDate, end: eDate, use24HourTime: use24HourTime, timeZone: primaryTimeZone))"
 
         let tokens = theme.eventCardTokens(forBaseColor: spec.color)
 
@@ -1111,7 +1514,7 @@ public final class TimeGridCanvasView: NSView {
             for placed in dayEvents {
                 let rect = placed.frame.offsetBy(dx: -panOffsetX, dy: 0)
                 guard rect.intersects(bounds) else { continue }
-                let timeStr = TaktGridFormatting.timeRange(
+                let timeStr = TimeGridRenderCache.timeRange(
                     start: placed.event.startDate,
                     end: placed.event.endDate,
                     use24HourTime: use24HourTime,
@@ -1130,7 +1533,7 @@ public final class TimeGridCanvasView: NSView {
                 let element = NSAccessibilityElement()
                 element.setAccessibilityParent(self)
                 element.setAccessibilityRole(.button)
-                let timeStr = TaktGridFormatting.timeRange(
+                let timeStr = TimeGridRenderCache.timeRange(
                     start: placed.event.startDate,
                     end: placed.event.endDate,
                     use24HourTime: use24HourTime,
