@@ -5,13 +5,39 @@ import CalendarCore
 /// Strictly excludes `Working Location` events (those render in the Day Column Header).
 @MainActor
 public final class AllDayStripView: NSView {
-    public var theme: TaktTheme = .taktDark { didSet { needsDisplay = true } }
-    public var dayCount: Int = 1 { didSet { needsDisplay = true } }
-    public var panOffsetX: CGFloat = 0 { didSet { needsDisplay = true } }
-    public var bufferDayOffset: Int = 0 { didSet { needsDisplay = true } }
+    public var theme: TaktTheme = .taktDark {
+        didSet {
+            guard oldValue != theme else { return }
+            rebuildCachedAttributes()
+            needsDisplay = true
+        }
+    }
+    public var dayCount: Int = 1 {
+        didSet {
+            guard oldValue != dayCount else { return }
+            recomputeOverflowCache()
+            needsDisplay = true
+        }
+    }
+    public var panOffsetX: CGFloat = 0 {
+        didSet {
+            guard abs(oldValue - panOffsetX) > 0.01 else { return }
+            needsDisplay = true
+        }
+    }
+    public var bufferDayOffset: Int = 0 {
+        didSet {
+            guard oldValue != bufferDayOffset else { return }
+            recomputeOverflowCache()
+            needsDisplay = true
+        }
+    }
 
     public var taktPlacedEvents: [TaktPlacedAllDayEvent] = [] {
         didSet {
+            guard oldValue != taktPlacedEvents else { return }
+            recomputeHeightCache()
+            recomputeOverflowCache()
             invalidateIntrinsicContentSize()
             needsDisplay = true
         }
@@ -31,7 +57,12 @@ public final class AllDayStripView: NSView {
         }
     }
 
-    public var selectedEventID: String? { didSet { needsDisplay = true } }
+    public var selectedEventID: String? {
+        didSet {
+            guard oldValue != selectedEventID else { return }
+            needsDisplay = true
+        }
+    }
     public var availableCalendars: [CalendarSource] = []
     public var menuHandlers = TaktEventContextMenuHandlers()
     public var onSelectEvent: ((TimeGridEvent) -> Void)?
@@ -43,20 +74,55 @@ public final class AllDayStripView: NSView {
     private let maxVisibleRows = TaktMetrics.allDayMaxVisibleRows
 
     private var hoveredEventID: String?
+    private var didSetHandCursor = false
     private var trackingArea: NSTrackingArea?
+    nonisolated(unsafe) private var resignKeyObserver: NSObjectProtocol?
+
+    private var cachedRequiredHeight: CGFloat = 0
+    private var cachedOverflowByDay: [Int: Int] = [:]
+    private var pillAttrs: [NSAttributedString.Key: Any] = [:]
+    private var overflowAttrs: [NSAttributedString.Key: Any] = [:]
+    private var hasBuiltAttributes = false
 
     public override var isFlipped: Bool { true }
 
     public var requiredHeight: CGFloat {
-        guard !taktPlacedEvents.isEmpty else { return 0 }
-        let maxRow = (taktPlacedEvents.map(\.rowIndex).max() ?? 0) + 1
-        let hasOverflow = maxRow > maxVisibleRows
-        let visibleRowCount = hasOverflow ? maxVisibleRows + 1 : min(maxVisibleRows, maxRow)
-        return CGFloat(visibleRowCount) * rowHeight + verticalPadding * 2
+        cachedRequiredHeight
     }
 
     public override var intrinsicContentSize: NSSize {
         NSSize(width: NSView.noIntrinsicMetric, height: requiredHeight)
+    }
+
+    deinit {
+        if let observer = resignKeyObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    public override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if let observer = resignKeyObserver {
+            NotificationCenter.default.removeObserver(observer)
+            resignKeyObserver = nil
+        }
+        if newWindow == nil {
+            clearHoverAndCursor()
+        }
+    }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        resignKeyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.clearHoverAndCursor()
+            }
+        }
     }
 
     public override func updateTrackingAreas() {
@@ -74,12 +140,132 @@ public final class AllDayStripView: NSView {
         trackingArea = area
     }
 
+    private func rebuildCachedAttributes() {
+        pillAttrs = [
+            .font: TaktTypography.allDayPillNSFont,
+            .paragraphStyle: TimeGridRenderCache.truncatingTailStyle
+        ]
+        overflowAttrs = [
+            .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
+            .foregroundColor: theme.textMuted.nsColor,
+            .paragraphStyle: TimeGridRenderCache.truncatingTailStyle
+        ]
+        hasBuiltAttributes = true
+    }
+
+    private func recomputeHeightCache() {
+        guard !taktPlacedEvents.isEmpty else {
+            cachedRequiredHeight = 0
+            return
+        }
+        let maxRow = (taktPlacedEvents.map(\.rowIndex).max() ?? 0) + 1
+        let hasOverflow = maxRow > maxVisibleRows
+        let visibleRowCount = hasOverflow ? maxVisibleRows + 1 : min(maxVisibleRows, maxRow)
+        cachedRequiredHeight = CGFloat(visibleRowCount) * rowHeight + verticalPadding * 2
+    }
+
+    private func recomputeOverflowCache() {
+        var counts: [Int: Int] = [:]
+        for item in taktPlacedEvents where item.rowIndex >= maxVisibleRows {
+            let start = max(0, item.startDayIndex - bufferDayOffset)
+            let end = min(dayCount, item.endDayIndex - bufferDayOffset)
+            guard start < end else { continue }
+            for day in start..<end {
+                counts[day, default: 0] += 1
+            }
+        }
+        cachedOverflowByDay = counts
+    }
+
+    internal static func clippedCornerFlags(
+        barRect: NSRect,
+        viewportWidth: CGFloat,
+        startDayIndex: Int,
+        endDayIndex: Int,
+        bufferDayOffset: Int,
+        dayCount: Int
+    ) -> (flatLeft: Bool, flatRight: Bool) {
+        let flatLeft = (startDayIndex - bufferDayOffset < 0) || (barRect.minX < 0)
+        let flatRight = (endDayIndex - bufferDayOffset > dayCount) || (barRect.maxX > viewportWidth)
+        return (flatLeft, flatRight)
+    }
+
+    /// Builds a bar path (flipped Y coordinates: `minY` top, `maxY` bottom) with flat corners
+    /// on edges that span outside the visible viewport.
+    internal static func barPath(
+        rect: NSRect,
+        radius: CGFloat,
+        flatLeft: Bool,
+        flatRight: Bool
+    ) -> NSBezierPath {
+        if flatLeft && flatRight {
+            return NSBezierPath(rect: rect)
+        }
+        let r = max(0, min(radius, min(rect.width / 2, rect.height / 2)))
+        if !flatLeft && !flatRight {
+            return NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r)
+        }
+        let tl = flatLeft ? 0 : r
+        let bl = flatLeft ? 0 : r
+        let tr = flatRight ? 0 : r
+        let br = flatRight ? 0 : r
+
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: rect.minX + tl, y: rect.minY))
+        path.line(to: NSPoint(x: rect.maxX - tr, y: rect.minY))
+        if tr > 0 {
+            path.appendArc(
+                withCenter: NSPoint(x: rect.maxX - tr, y: rect.minY + tr),
+                radius: tr,
+                startAngle: 270,
+                endAngle: 0,
+                clockwise: false
+            )
+        }
+        path.line(to: NSPoint(x: rect.maxX, y: rect.maxY - br))
+        if br > 0 {
+            path.appendArc(
+                withCenter: NSPoint(x: rect.maxX - br, y: rect.maxY - br),
+                radius: br,
+                startAngle: 0,
+                endAngle: 90,
+                clockwise: false
+            )
+        }
+        path.line(to: NSPoint(x: rect.minX + bl, y: rect.maxY))
+        if bl > 0 {
+            path.appendArc(
+                withCenter: NSPoint(x: rect.minX + bl, y: rect.maxY - bl),
+                radius: bl,
+                startAngle: 90,
+                endAngle: 180,
+                clockwise: false
+            )
+        }
+        path.line(to: NSPoint(x: rect.minX, y: rect.minY + tl))
+        if tl > 0 {
+            path.appendArc(
+                withCenter: NSPoint(x: rect.minX + tl, y: rect.minY + tl),
+                radius: tl,
+                startAngle: 180,
+                endAngle: 270,
+                clockwise: false
+            )
+        }
+        path.close()
+        return path
+    }
+
     public override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         theme.bgCanvas.nsColor.setFill()
         dirtyRect.fill()
 
         guard dayCount > 0, !taktPlacedEvents.isEmpty else { return }
+
+        if !hasBuiltAttributes {
+            rebuildCachedAttributes()
+        }
 
         let colWidth = bounds.width / CGFloat(dayCount)
         let scale = window?.backingScaleFactor ?? 2.0
@@ -95,9 +281,6 @@ public final class AllDayStripView: NSView {
                 NSRect(x: x, y: 0, width: px, height: bounds.height).fill()
             }
         }
-
-        let style = NSMutableParagraphStyle()
-        style.lineBreakMode = .byTruncatingTail
 
         for item in taktPlacedEvents where item.rowIndex < maxVisibleRows {
             let rect = tileRect(for: item, colWidth: colWidth)
@@ -129,56 +312,59 @@ public final class AllDayStripView: NSView {
                 borderWidth = px
             }
 
+            let clipped = Self.clippedCornerFlags(
+                barRect: rect,
+                viewportWidth: bounds.width,
+                startDayIndex: item.startDayIndex,
+                endDayIndex: item.endDayIndex,
+                bufferDayOffset: bufferDayOffset,
+                dayCount: dayCount
+            )
             let alpha: CGFloat = event.isDeclined ? CGFloat(TaktMetrics.declinedEventOpacity) : 1.0
-            let path = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
+            let path = Self.barPath(rect: rect, radius: 4, flatLeft: clipped.flatLeft, flatRight: clipped.flatRight)
             fillColor.withAlphaComponent(fillColor.alphaComponent * alpha).setFill()
             path.fill()
 
-            // Left 3 pt accent bar clipped to left corners.
-            NSGraphicsContext.saveGraphicsState()
-            path.addClip()
-            tokens.bar.nsColor.withAlphaComponent(alpha).setFill()
-            NSRect(x: rect.minX, y: rect.minY, width: TaktMetrics.eventAccentBarWidth, height: rect.height).fill()
-            NSGraphicsContext.restoreGraphicsState()
+            // Left 3 pt accent bar clipped to left corners (omitted when bar continues from off-screen left).
+            if !clipped.flatLeft {
+                NSGraphicsContext.saveGraphicsState()
+                path.addClip()
+                tokens.bar.nsColor.withAlphaComponent(alpha).setFill()
+                NSRect(x: rect.minX, y: rect.minY, width: TaktMetrics.eventAccentBarWidth, height: rect.height).fill()
+                NSGraphicsContext.restoreGraphicsState()
+            }
 
             borderColor.withAlphaComponent(borderColor.alphaComponent * alpha).setStroke()
-            let strokePath = NSBezierPath(
-                roundedRect: rect.insetBy(dx: borderWidth / 2, dy: borderWidth / 2),
-                xRadius: 4,
-                yRadius: 4
+            let strokePath = Self.barPath(
+                rect: rect.insetBy(dx: borderWidth / 2, dy: borderWidth / 2),
+                radius: 4,
+                flatLeft: clipped.flatLeft,
+                flatRight: clipped.flatRight
             )
             strokePath.lineWidth = borderWidth
             strokePath.stroke()
 
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: TaktTypography.allDayPillNSFont,
-                .foregroundColor: tokens.textTitle.nsColor.withAlphaComponent(alpha),
-                .paragraphStyle: style,
-                .strikethroughStyle: event.isDeclined ? NSUnderlineStyle.single.rawValue : 0
-            ]
+            pillAttrs[.foregroundColor] = tokens.textTitle.nsColor.withAlphaComponent(alpha)
+            pillAttrs[.strikethroughStyle] = event.isDeclined ? NSUnderlineStyle.single.rawValue : 0
+            let baseTextX = clipped.flatLeft
+                ? max(5, rect.minX + 5)
+                : rect.minX + TaktMetrics.eventAccentBarWidth + 5
             let textRect = NSRect(
-                x: rect.minX + TaktMetrics.eventAccentBarWidth + 5,
+                x: baseTextX,
                 y: rect.minY + 3,
-                width: max(0, rect.width - TaktMetrics.eventAccentBarWidth - 9),
+                width: max(0, min(rect.maxX - 4, bounds.width - 4) - baseTextX),
                 height: rect.height - 4
             )
-            NSAttributedString(string: event.title, attributes: attrs).draw(in: textRect)
+            (event.title as NSString).draw(in: textRect, withAttributes: pillAttrs)
         }
 
         // `+N more` overflow indicator per visible column when rows exceed `maxVisibleRows`.
-        let overflowByDay = overflowCountsByVisibleDay()
-        if !overflowByDay.isEmpty {
-            let overflowFont = NSFont.systemFont(ofSize: 10.5, weight: .medium)
-            let overflowAttrs: [NSAttributedString.Key: Any] = [
-                .font: overflowFont,
-                .foregroundColor: theme.textMuted.nsColor,
-                .paragraphStyle: style
-            ]
+        if !cachedOverflowByDay.isEmpty {
             let y = verticalPadding + CGFloat(maxVisibleRows) * rowHeight + 3
-            for (dayIdx, count) in overflowByDay {
+            for (dayIdx, count) in cachedOverflowByDay {
                 let x = CGFloat(dayIdx) * colWidth - panOffsetX + 6
                 let rect = NSRect(x: x, y: y, width: max(0, colWidth - 12), height: 16)
-                NSAttributedString(string: "+\(count) more", attributes: overflowAttrs).draw(in: rect)
+                ("+\(count) more" as NSString).draw(in: rect, withAttributes: overflowAttrs)
             }
         }
 
@@ -196,15 +382,25 @@ public final class AllDayStripView: NSView {
         }
         if hit != nil {
             NSCursor.pointingHand.set()
-        } else {
+            didSetHandCursor = true
+        } else if didSetHandCursor {
             NSCursor.arrow.set()
+            didSetHandCursor = false
         }
     }
 
     public override func mouseExited(with event: NSEvent) {
+        clearHoverAndCursor()
+    }
+
+    private func clearHoverAndCursor() {
         if hoveredEventID != nil {
             hoveredEventID = nil
             needsDisplay = true
+        }
+        if didSetHandCursor {
+            NSCursor.arrow.set()
+            didSetHandCursor = false
         }
     }
 
@@ -243,18 +439,5 @@ public final class AllDayStripView: NSView {
         let width = max(8, CGFloat(item.endDayIndex - item.startDayIndex) * colWidth - 4)
         let y = verticalPadding + CGFloat(item.rowIndex) * rowHeight + (rowHeight - pillHeight) / 2
         return NSRect(x: x, y: y, width: width, height: pillHeight)
-    }
-
-    private func overflowCountsByVisibleDay() -> [Int: Int] {
-        var counts: [Int: Int] = [:]
-        for item in taktPlacedEvents where item.rowIndex >= maxVisibleRows {
-            let start = max(0, item.startDayIndex - bufferDayOffset)
-            let end = min(dayCount, item.endDayIndex - bufferDayOffset)
-            guard start < end else { continue }
-            for day in start..<end {
-                counts[day, default: 0] += 1
-            }
-        }
-        return counts
     }
 }

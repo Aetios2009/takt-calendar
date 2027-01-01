@@ -8,20 +8,100 @@ public final class TimeGutterView: NSView {
     public static let primaryRailWidth: CGFloat = TaktMetrics.timeGutterWidth
     public static let secondaryRailWidth: CGFloat = 48
 
-    public var theme: TaktTheme = .taktDark { didSet { needsDisplay = true } }
-    public var primaryTimeZone: TimeZone = .current { didSet { needsDisplay = true } }
+    public var theme: TaktTheme = .taktDark {
+        didSet {
+            guard oldValue != theme else { return }
+            rebuildCachedAttributes()
+            needsDisplay = true
+        }
+    }
+    public var primaryTimeZone: TimeZone = .current {
+        didSet {
+            guard oldValue != primaryTimeZone else { return }
+            cachedCalendar = TimeGridRenderCache.gregorianCalendar(for: primaryTimeZone)
+            rebuildHourLabelCache()
+            needsDisplay = true
+        }
+    }
     public var secondaryTimeZone: TimeZone? {
         didSet {
+            guard oldValue != secondaryTimeZone else { return }
+            rebuildHourLabelCache()
             invalidateIntrinsicContentSize()
             needsDisplay = true
         }
     }
-    public var anchorDate: Date = Date() { didSet { needsDisplay = true } }
-    public var hourHeight: CGFloat = GridDensity.default.hourHeight { didSet { needsDisplay = true } }
-    public var scrollOffsetY: CGFloat = 0 { didSet { needsDisplay = true } }
-    public var use24HourTime: Bool = false { didSet { needsDisplay = true } }
-    public var currentTimeY: CGFloat? { didSet { needsDisplay = true } }
-    public var currentDate: Date = Date() { didSet { needsDisplay = true } }
+    public var anchorDate: Date = Date() {
+        didSet {
+            guard oldValue != anchorDate else { return }
+            rebuildHourLabelCache()
+            needsDisplay = true
+        }
+    }
+    public var hourHeight: CGFloat = GridDensity.default.hourHeight {
+        didSet {
+            guard oldValue != hourHeight else { return }
+            needsDisplay = true
+        }
+    }
+    public var totalHours: Int = 24 {
+        didSet {
+            let clamped = max(1, totalHours)
+            if totalHours != clamped {
+                totalHours = clamped
+                return
+            }
+            guard oldValue != totalHours else { return }
+            rebuildHourLabelCache()
+            needsDisplay = true
+        }
+    }
+    public var scrollOffsetY: CGFloat = 0 {
+        didSet {
+            guard abs(oldValue - scrollOffsetY) > 0.01 else { return }
+            needsDisplay = true
+        }
+    }
+    public var use24HourTime: Bool = false {
+        didSet {
+            guard oldValue != use24HourTime else { return }
+            rebuildHourLabelCache()
+            needsDisplay = true
+        }
+    }
+    public var currentTimeY: CGFloat? {
+        didSet {
+            guard oldValue != currentTimeY else { return }
+            needsDisplay = true
+        }
+    }
+    public var currentDate: Date = Date() {
+        didSet {
+            guard oldValue != currentDate else { return }
+            needsDisplay = true
+        }
+    }
+
+    private struct HourTickEntry {
+        let elapsedHours: CGFloat
+        let primaryLabel: String
+        let secondaryLabel: String?
+    }
+
+    private lazy var cachedCalendar: Calendar = TimeGridRenderCache.gregorianCalendar(for: primaryTimeZone)
+    private var cachedHourTicks: [HourTickEntry] = []
+    private var hasBuiltHourLabels = false
+
+    internal var hourTickElapsedOffsets: [CGFloat] {
+        if !hasBuiltHourLabels {
+            rebuildHourLabelCache()
+        }
+        return cachedHourTicks.map(\.elapsedHours)
+    }
+    private var primaryAttrs: [NSAttributedString.Key: Any] = [:]
+    private var secondaryAttrs: [NSAttributedString.Key: Any] = [:]
+    private var nowBadgeAttrs: [NSAttributedString.Key: Any] = [:]
+    private var hasBuiltAttributes = false
 
     public var requiredWidth: CGFloat {
         secondaryTimeZone == nil
@@ -35,6 +115,58 @@ public final class TimeGutterView: NSView {
         NSSize(width: requiredWidth, height: NSView.noIntrinsicMetric)
     }
 
+    private func rebuildCachedAttributes() {
+        primaryAttrs = [
+            .font: TaktTypography.timeGutterHourNSFont,
+            .foregroundColor: theme.textMuted.nsColor,
+            .paragraphStyle: TimeGridRenderCache.rightAlignedStyle
+        ]
+        secondaryAttrs = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular),
+            .foregroundColor: theme.textMuted.withOpacity(0.75).nsColor,
+            .paragraphStyle: TimeGridRenderCache.rightAlignedStyle
+        ]
+        nowBadgeAttrs = [
+            .font: TaktTypography.nowBadgeNSFont,
+            .foregroundColor: NSColor.white,
+            .paragraphStyle: TimeGridRenderCache.centerAlignedStyle
+        ]
+        hasBuiltAttributes = true
+    }
+
+    private func rebuildHourLabelCache() {
+        let cal = cachedCalendar
+        let dayStart = cal.startOfDay(for: anchorDate)
+        let count = max(1, totalHours)
+
+        var entries: [HourTickEntry] = []
+        entries.reserveCapacity(count)
+
+        for hour in 0..<count {
+            guard let tickDate = cal.date(byAdding: .hour, value: hour, to: dayStart) else {
+                entries.append(HourTickEntry(elapsedHours: CGFloat(hour), primaryLabel: "", secondaryLabel: nil))
+                continue
+            }
+            let elapsedHours = CGFloat(tickDate.timeIntervalSince(dayStart) / 3600.0)
+            let primary = TimeGridRenderCache.hourLabel(
+                date: tickDate,
+                use24HourTime: use24HourTime,
+                timeZone: primaryTimeZone
+            )
+            let secondary = secondaryTimeZone.map { secTZ in
+                TimeGridRenderCache.hourLabel(
+                    date: tickDate,
+                    use24HourTime: use24HourTime,
+                    timeZone: secTZ
+                )
+            }
+            entries.append(HourTickEntry(elapsedHours: elapsedHours, primaryLabel: primary, secondaryLabel: secondary))
+        }
+
+        cachedHourTicks = entries
+        hasBuiltHourLabels = true
+    }
+
     public override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
 
@@ -42,18 +174,15 @@ public final class TimeGutterView: NSView {
         theme.bgCanvas.nsColor.setFill()
         dirtyRect.fill()
 
-        var primaryCal = Calendar(identifier: .gregorian)
-        primaryCal.timeZone = primaryTimeZone
-        let dayStart = primaryCal.startOfDay(for: anchorDate)
+        if !hasBuiltAttributes {
+            rebuildCachedAttributes()
+        }
+        if !hasBuiltHourLabels {
+            rebuildHourLabelCache()
+        }
 
         let scale = window?.backingScaleFactor ?? 2.0
         let px = TaktMetrics.hairlineWidth(scale: scale)
-
-        let labelFont = TaktTypography.timeGutterHourNSFont
-        let secondaryFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
-        let primaryColor = theme.textMuted.nsColor
-        let secondaryColor = theme.textMuted.withOpacity(0.75).nsColor
-
         let primaryOriginX: CGFloat = secondaryTimeZone == nil ? 0 : Self.secondaryRailWidth
 
         // Subtle vertical divider between secondary and primary rails.
@@ -68,8 +197,10 @@ public final class TimeGutterView: NSView {
         let edgeX = floor((bounds.width - px) * scale) / scale
         NSRect(x: edgeX, y: dirtyRect.minY, width: px, height: dirtyRect.height).fill()
 
-        for hour in 1..<24 {
-            let y = CGFloat(hour) * hourHeight - scrollOffsetY
+        let drawHours = min(totalHours, cachedHourTicks.count)
+        for hour in 1..<drawHours {
+            let entry = cachedHourTicks[hour]
+            let y = entry.elapsedHours * hourHeight - scrollOffsetY
             if y < dirtyRect.minY - 16 || y > dirtyRect.maxY + 16 { continue }
 
             // Suppress hour label when it would collide with the current-time pill.
@@ -78,31 +209,15 @@ public final class TimeGutterView: NSView {
                 if abs(y - pillY) < 12 { continue }
             }
 
-            guard let tickDate = primaryCal.date(byAdding: .hour, value: hour, to: dayStart) else { continue }
-
-            let primaryText = TaktGridFormatting.hourLabel(
-                date: tickDate,
-                use24HourTime: use24HourTime,
-                timeZone: primaryTimeZone
-            )
-            drawRightAligned(
-                primaryText,
-                font: labelFont,
-                color: primaryColor,
-                in: NSRect(x: primaryOriginX + 2, y: y - 7, width: Self.primaryRailWidth - 10, height: 14)
+            (entry.primaryLabel as NSString).draw(
+                in: NSRect(x: primaryOriginX + 2, y: y - 7, width: Self.primaryRailWidth - 10, height: 14),
+                withAttributes: primaryAttrs
             )
 
-            if let secTZ = secondaryTimeZone {
-                let secondaryText = TaktGridFormatting.hourLabel(
-                    date: tickDate,
-                    use24HourTime: use24HourTime,
-                    timeZone: secTZ
-                )
-                drawRightAligned(
-                    secondaryText,
-                    font: secondaryFont,
-                    color: secondaryColor,
-                    in: NSRect(x: 2, y: y - 7, width: Self.secondaryRailWidth - 8, height: 14)
+            if let secondaryLabel = entry.secondaryLabel {
+                (secondaryLabel as NSString).draw(
+                    in: NSRect(x: 2, y: y - 7, width: Self.secondaryRailWidth - 8, height: 14),
+                    withAttributes: secondaryAttrs
                 )
             }
         }
@@ -111,7 +226,7 @@ public final class TimeGutterView: NSView {
         if let nowY = currentTimeY {
             let pillY = nowY - scrollOffsetY
             if pillY >= dirtyRect.minY - 14 && pillY <= dirtyRect.maxY + 14 {
-                let nowText = TaktGridFormatting.nowBadgeLabel(
+                let nowText = TimeGridRenderCache.nowBadgeLabel(
                     date: currentDate,
                     use24HourTime: use24HourTime,
                     timeZone: primaryTimeZone
@@ -128,43 +243,16 @@ public final class TimeGutterView: NSView {
                     yRadius: TaktMetrics.nowBadgeCornerRadius
                 ).fill()
 
-                drawCentered(
-                    nowText,
-                    font: TaktTypography.nowBadgeNSFont,
-                    color: NSColor.white,
-                    in: pillRect
+                let nsText = nowText as NSString
+                let size = nsText.size(withAttributes: nowBadgeAttrs)
+                let drawRect = NSRect(
+                    x: pillRect.minX,
+                    y: pillRect.midY - size.height / 2,
+                    width: pillRect.width,
+                    height: size.height
                 )
+                nsText.draw(in: drawRect, withAttributes: nowBadgeAttrs)
             }
         }
-    }
-
-    private func drawRightAligned(_ text: String, font: NSFont, color: NSColor, in rect: NSRect) {
-        let style = NSMutableParagraphStyle()
-        style.alignment = .right
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: color,
-            .paragraphStyle: style
-        ]
-        NSAttributedString(string: text, attributes: attrs).draw(in: rect)
-    }
-
-    private func drawCentered(_ text: String, font: NSFont, color: NSColor, in rect: NSRect) {
-        let style = NSMutableParagraphStyle()
-        style.alignment = .center
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: color,
-            .paragraphStyle: style
-        ]
-        let str = NSAttributedString(string: text, attributes: attrs)
-        let size = str.size()
-        let drawRect = NSRect(
-            x: rect.minX,
-            y: rect.midY - size.height / 2,
-            width: rect.width,
-            height: size.height
-        )
-        str.draw(in: drawRect)
     }
 }
