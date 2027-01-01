@@ -80,7 +80,7 @@ public struct OAuthTokens: Codable, Sendable, Equatable {
     }
 
     public func isExpired(leeway: TimeInterval = 120, now: Date = Date()) -> Bool {
-        now.addingTimeInterval(leeway) >= expiresAt
+        now.addingTimeInterval(max(0, leeway)) >= expiresAt
     }
 }
 
@@ -114,6 +114,43 @@ public enum GoogleOAuthError: LocalizedError, Sendable, Equatable {
     case userInfoFailed(statusCode: Int)
     case invalidResponse
 
+    public static func actionableMessage(for errorCode: String?) -> String? {
+        guard let normalized = errorCode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !normalized.isEmpty else {
+            return nil
+        }
+        switch normalized {
+        case "invalid_client":
+            return "Invalid OAuth client ID or secret. Verify client_secret.json matches a Desktop app client in Google Cloud Console."
+        case "redirect_uri_mismatch":
+            return "Loopback redirect URI mismatch. Ensure the OAuth client type is 'Desktop app' in Google Cloud Console."
+        case "access_denied":
+            return "Google sign-in access was denied. Approve the requested permissions to connect."
+        case "invalid_grant":
+            return "Google session expired or was revoked. Please reconnect your account."
+        case "unauthorized_client":
+            return "This OAuth client is not authorized for the requested grant type. Check Google Cloud OAuth client settings."
+        case "org_internal":
+            return "This OAuth app is restricted to users inside its Google Workspace organization."
+        case "invalid_scope":
+            return "One or more requested Google Calendar scopes are invalid or unavailable."
+        case "invalid_request":
+            return "Google rejected the OAuth request as malformed. Verify your client configuration and retry."
+        case "unsupported_grant_type":
+            return "Google rejected the OAuth grant type. Verify your OAuth client configuration."
+        case "admin_policy_enforced":
+            return "Your Google Workspace administrator blocked access to this OAuth application."
+        case "expired_token":
+            return "The OAuth authorization code or token expired. Please try signing in again."
+        case "temporarily_unavailable", "server_error":
+            return "Google OAuth is temporarily unavailable. Please retry shortly."
+        case "slow_down":
+            return "Google OAuth rate limit reached. Please wait a moment and retry."
+        default:
+            return nil
+        }
+    }
+
     public var errorDescription: String? {
         switch self {
         case .missingClientConfig:
@@ -136,6 +173,9 @@ public enum GoogleOAuthError: LocalizedError, Sendable, Equatable {
             return "Authorization callback did not include an authorization code."
         case let .tokenRequestFailed(statusCode, errorCode):
             if let errorCode {
+                if let guidance = Self.actionableMessage(for: errorCode) {
+                    return "OAuth error (HTTP \(statusCode): \(errorCode)). \(guidance)"
+                }
                 return "OAuth token request failed (HTTP \(statusCode): \(errorCode))."
             }
             return "OAuth token request failed (HTTP \(statusCode))."
