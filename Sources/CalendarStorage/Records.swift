@@ -212,9 +212,10 @@ struct EventRecord: Codable, FetchableRecord, PersistableRecord, Sendable {
         } else {
             self.recurrenceEndTimestamp = nil
         }
-        if model.exdates.isEmpty {
+        let finiteExdates = model.exdates.map(\.timeIntervalSince1970).filter(\.isFinite)
+        if finiteExdates.isEmpty {
             self.exdatesJSON = nil
-        } else if let data = try? JSONEncoder().encode(model.exdates.map(\.timeIntervalSince1970)) {
+        } else if let data = try? JSONEncoder().encode(finiteExdates) {
             self.exdatesJSON = String(data: data, encoding: .utf8)
         } else {
             self.exdatesJSON = nil
@@ -248,7 +249,7 @@ struct EventRecord: Codable, FetchableRecord, PersistableRecord, Sendable {
         if let exdatesJSON,
            let data = exdatesJSON.data(using: .utf8),
            let timestamps = try? JSONDecoder().decode([Double].self, from: data) {
-            exdates = timestamps.map { Date(timeIntervalSince1970: $0) }
+            exdates = timestamps.filter(\.isFinite).map { Date(timeIntervalSince1970: $0) }
         } else {
             exdates = []
         }
