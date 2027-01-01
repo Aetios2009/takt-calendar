@@ -4,10 +4,15 @@ This roadmap breaks the project into incremental, shippable milestones. Each mil
 
 ---
 
-## Milestone 0 — Repository, SPM & CI Scaffold
+## Milestone 0 — Design Freeze, Repository & CI Scaffold
+- Complete all design specifications (App Structure, Visual Spec, Google OAuth & API edge cases, Event/Recurrence workflows, macOS Lifecycle).
 - Initialize `Package.swift` (`CalendarCore`, `CalendarStorage`, `CalendarSync`, `CalendarUI`) and `XcodeGen` (`project.yml`).
 - Set up `.gitignore` and GitHub Actions `ci.yml` (`swift test` + `xcodebuild` on `macos-latest`).
 - Add `GRDB.swift` dependency and initial SQLite schema + migrations.
+
+## Milestone 0.5 — Ugly Functional MVP ("Tracer Bullet" First Build)
+- See [UGLY_MVP_FIRST_BUILD.md](./UGLY_MVP_FIRST_BUILD.md) for full scope and exit criteria.
+- Barebones, unstyled SwiftUI window solely to prove **Google OAuth2 PKCE**, Keychain token refresh, multi-account `GoogleSyncActor` (`syncToken`), SQLite persistence, and two-way event create/edit/delete work reliably before building the pretty UI.
 
 ## Milestone 1 — Core Native Grid & Direct Google Calendar MVP
 - **Storage & Core:** `Event`, `Calendar`, `Account` models, `RRULE` expansion, and local `.ics` import/export.

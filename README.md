@@ -34,8 +34,11 @@ open Calendar.xcodeproj
 ### Product & Strategy
 - [Product Vision & Anti-Bloat Principles](docs/VISION_AND_PRINCIPLES.md)
 - [Competitive Landscape & Architectural Differentiation](docs/COMPETITIVE_LANDSCAPE.md)
+- [App Structure & Minimal Surfaces (MVP)](docs/APP_STRUCTURE.md)
 - [Features & User Experience Specification](docs/FEATURES_AND_UX.md)
+- [First Build: Ugly Functional MVP](docs/UGLY_MVP_FIRST_BUILD.md)
 - [Project Roadmap & Milestones](docs/ROADMAP.md)
+- [Future Features Backlog (Post-MVP)](docs/FUTURE_FEATURES.md)
 
 ### Design & Ergonomics
 - [1:1 Visual Specification](docs/VISUAL_SPEC.md)
