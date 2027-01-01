@@ -30,6 +30,7 @@ targets:
         PRODUCT_NAME: Takt
         INFOPLIST_FILE: App/Info.plist
         MACOSX_DEPLOYMENT_TARGET: "14.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     dependencies:
       - package: TaktKit
         product: CalendarCore
