@@ -2,9 +2,28 @@
 
 # Calendar
 
+A fast, ultra-low-bloat, open-source native macOS calendar built in **Swift 6** (`SwiftUI` + selective `AppKit`)—combining "Swiss-watch" dark-first visual craft and `Cmd+K` speed with ~30–80 MB idle RAM and $0 GitHub/Homebrew distribution.
+
 Created in [T3 Code](https://t3.codes).
 
-## Documentation
+## Planning & Architecture Documentation
 
-- [Technical Stack & Free Distribution Specification](docs/TECH_STACK.md)
+### Product & Strategy
+- [Product Vision & Anti-Bloat Principles](docs/VISION_AND_PRINCIPLES.md)
 - [Competitive Landscape & Architectural Differentiation](docs/COMPETITIVE_LANDSCAPE.md)
+- [Features & User Experience Specification](docs/FEATURES_AND_UX.md)
+- [Project Roadmap & Milestones](docs/ROADMAP.md)
+
+### Design & Ergonomics
+- [Design System & 120Hz Time-Grid Canvas](docs/DESIGN_SYSTEM.md)
+- [Keyboard Navigation, Shortcuts & Command Palette](docs/KEYBOARD_AND_COMMANDS.md)
+- [Menu Bar Companion & Notifications](docs/MENU_BAR_AND_NOTIFICATIONS.md)
+
+### Engineering & Infrastructure
+- [Technical Stack & Free Distribution Specification](docs/TECH_STACK.md)
+- [Architecture & Module Boundaries](docs/ARCHITECTURE_AND_MODULES.md)
+- [Data Model & Local Storage (SQLite + GRDB)](docs/DATA_MODEL_AND_STORAGE.md)
+- [Sync & External Integrations](docs/SYNC_AND_INTEGRATIONS.md)
+- [Security, Privacy & Permissions](docs/SECURITY_AND_PRIVACY.md)
+- [Build, CI/CD & Distribution ($0 Open-Source Pipeline)](docs/BUILD_CI_AND_DISTRIBUTION.md)
+- [Testing & Quality Strategy](docs/TESTING_STRATEGY.md)
