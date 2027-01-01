@@ -6,6 +6,29 @@ A fast, ultra-low-bloat, open-source native macOS calendar built in **Swift 6** 
 
 Created in [T3 Code](https://t3.codes).
 
+## Installation & First-Run (macOS Gatekeeper)
+
+### Homebrew (Recommended)
+```bash
+brew tap Aetios2009/tap
+brew install --cask --no-quarantine calendar
+```
+
+### Direct Download (GitHub Releases)
+Because this open-source app is **ad-hoc signed ($0)** and not notarized by Apple, macOS Gatekeeper will flag browser-downloaded `.app` bundles once on first launch:
+1. Open **System Settings → Privacy & Security** and click **Open Anyway**, **or**
+2. Clear the quarantine attribute in Terminal:
+   ```bash
+   xattr -cr /Applications/Calendar.app
+   ```
+
+### Build & Test Locally
+```bash
+swift test --parallel
+xcodegen generate
+open Calendar.xcodeproj
+```
+
 ## Planning & Architecture Documentation
 
 ### Product & Strategy

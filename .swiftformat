@@ -1,0 +1,4 @@
+--swiftversion 6.0
+--exclude .build,DerivedData
+--disable trailingCommas
+--maxwidth 140

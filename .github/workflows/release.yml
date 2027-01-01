@@ -1,0 +1,181 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version tag (e.g., v0.1.0)'
+        required: true
+        type: string
+      dry_run:
+        description: 'Build and package without publishing GitHub Release or Homebrew PR'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  package-and-release:
+    name: Build, Sign ($0 Ad-Hoc), Package & Release
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.version }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build Release Calendar.app (arm64)
+        run: |
+          xcodebuild \
+            -project Calendar.xcodeproj \
+            -scheme CalendarApp \
+            -configuration Release \
+            -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath DerivedData \
+            MARKETING_VERSION="${{ steps.meta.outputs.version }}" \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Ad-hoc code sign ($0) and verify
+        run: |
+          mkdir -p dist
+          cp -R "DerivedData/Build/Products/Release/Calendar.app" "dist/Calendar.app"
+          codesign --force --deep --sign - "dist/Calendar.app"
+          codesign --verify --deep --strict "dist/Calendar.app"
+
+      - name: Package .zip and .dmg with SHA-256 checksums
+        id: package
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          ZIP_NAME="Calendar-${VERSION}-macos.zip"
+          DMG_NAME="Calendar-${VERSION}-macos.dmg"
+
+          ditto -c -k --sequesterRsrc --keepParent "dist/Calendar.app" "dist/${ZIP_NAME}"
+
+          mkdir -p dist/dmg-staging
+          cp -R "dist/Calendar.app" "dist/dmg-staging/Calendar.app"
+          ln -s /Applications "dist/dmg-staging/Applications"
+          hdiutil create \
+            -volname "Calendar" \
+            -srcfolder "dist/dmg-staging" \
+            -ov \
+            -format UDZO \
+            "dist/${DMG_NAME}"
+          rm -rf dist/dmg-staging
+
+          (cd dist && shasum -a 256 "${ZIP_NAME}" "${DMG_NAME}" > checksums.sha256)
+          ZIP_SHA256=$(shasum -a 256 "dist/${ZIP_NAME}" | awk '{print $1}')
+
+          echo "zip_name=${ZIP_NAME}" >> "$GITHUB_OUTPUT"
+          echo "dmg_name=${DMG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "zip_sha256=${ZIP_SHA256}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate Sparkle EdDSA appcast.xml (optional)
+        if: ${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY != '' }}
+        env:
+          SPARKLE_EDDSA_PRIVATE_KEY: ${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY }}
+        run: |
+          SPARKLE_VERSION="2.7.0"
+          curl -sL "https://github.com/sparkle-project/Sparkle/releases/download/${SPARKLE_VERSION}/Sparkle-${SPARKLE_VERSION}.tar.xz" -o sparkle.tar.xz
+          mkdir -p sparkle-tools
+          tar -xf sparkle.tar.xz -C sparkle-tools
+          echo "$SPARKLE_EDDSA_PRIVATE_KEY" | ./sparkle-tools/bin/generate_appcast \
+            --ed-key-file - \
+            --download-url-prefix "https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}/" \
+            dist/
+          rm -rf sparkle.tar.xz sparkle-tools
+
+      - name: Create GitHub Release
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run == false }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          fail_on_unmatched_files: false
+          body: |
+            ## Installation
+
+            ### Homebrew (Recommended)
+            ```bash
+            brew tap Aetios2009/tap
+            brew install --cask --no-quarantine calendar
+            ```
+
+            ### Direct Download (`.dmg` / `.zip`)
+            This open-source build is **ad-hoc signed ($0)** and not notarized by Apple. On first launch, macOS Gatekeeper may show a warning:
+            1. Open **System Settings → Privacy & Security** and click **Open Anyway**, **or**
+            2. Run `xattr -cr /Applications/Calendar.app` in Terminal.
+          files: |
+            dist/${{ steps.package.outputs.zip_name }}
+            dist/${{ steps.package.outputs.dmg_name }}
+            dist/checksums.sha256
+            dist/appcast.xml
+
+      - name: Checkout Aetios2009/homebrew-tap
+        if: ${{ secrets.HOMEBREW_TAP_TOKEN != '' && (github.event_name != 'workflow_dispatch' || inputs.dry_run == false) }}
+        uses: actions/checkout@v4
+        with:
+          repository: Aetios2009/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: homebrew-tap
+
+      - name: Update Homebrew Cask formula
+        if: ${{ secrets.HOMEBREW_TAP_TOKEN != '' && (github.event_name != 'workflow_dispatch' || inputs.dry_run == false) }}
+        run: |
+          mkdir -p homebrew-tap/Casks
+          cat <<'EOF' > homebrew-tap/Casks/calendar.rb
+          cask "calendar" do
+            version "${{ steps.meta.outputs.version }}"
+            sha256 "${{ steps.package.outputs.zip_sha256 }}"
+
+            url "https://github.com/${{ github.repository }}/releases/download/v#{version}/Calendar-#{version}-macos.zip"
+            name "Calendar"
+            desc "Fast, ultra-low-bloat, open-source native macOS calendar"
+            homepage "https://github.com/${{ github.repository }}"
+
+            depends_on macos: ">= :sonoma"
+
+            app "Calendar.app"
+
+            caveats <<~EOS
+              Calendar is ad-hoc signed ($0 open-source build) and not notarized by Apple.
+              If you did not install with `--no-quarantine`, clear the quarantine attribute before opening:
+                xattr -cr /Applications/Calendar.app
+            EOS
+          end
+          EOF
+
+      - name: Open PR to Aetios2009/homebrew-tap
+        if: ${{ secrets.HOMEBREW_TAP_TOKEN != '' && (github.event_name != 'workflow_dispatch' || inputs.dry_run == false) }}
+        uses: peter-evans/create-pull-request@v7
+        with:
+          path: homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          commit-message: "calendar ${{ steps.meta.outputs.version }}"
+          title: "Update calendar to ${{ steps.meta.outputs.version }}"
+          body: "Automated Cask update for `Calendar` `${{ steps.meta.outputs.tag }}`."
+          branch: "bump-calendar-${{ steps.meta.outputs.version }}"
+          delete-branch: true

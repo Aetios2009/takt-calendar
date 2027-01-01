@@ -1,0 +1,34 @@
+# Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved
+
+# Xcode & XcodeGen
+*.xcodeproj
+*.xcworkspace
+DerivedData/
+xcuserdata/
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Release & Signing Artifacts
+dist/
+*.app/
+*.zip
+*.dmg
+checksums.sha256
+*.p12
+*.cer
+*.mobileprovision
+*sparkle_private_key*
+.env
+
+# macOS & Editors
+.DS_Store
+.AppleDouble
+.LSOverride
+.vscode/
+*.swp
+*~
