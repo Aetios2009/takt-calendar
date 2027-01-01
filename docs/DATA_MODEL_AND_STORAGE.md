@@ -11,6 +11,8 @@ All calendar data is persisted locally in a single SQLite database managed by **
 - `provider` (`TEXT NOT NULL`) — `eventkit` | `google` | `caldav` | `notion` | `local`
 - `display_name` (`TEXT NOT NULL`)
 - `email_or_handle` (`TEXT`)
+- `avatar_url` (`TEXT`)
+- `oauth_client_id` (`TEXT`) — Optional per-account BYO OAuth Client ID reference
 - `is_enabled` (`INTEGER NOT NULL DEFAULT 1`)
 - `created_at` (`REAL NOT NULL`)
 
@@ -19,7 +21,9 @@ All calendar data is persisted locally in a single SQLite database managed by **
 - `account_id` (`TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE`)
 - `remote_id` (`TEXT NOT NULL`)
 - `title` (`TEXT NOT NULL`)
+- `color_id` (`TEXT`) — Provider palette ID (e.g., Google calendar `1`–`24`)
 - `color_hex` (`TEXT NOT NULL`)
+- `access_role` (`TEXT NOT NULL DEFAULT 'owner'`) — `owner` | `writer` | `reader` | `freeBusyReader`
 - `is_visible` (`INTEGER NOT NULL DEFAULT 1`)
 - `is_read_only` (`INTEGER NOT NULL DEFAULT 0`)
 - `is_primary` (`INTEGER NOT NULL DEFAULT 0`)
@@ -53,6 +57,8 @@ All calendar data is persisted locally in a single SQLite database managed by **
 - `guests_can_see_other_guests` (`INTEGER NOT NULL DEFAULT 1`)
 - `transparency` (`TEXT NOT NULL DEFAULT 'opaque'`) — `opaque` (Busy) | `transparent` (Free)
 - `visibility` (`TEXT NOT NULL DEFAULT 'default'`) — `default` | `public` | `private`
+- `color_id` (`TEXT`) — Provider event palette ID (e.g., Google event `1`–`11`)
+- `conference_json` (`TEXT`) — Raw provider conferencing payload (`conferenceData` / entry points)
 - `reminders_json` (`TEXT`) — JSON array of `{method, minutes}` overrides
 - `etag` (`TEXT`)
 - `updated_at` (`REAL NOT NULL`)
@@ -99,6 +105,7 @@ All calendar data is persisted locally in a single SQLite database managed by **
 - `idx_events_range` on `events(calendar_id, start_timestamp, end_timestamp)` — Powers microsecond viewport queries for single events.
 - `idx_events_recurring` on `events(calendar_id, rrule, recurrence_end_timestamp) WHERE rrule IS NOT NULL` — Fetches only active recurring masters that could intersect the visible window.
 - `idx_events_remote` on `events(calendar_id, remote_id)` — Fast lookup during incremental provider sync.
+- `idx_events_master` on `events(calendar_id, recurring_master_id) WHERE recurring_master_id IS NOT NULL` — Fast lookup/reconciliation of `RECURRENCE-ID` and cancelled exceptions.
 - Optional **FTS5 virtual table** (`events_fts`) on `(title, location, notes)` for instant `Cmd+F` and `/` search across years of history.
 
 ---

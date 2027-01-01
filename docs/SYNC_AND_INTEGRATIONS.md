@@ -20,11 +20,12 @@ Additional providers (**Apple `EventKit`**, **CalDAV**, and **Notion**) are inte
 
 ## 2. OAuth2 PKCE (Google MVP & Future Notion)
 
-- Uses **OAuth 2.0 with PKCE** (`ASWebAuthenticationSession` or loopback `http://127.0.0.1:<ephemeral_port>`).
-- Requests **only minimal calendar scopes** (`calendar.events`, `calendar.readonly` / calendar list) for two-way sync.
-- No client secret is embedded in the open-source binary.
-- Tokens (access + refresh) are stored in the **macOS Keychain** (`kSecClassGenericPassword`) and refreshed transparently before expiry.
-- **Note on Google OAuth Verification ($0):** During early open-source releases, users can either authorize an unverified test/public client (with Google's standard consent warning) or paste their own free Google Cloud OAuth Client ID in Settings.
+See [GOOGLE_OAUTH_AND_API_SPEC.md](./GOOGLE_OAUTH_AND_API_SPEC.md) for the complete OAuth 2.0 and REST API v3 specification.
+
+- Uses **OAuth 2.0 with PKCE (`S256`)** via a **Desktop app** client, a temporary `NWListener` loopback HTTP listener (`http://127.0.0.1:<ephemeral_port>/callback`), and the user's default system browser (`NSWorkspace.shared.open`).
+- Requests only the minimal scopes needed: `calendar.events`, `calendar.calendarlist.readonly`, `openid`, `userinfo.email`, and `userinfo.profile`.
+- **Google `client_secret` & `$0` Verification Reality:** Google requires Desktop app clients to send their non-confidential `client_secret` on `/token` even when PKCE is enabled. Users can either authorize the app's Desktop client (free Sensitive-scope Google verification targeted for Milestone 4) or import their own Google Cloud `client_secret_*.json` (BYO Client ID) in `Settings → Accounts`.
+- Tokens (access + refresh) and optional BYO client credentials are stored in the **macOS Keychain** (`kSecClassGenericPassword`) and refreshed via single-flight coalescing before expiry.
 
 ---
 

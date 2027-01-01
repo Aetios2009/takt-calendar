@@ -30,7 +30,7 @@ Native macOS top menu bar (`App Name | File | Edit | View | Window | Help`) hand
 
 A clean, minimal first-run screen (shown only when no calendar accounts or local calendars are configured yet):
 - **Zero proprietary sign-in:** No app account, no email/password wall, no telemetry.
-- **Primary Action — Connect Google Calendar:** OAuth sign-in requesting **only minimal calendar scopes** (`calendar.events`, `calendar.readonly` / calendar list) for two-way sync. Supports connecting multiple Google accounts.
+- **Primary Action — Connect Google Calendar:** OAuth sign-in requesting **only minimal scopes** (`calendar.events`, `calendar.calendarlist.readonly`, `openid`, `userinfo.email`, `userinfo.profile`) for two-way sync. Supports connecting multiple Google accounts and optional BYO Google Cloud OAuth credentials.
 - **Secondary Action — Import `.ics` / Start Local:** Allows importing a `.ics` calendar file or starting immediately without a cloud account.
 - Once connected or skipped, the Welcome Screen closes and future launches open straight into the Main Window.
 

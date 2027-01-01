@@ -13,7 +13,7 @@
 ## 2. Credential Management
 
 - **macOS Keychain (`Security.framework`):** All OAuth2 access/refresh tokens and CalDAV passwords are stored in the user's login Keychain, never in `UserDefaults`, SQLite, or plain-text config files.
-- **OAuth2 PKCE:** Uses ephemeral code verifiers and loopback/custom-scheme redirects so no hardcoded OAuth client secrets are shipped in the open-source repository.
+- **OAuth2 PKCE:** Uses ephemeral `S256` code verifiers, cryptographic `state`, and `127.0.0.1:<ephemeral_port>` loopback redirects (`NWListener`) via the system browser. Because Google's token endpoint mandates a non-confidential Desktop `client_secret` even with PKCE, Takt also supports **Bring Your Own Google Cloud OAuth Client** (`client_secret_*.json`) in `Settings → Accounts` for zero embedded client credentials (see [GOOGLE_OAUTH_AND_API_SPEC.md](./GOOGLE_OAUTH_AND_API_SPEC.md)).
 
 ---
 

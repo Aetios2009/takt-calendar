@@ -5,7 +5,7 @@ This roadmap breaks the project into incremental, shippable milestones. Each mil
 ---
 
 ## Milestone 0 — Design Freeze, Repository & CI Scaffold
-- Complete all design specifications (App Structure, Visual Spec, Google OAuth & API edge cases, Event/Recurrence workflows, macOS Lifecycle).
+- Complete all design specifications (App Structure, Visual Spec, [Google OAuth & API Spec](./GOOGLE_OAUTH_AND_API_SPEC.md), Event/Recurrence workflows, macOS Lifecycle).
 - Initialize `Package.swift` (`CalendarCore`, `CalendarStorage`, `CalendarSync`, `CalendarUI`) and `XcodeGen` (`project.yml`).
 - Set up `.gitignore` and GitHub Actions `ci.yml` (`swift test` + `xcodebuild` on `macos-latest`).
 - Add `GRDB.swift` dependency and initial SQLite schema + migrations.

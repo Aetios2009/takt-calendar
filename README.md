@@ -52,6 +52,7 @@ open Takt.xcodeproj
 - [Architecture & Module Boundaries](docs/ARCHITECTURE_AND_MODULES.md)
 - [Data Model & Local Storage (SQLite + GRDB)](docs/DATA_MODEL_AND_STORAGE.md)
 - [Sync & External Integrations](docs/SYNC_AND_INTEGRATIONS.md)
+- [Google OAuth & Calendar API Spec](docs/GOOGLE_OAUTH_AND_API_SPEC.md)
 - [Security, Privacy & Permissions](docs/SECURITY_AND_PRIVACY.md)
 - [Build, CI/CD & Distribution](docs/BUILD_CI_AND_DISTRIBUTION.md)
 - [Testing & Quality Strategy](docs/TESTING_STRATEGY.md)

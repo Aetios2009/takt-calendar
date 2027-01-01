@@ -15,7 +15,7 @@
 ## 2. Scope of the Ugly Functional MVP
 
 ### Included (Must Work End-to-End)
-- **Google OAuth2 PKCE Login:** Sign in via system browser (`ASWebAuthenticationSession` or `127.0.0.1` loopback), exchange auth code for access + refresh tokens, store securely in macOS Keychain, and handle token refresh + sign-out.
+- **Google OAuth2 PKCE Login:** Sign in via system browser + `127.0.0.1` loopback listener (`NWListener`), exchange auth code (with Desktop `client_secret` + PKCE `code_verifier`, supporting BYO `client_secret_*.json`) for access + refresh tokens, store securely in macOS Keychain, and handle single-flight token refresh + sign-out.
 - **Multi-Account Support:** Connect 1+ Google accounts and list all calendars (`calendarList.list`).
 - **Incremental Sync (`syncToken`):** Initial pull into SQLite (`GRDB.swift`), subsequent delta sync, and `410 Gone` automatic recovery.
 - **Ugly Barebones UI (Plain SwiftUI):**
