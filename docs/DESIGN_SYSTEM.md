@@ -22,7 +22,7 @@ This document defines the visual language and rendering architecture that give t
 Pure SwiftUI `ForEach` + `GeometryReader` grids struggle when rendering 200+ overlapping events with continuous hover, drag, and 60Hz scrolling due to view-graph diffing and `sizeThatFits` passes.
 
 Therefore, `CalendarUI` splits responsibilities:
-- **SwiftUI (~85%):** Sidebar, mini-month, inspector panel, settings window, onboarding, top bar search, and menu bar popover.
+- **SwiftUI (~85%):** Sidebar, mini-month, inspector panel, settings window, welcome screen, menu bar popover, and *(Milestone 2)* top bar search.
 - **AppKit (~15%):** `TimeGridView` (`NSView` wrapped via `NSViewRepresentable`) inside an `NSScrollView` for the Day/Week time grid.
 
 ---

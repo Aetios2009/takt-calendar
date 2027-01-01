@@ -46,6 +46,6 @@ Planned for Milestone 2 (see [FUTURE_FEATURES.md](./FUTURE_FEATURES.md)):
 
 - `Esc` follows a strict, predictable stack:
   1. Cancel active drag/resize or inline edit
-  2. Dismiss floating Event Popover, Go-to-Date popover, or collapse Top Bar search
+  2. Dismiss floating Event Popover *(or Milestone 2 Go-to-Date popover / Top Bar search)*
   3. Deselect currently selected event
   4. Return focus to the main time grid

@@ -17,7 +17,7 @@ The app has **no web-style routes** and **no proprietary account wall**. Everyth
 
 ## 2. Standard macOS Menu Bar
 
-Native macOS top menu bar (`App Name | File | Edit | View | Window | Help`) handles standard desktop actions cleanly without cluttering the window chrome:
+Native macOS top menu bar (`Takt | File | Edit | View | Window | Help`) handles standard desktop actions cleanly without cluttering the window chrome:
 - **App Menu:** About, Settings… (`Cmd+,`), Quit
 - **File:** New Event (`Cmd+N`), Import `.ics` Calendar File…, Export `.ics`…
 - **Edit:** Undo, Redo, Cut, Copy, Paste, Delete Event
@@ -82,7 +82,7 @@ Always-available lightweight utility (runs even when the Main Window is closed):
 - **Popover Content (Read-Only Upcoming List):**
   - Relative time header (e.g., `Ending in 1 day 5 h 4 min` or `Starting in 15 min`).
   - Upcoming events grouped by day (`Tomorrow`, `Sat Jan 2, 2027`, etc.) with colored vertical calendar bars, start time, and title.
-  - Bottom actions: `Open [App Name]`, `Settings...`, `Quit [App Name] Completely`.
+  - Bottom actions: `Open Takt`, `Settings...`, `Quit Takt Completely`.
 - *Excluded from MVP:* Quick-add input, inline join buttons, or separate Today's Agenda tabs.
 
 ---
