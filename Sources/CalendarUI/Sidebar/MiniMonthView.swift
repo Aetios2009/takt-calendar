@@ -1,0 +1,303 @@
+import Foundation
+import SwiftUI
+
+/// Single day cell produced by `MiniMonthGridBuilder`.
+public struct MiniMonthDay: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let date: Date
+    public let dayNumber: Int
+    public let isInDisplayedMonth: Bool
+    public let isToday: Bool
+    public let isSelected: Bool
+    public let hasEvents: Bool
+
+    public init(
+        date: Date,
+        dayNumber: Int,
+        isInDisplayedMonth: Bool,
+        isToday: Bool,
+        isSelected: Bool,
+        hasEvents: Bool
+    ) {
+        self.date = date
+        self.dayNumber = dayNumber
+        self.isInDisplayedMonth = isInDisplayedMonth
+        self.isToday = isToday
+        self.isSelected = isSelected
+        self.hasEvents = hasEvents
+        self.id = "\(Int64(date.timeIntervalSince1970))"
+    }
+}
+
+/// Pure, testable calendar grid math for the sidebar Mini-Month navigator.
+public enum MiniMonthGridBuilder {
+    /// Generates a 6-row × 7-column (`42`-cell) month grid honoring `weekStartsOn`.
+    public static func buildGrid(
+        for displayedMonth: Date,
+        selectedDate: Date,
+        today: Date = Date(),
+        weekStartsOn: WeekdayStart = .monday,
+        eventDates: Set<DateComponents> = [],
+        calendar baseCalendar: Calendar = .current
+    ) -> [MiniMonthDay] {
+        var calendar = baseCalendar
+        calendar.firstWeekday = weekStartsOn.firstWeekday
+        calendar.minimumDaysInFirstWeek = 1
+
+        let monthComponents = calendar.dateComponents([.year, .month], from: displayedMonth)
+        guard let firstOfMonth = calendar.date(from: monthComponents) else {
+            return []
+        }
+
+        let firstWeekday = calendar.component(.weekday, from: firstOfMonth)
+        let leadingDays = (firstWeekday - weekStartsOn.firstWeekday + 7) % 7
+        guard let gridStart = calendar.date(byAdding: .day, value: -leadingDays, to: firstOfMonth) else {
+            return []
+        }
+
+        let displayedYear = monthComponents.year
+        let displayedMonthNumber = monthComponents.month
+        let selectedKey = dayComponents(for: selectedDate, calendar: calendar)
+        let todayKey = dayComponents(for: today, calendar: calendar)
+
+        var cells: [MiniMonthDay] = []
+        cells.reserveCapacity(42)
+
+        for offset in 0..<42 {
+            guard let cellDate = calendar.date(byAdding: .day, value: offset, to: gridStart) else { continue }
+            let comps = dayComponents(for: cellDate, calendar: calendar)
+            let isInMonth = (comps.year == displayedYear && comps.month == displayedMonthNumber)
+            let dayNum = comps.day ?? 1
+            cells.append(
+                MiniMonthDay(
+                    date: cellDate,
+                    dayNumber: dayNum,
+                    isInDisplayedMonth: isInMonth,
+                    isToday: comps == todayKey,
+                    isSelected: comps == selectedKey,
+                    hasEvents: eventDates.contains(comps)
+                )
+            )
+        }
+        return cells
+    }
+
+    public static func dayComponents(for date: Date, calendar: Calendar = .current) -> DateComponents {
+        calendar.dateComponents([.year, .month, .day], from: date)
+    }
+
+    public static func weekdaySymbols(weekStartsOn: WeekdayStart) -> [String] {
+        switch weekStartsOn {
+        case .monday:
+            return ["M", "T", "W", "T", "F", "S", "S"]
+        case .sunday:
+            return ["S", "M", "T", "W", "T", "F", "S"]
+        }
+    }
+
+    public static func monthTitle(for displayedMonth: Date, calendar: Calendar = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = "MMMM"
+        return formatter.string(from: displayedMonth)
+    }
+
+    public static func yearString(for displayedMonth: Date, calendar: Calendar = .current) -> String {
+        String(calendar.component(.year, from: displayedMonth))
+    }
+
+    public static func shiftMonth(_ date: Date, by delta: Int, calendar: Calendar = .current) -> Date {
+        calendar.date(byAdding: .month, value: delta, to: date) ?? date
+    }
+
+    public static func isSameMonth(_ lhs: Date, _ rhs: Date, calendar: Calendar = .current) -> Bool {
+        let a = calendar.dateComponents([.year, .month], from: lhs)
+        let b = calendar.dateComponents([.year, .month], from: rhs)
+        return a.year == b.year && a.month == b.month
+    }
+}
+
+/// Compact sidebar mini-month navigator (`VISUAL_SPEC.md` §5.1).
+public struct MiniMonthView: View {
+    @Environment(\.taktTheme) private var theme
+
+    public let selectedDate: Date
+    public let weekStartsOn: WeekdayStart
+    public let eventDates: Set<DateComponents>
+    public let today: Date
+    public let onSelectDate: (Date) -> Void
+
+    @State private var displayedMonth: Date
+    @State private var isHeaderHovered = false
+
+    public init(
+        selectedDate: Date,
+        weekStartsOn: WeekdayStart,
+        eventDates: Set<DateComponents> = [],
+        today: Date = Date(),
+        onSelectDate: @escaping (Date) -> Void
+    ) {
+        self.selectedDate = selectedDate
+        self.weekStartsOn = weekStartsOn
+        self.eventDates = eventDates
+        self.today = today
+        self.onSelectDate = onSelectDate
+        self._displayedMonth = State(initialValue: selectedDate)
+    }
+
+    private var gridCells: [MiniMonthDay] {
+        MiniMonthGridBuilder.buildGrid(
+            for: displayedMonth,
+            selectedDate: selectedDate,
+            today: today,
+            weekStartsOn: weekStartsOn,
+            eventDates: eventDates
+        )
+    }
+
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(minimum: 22), spacing: 0), count: 7)
+    }
+
+    public var body: some View {
+        VStack(spacing: 4) {
+            // Header row (24 pt): Month + Year, chevrons fade in on hover
+            HStack(spacing: 5) {
+                Text(MiniMonthGridBuilder.monthTitle(for: displayedMonth))
+                    .font(TaktTypography.sidebarMiniMonthTitleFont)
+                    .tracking(-0.13)
+                    .foregroundStyle(theme.textPrimary.color)
+                Text(MiniMonthGridBuilder.yearString(for: displayedMonth))
+                    .font(.system(size: 13, weight: .regular).monospacedDigit())
+                    .foregroundStyle(theme.textMuted.color)
+
+                Spacer(minLength: 4)
+
+                HStack(spacing: 2) {
+                    MiniMonthChevronButton(systemImage: "chevron.left", helpText: "Previous Month") {
+                        displayedMonth = MiniMonthGridBuilder.shiftMonth(displayedMonth, by: -1)
+                    }
+                    MiniMonthChevronButton(systemImage: "chevron.right", helpText: "Next Month") {
+                        displayedMonth = MiniMonthGridBuilder.shiftMonth(displayedMonth, by: 1)
+                    }
+                }
+                .opacity(isHeaderHovered ? 1.0 : 0.45)
+                .animation(.easeOut(duration: 0.15), value: isHeaderHovered)
+            }
+            .frame(height: 24)
+            .contentShape(Rectangle())
+            .onHover { isHeaderHovered = $0 }
+
+            // Weekday strip (20 pt)
+            LazyVGrid(columns: columns, spacing: 0) {
+                ForEach(Array(MiniMonthGridBuilder.weekdaySymbols(weekStartsOn: weekStartsOn).enumerated()), id: \.offset) { _, symbol in
+                    Text(symbol)
+                        .font(TaktTypography.sidebarWeekdayFont)
+                        .tracking(0.21)
+                        .foregroundStyle(theme.textMuted.color)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 20)
+                }
+            }
+
+            // 6-row × 7-column day grid (22 pt rows)
+            LazyVGrid(columns: columns, spacing: 0) {
+                ForEach(gridCells) { cell in
+                    MiniMonthDayCell(day: cell) {
+                        if !cell.isInDisplayedMonth {
+                            displayedMonth = cell.date
+                        }
+                        onSelectDate(cell.date)
+                    }
+                }
+            }
+        }
+        .onChange(of: selectedDate) { _, newDate in
+            if !MiniMonthGridBuilder.isSameMonth(displayedMonth, newDate) {
+                displayedMonth = newDate
+            }
+        }
+    }
+}
+
+private struct MiniMonthChevronButton: View {
+    @Environment(\.taktTheme) private var theme
+    let systemImage: String
+    let helpText: String
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textSecondary.color)
+                .frame(width: 16, height: 16)
+                .background(isHovered ? theme.bgHover.color : .clear)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct MiniMonthDayCell: View {
+    @Environment(\.taktTheme) private var theme
+    let day: MiniMonthDay
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                if day.isToday {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(theme.todayPill.color)
+                        .frame(width: 22, height: 20)
+                } else if day.isSelected {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(theme.textMuted.withOpacity(0.45).color, lineWidth: 1)
+                        .frame(width: 22, height: 20)
+                } else if isHovered {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(theme.bgHover.color)
+                        .frame(width: 22, height: 20)
+                }
+
+                VStack(spacing: 1) {
+                    Text("\(day.dayNumber)")
+                        .font(day.isToday ? TaktTypography.sidebarMiniMonthTodayFont : TaktTypography.sidebarMiniMonthDayFont)
+                        .foregroundStyle(textColor)
+                        .opacity(day.isInDisplayedMonth || day.isToday ? 1.0 : 0.38)
+
+                    if day.hasEvents {
+                        Circle()
+                            .fill(day.isToday ? theme.todayText.withOpacity(0.75).color : theme.textMuted.withOpacity(0.65).color)
+                            .frame(width: 2.5, height: 2.5)
+                    } else {
+                        Spacer()
+                            .frame(width: 2.5, height: 2.5)
+                    }
+                }
+                .offset(y: day.hasEvents ? 1 : 0)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+
+    private var textColor: Color {
+        if day.isToday {
+            return theme.todayText.color
+        }
+        if day.isSelected {
+            return theme.textPrimary.color
+        }
+        return day.isInDisplayedMonth ? theme.textSecondary.color : theme.textMuted.color
+    }
+}
