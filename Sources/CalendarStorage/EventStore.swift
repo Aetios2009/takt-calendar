@@ -129,6 +129,14 @@ public final class EventStore: Sendable {
 
     public func deleteCalendar(id: UUID) async throws {
         try await databaseManager.dbWriter.write { db in
+            try db.execute(
+                sql: """
+                    DELETE FROM pending_mutations
+                    WHERE entity_type = 'event'
+                      AND entity_id IN (SELECT id FROM events WHERE calendar_id = ?)
+                """,
+                arguments: [id.uuidString]
+            )
             try db.execute(sql: "DELETE FROM calendars WHERE id = ?", arguments: [id.uuidString])
         }
     }
@@ -177,8 +185,10 @@ public final class EventStore: Sendable {
     public func upsertEvents(_ events: [Event]) async throws {
         let records = events.map(EventRecord.init(from:))
         try await databaseManager.dbWriter.write { db in
+            var idMap: [String: String] = [:]
             for record in records {
-                try record.save(db)
+                let persistedID = try Self.saveEventRecord(record, idMap: idMap, in: db)
+                idMap[record.id] = persistedID
             }
         }
     }
@@ -437,6 +447,7 @@ public final class EventStore: Sendable {
         }
     }
 
+    /// Deletes an event and any child overrides/exceptions linked via `recurring_master_id`.
     public func deleteEvent(id: UUID) async throws {
         try await databaseManager.dbWriter.write { db in
             try db.execute(
@@ -446,11 +457,25 @@ public final class EventStore: Sendable {
         }
     }
 
+    /// Deletes only the single event row matching `id` without cascading to child
+    /// overrides or exceptions that share `recurring_master_id`.
+    public func deleteSingleEventRow(id: UUID) async throws {
+        try await databaseManager.dbWriter.write { db in
+            try db.execute(
+                sql: "DELETE FROM events WHERE id = ?",
+                arguments: [id.uuidString]
+            )
+        }
+    }
+
     public func fetchOccurrences(
         in window: DateInterval,
         calendarIDs: Set<UUID>? = nil
     ) async throws -> [EventOccurrence] {
-        try await databaseManager.dbWriter.read { db in
+        if let calendarIDs, calendarIDs.isEmpty {
+            return []
+        }
+        return try await databaseManager.dbWriter.read { db in
             try Self.queryOccurrences(db: db, in: window, calendarIDs: calendarIDs)
         }
     }
@@ -459,6 +484,12 @@ public final class EventStore: Sendable {
         in window: DateInterval,
         calendarIDs: Set<UUID>? = nil
     ) -> AsyncThrowingStream<[EventOccurrence], Error> {
+        if let calendarIDs, calendarIDs.isEmpty {
+            return AsyncThrowingStream { continuation in
+                continuation.yield([])
+                continuation.finish()
+            }
+        }
         let observation = ValueObservation.tracking { db in
             try Self.queryOccurrences(db: db, in: window, calendarIDs: calendarIDs)
         }
@@ -469,7 +500,62 @@ public final class EventStore: Sendable {
                         continuation.yield(occurrences)
                     }
                     continuation.finish()
+                } catch is CancellationError {
+                    continuation.finish()
                 } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+    }
+
+    /// Observes occurrences in `window`, emitting the initial snapshot immediately
+    /// and coalescing rapid subsequent database writes across `debounce`.
+    public func observeOccurrences(
+        in window: DateInterval,
+        calendarIDs: Set<UUID>? = nil,
+        debounce: Duration
+    ) -> AsyncThrowingStream<[EventOccurrence], Error> {
+        if let calendarIDs, calendarIDs.isEmpty {
+            return AsyncThrowingStream { continuation in
+                continuation.yield([])
+                continuation.finish()
+            }
+        }
+        let observation = ValueObservation.tracking { db in
+            try Self.queryOccurrences(db: db, in: window, calendarIDs: calendarIDs)
+        }
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                var debounceTask: Task<Void, Never>?
+                var emittedInitial = false
+                do {
+                    for try await occurrences in observation.values(in: databaseManager.dbWriter) {
+                        if !emittedInitial || debounce <= .zero {
+                            emittedInitial = true
+                            continuation.yield(occurrences)
+                        } else {
+                            debounceTask?.cancel()
+                            debounceTask = Task {
+                                do {
+                                    try await Task.sleep(for: debounce)
+                                    continuation.yield(occurrences)
+                                } catch {
+                                    // Cancelled by a newer emission or stream termination.
+                                }
+                            }
+                        }
+                    }
+                    debounceTask?.cancel()
+                    continuation.finish()
+                } catch is CancellationError {
+                    debounceTask?.cancel()
+                    continuation.finish()
+                } catch {
+                    debounceTask?.cancel()
                     continuation.finish(throwing: error)
                 }
             }
@@ -491,6 +577,7 @@ public final class EventStore: Sendable {
                 FROM events
                 JOIN events_fts ON events_fts.rowid = events.rowid
                 WHERE events_fts MATCH ?
+                  AND events.status != 'cancelled'
                 ORDER BY bm25(events_fts), events.start_timestamp DESC
                 LIMIT ?
             """
@@ -513,7 +600,7 @@ public final class EventStore: Sendable {
         try await databaseManager.dbWriter.read { db in
             try PendingMutationRecord
                 .filter(Column("account_id") == accountID.uuidString)
-                .order(Column("created_at").asc)
+                .order(Column("created_at").asc, Column("id").asc)
                 .fetchAll(db)
                 .compactMap { $0.toDomain() }
         }
@@ -522,7 +609,7 @@ public final class EventStore: Sendable {
     public func fetchAllPendingMutations() async throws -> [PendingMutation] {
         try await databaseManager.dbWriter.read { db in
             try PendingMutationRecord
-                .order(Column("created_at").asc)
+                .order(Column("created_at").asc, Column("id").asc)
                 .fetchAll(db)
                 .compactMap { $0.toDomain() }
         }
@@ -571,17 +658,44 @@ public final class EventStore: Sendable {
                 )
             }
 
+            var idMap: [String: String] = [:]
+            var skippedDirtyIDs: Set<String> = []
             for record in eventRecords {
-                try record.save(db)
+                let effectiveRecord: EventRecord
+                if let masterID = record.recurringMasterID, let remappedMaster = idMap[masterID] {
+                    var copy = record
+                    copy.recurringMasterID = remappedMaster
+                    effectiveRecord = copy
+                } else {
+                    effectiveRecord = record
+                }
+
+                // Never clobber local uncommitted edits (`is_dirty = 1`) during a server sync pull.
+                if !effectiveRecord.isDirty {
+                    if let dirtyID = try Self.existingDirtyEventID(matching: effectiveRecord, in: db) {
+                        idMap[record.id] = dirtyID
+                        skippedDirtyIDs.insert(dirtyID)
+                        continue
+                    }
+                }
+
+                let persistedID = try Self.saveEventRecord(effectiveRecord, idMap: idMap, in: db)
+                idMap[record.id] = persistedID
             }
 
             for (eventID, attendees) in attendeesByEventID {
+                let effectiveEventID = idMap[eventID.uuidString] ?? eventID.uuidString
+                if skippedDirtyIDs.contains(effectiveEventID) {
+                    continue
+                }
                 try db.execute(
                     sql: "DELETE FROM event_attendees WHERE event_id = ?",
-                    arguments: [eventID.uuidString]
+                    arguments: [effectiveEventID]
                 )
                 for attendee in attendees {
-                    try EventAttendeeRecord(from: attendee).save(db)
+                    var record = EventAttendeeRecord(from: attendee)
+                    record.eventID = effectiveEventID
+                    try record.save(db)
                 }
             }
 
@@ -593,8 +707,7 @@ public final class EventStore: Sendable {
                         VALUES (?, ?, ?, ?)
                         ON CONFLICT(email) DO UPDATE SET
                             display_name = COALESCE(excluded.display_name, recent_attendees.display_name),
-                            last_seen_at = MAX(recent_attendees.last_seen_at, excluded.last_seen_at),
-                            use_count = recent_attendees.use_count + 1
+                            last_seen_at = MAX(recent_attendees.last_seen_at, excluded.last_seen_at)
                     """,
                     arguments: [
                         normalized,
@@ -642,6 +755,30 @@ public final class EventStore: Sendable {
                 .order(Column("is_organizer").desc, Column("email").asc)
                 .fetchAll(db)
                 .compactMap { $0.toDomain() }
+        }
+    }
+
+    public func fetchAttendees(forEventIDs eventIDs: [UUID]) async throws -> [UUID: [EventAttendee]] {
+        let uniqueIDs = Array(Set(eventIDs)).map(\.uuidString)
+        guard !uniqueIDs.isEmpty else { return [:] }
+
+        return try await databaseManager.dbWriter.read { db in
+            var grouped: [UUID: [EventAttendee]] = [:]
+            let chunkSize = 500
+            for start in stride(from: 0, to: uniqueIDs.count, by: chunkSize) {
+                let chunk = Array(uniqueIDs[start..<min(start + chunkSize, uniqueIDs.count)])
+                let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
+                let sql = """
+                    SELECT * FROM event_attendees
+                    WHERE event_id IN (\(placeholders))
+                    ORDER BY event_id ASC, is_organizer DESC, email ASC
+                """
+                let records = try EventAttendeeRecord.fetchAll(db, sql: sql, arguments: StatementArguments(chunk))
+                for attendee in records.compactMap({ $0.toDomain() }) {
+                    grouped[attendee.eventID, default: []].append(attendee)
+                }
+            }
+            return grouped
         }
     }
 
@@ -714,6 +851,61 @@ public final class EventStore: Sendable {
     }
 
     // MARK: - Internal Helpers
+
+    /// Returns the ID of an existing dirty (`is_dirty = 1`) row matching `record` by
+    /// either primary key `id` or `(calendar_id, remote_id)`, so server sync pulls do
+    /// not silently overwrite uncommitted local edits.
+    private static func existingDirtyEventID(
+        matching record: EventRecord,
+        in db: Database
+    ) throws -> String? {
+        if let remoteID = record.remoteID, !remoteID.isEmpty {
+            return try String.fetchOne(
+                db,
+                sql: """
+                    SELECT id FROM events
+                    WHERE is_dirty = 1
+                      AND (id = ? OR (calendar_id = ? AND remote_id = ?))
+                    LIMIT 1
+                """,
+                arguments: [record.id, record.calendarID, remoteID]
+            )
+        }
+        return try String.fetchOne(
+            db,
+            sql: "SELECT id FROM events WHERE id = ? AND is_dirty = 1 LIMIT 1",
+            arguments: [record.id]
+        )
+    }
+
+    /// Saves an event while deduplicating on `(calendar_id, remote_id)` so re-syncing
+    /// under a different generated UUID updates the existing row in place instead of
+    /// duplicating it or cascading away attendees, links, and child overrides.
+    private static func saveEventRecord(
+        _ record: EventRecord,
+        idMap: [String: String],
+        in db: Database
+    ) throws -> String {
+        var mutable = record
+        if let masterID = mutable.recurringMasterID, let remappedMaster = idMap[masterID] {
+            mutable.recurringMasterID = remappedMaster
+        }
+        if let remoteID = mutable.remoteID, !remoteID.isEmpty {
+            if let existingID = try String.fetchOne(
+                db,
+                sql: """
+                    SELECT id FROM events
+                    WHERE calendar_id = ? AND remote_id = ? AND id != ?
+                    LIMIT 1
+                """,
+                arguments: [mutable.calendarID, remoteID, mutable.id]
+            ), existingID != mutable.recurringMasterID {
+                mutable.id = existingID
+            }
+        }
+        try mutable.save(db)
+        return mutable.id
+    }
 
     private static func queryOccurrences(
         db: Database,

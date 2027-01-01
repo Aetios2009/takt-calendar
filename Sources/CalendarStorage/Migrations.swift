@@ -178,6 +178,123 @@ public enum CalendarMigrations {
             """)
         }
 
+        migrator.registerMigration("v4_performance_indexes") { db in
+            // Deduplicate any legacy `(calendar_id, remote_id)` collisions before creating
+            // the partial unique index, keeping the highest-priority row (dirty, newest, last inserted).
+            let duplicatePairs = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT loser.id AS loser_id, winner.id AS winner_id
+                    FROM events AS loser
+                    JOIN events AS winner
+                      ON winner.calendar_id = loser.calendar_id
+                     AND winner.remote_id = loser.remote_id
+                     AND winner.id != loser.id
+                    WHERE loser.remote_id IS NOT NULL
+                      AND loser.remote_id != ''
+                      AND NOT EXISTS (
+                          SELECT 1 FROM events AS better
+                          WHERE better.calendar_id = winner.calendar_id
+                            AND better.remote_id = winner.remote_id
+                            AND (
+                                better.is_dirty > winner.is_dirty
+                                OR (better.is_dirty = winner.is_dirty AND better.updated_at > winner.updated_at)
+                                OR (better.is_dirty = winner.is_dirty
+                                    AND better.updated_at = winner.updated_at
+                                    AND better.rowid > winner.rowid)
+                            )
+                      )
+                """
+            )
+
+            for pair in duplicatePairs {
+                let loserID: String = pair["loser_id"]
+                let winnerID: String = pair["winner_id"]
+                try db.execute(
+                    sql: "UPDATE events SET recurring_master_id = ? WHERE recurring_master_id = ?",
+                    arguments: [winnerID, loserID]
+                )
+                try db.execute(
+                    sql: """
+                        INSERT OR IGNORE INTO event_attendees (
+                            event_id, email, display_name, response_status,
+                            is_optional, is_organizer, is_self, comment
+                        )
+                        SELECT ?, email, display_name, response_status,
+                               is_optional, is_organizer, is_self, comment
+                        FROM event_attendees
+                        WHERE event_id = ?
+                    """,
+                    arguments: [winnerID, loserID]
+                )
+                try db.execute(
+                    sql: "DELETE FROM event_attendees WHERE event_id = ?",
+                    arguments: [loserID]
+                )
+                try db.execute(
+                    sql: "UPDATE notion_links SET event_id = ? WHERE event_id = ?",
+                    arguments: [winnerID, loserID]
+                )
+                try db.execute(
+                    sql: "UPDATE pending_mutations SET entity_id = ? WHERE entity_type = 'event' AND entity_id = ?",
+                    arguments: [winnerID, loserID]
+                )
+                try db.execute(
+                    sql: "DELETE FROM events WHERE id = ?",
+                    arguments: [loserID]
+                )
+            }
+
+            try db.execute(sql: """
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_events_calendar_remote_unique
+                ON events(calendar_id, remote_id)
+                WHERE remote_id IS NOT NULL AND remote_id != ''
+            """)
+
+            try db.execute(sql: """
+                CREATE INDEX IF NOT EXISTS idx_calendars_account
+                ON calendars(account_id)
+            """)
+
+            try db.execute(sql: """
+                CREATE INDEX IF NOT EXISTS idx_events_ical_uid
+                ON events(ical_uid)
+                WHERE ical_uid IS NOT NULL
+            """)
+
+            try db.execute(sql: """
+                CREATE INDEX IF NOT EXISTS idx_events_recurring_master_id
+                ON events(recurring_master_id)
+                WHERE recurring_master_id IS NOT NULL
+            """)
+
+            try db.execute(sql: """
+                CREATE INDEX IF NOT EXISTS idx_events_recurring_end
+                ON events(calendar_id, recurrence_end_timestamp, start_timestamp)
+                WHERE rrule IS NOT NULL
+            """)
+
+            try db.execute(sql: """
+                CREATE INDEX IF NOT EXISTS idx_events_start_end
+                ON events(start_timestamp, end_timestamp)
+            """)
+
+            try db.execute(sql: """
+                CREATE INDEX IF NOT EXISTS idx_notion_links_event
+                ON notion_links(event_id)
+            """)
+
+            try db.execute(sql: """
+                CREATE INDEX IF NOT EXISTS idx_pending_mutations_account_created
+                ON pending_mutations(account_id, created_at, id)
+            """)
+
+            try db.execute(sql: """
+                CREATE INDEX IF NOT EXISTS idx_pending_mutations_entity_id
+                ON pending_mutations(entity_id)
+            """)
+        }
+
         return migrator
     }
 }
