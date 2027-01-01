@@ -1,0 +1,606 @@
+import AppKit
+import CalendarCore
+import SwiftUI
+
+/// Full-month calendar canvas (`VISUAL_SPEC.md` §7.2) featuring theme-aware cell borders,
+/// weekday headers matching `weekStartsOn`, continuous week-wrapped multi-day spanning bars,
+/// compact timed event rows, dynamic `+N more` day overflow popover, today circle pill,
+/// single-click date selection, double-click drill-down to Day view, and `state.presentEvent(id:)`.
+public struct TaktMonthView: View {
+    public let state: CalendarAppState
+    public let actionDelegate: (any CalendarUIActionDelegate)?
+    public let primaryTimeZone: TimeZone
+    public let attendeesByEventID: [UUID: [EventAttendee]]
+
+    @State private var overflowPopoverDate: Date?
+    @State private var hoveredEventID: String?
+    @State private var hoveredDay: Date?
+
+    public init(
+        state: CalendarAppState,
+        actionDelegate: (any CalendarUIActionDelegate)? = nil,
+        primaryTimeZone: TimeZone = .current,
+        attendeesByEventID: [UUID: [EventAttendee]] = [:]
+    ) {
+        self.state = state
+        self.actionDelegate = actionDelegate
+        self.primaryTimeZone = primaryTimeZone
+        self.attendeesByEventID = attendeesByEventID
+    }
+
+    private var theme: TaktTheme { state.resolvedTheme }
+
+    private var calendar: Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = primaryTimeZone
+        cal.firstWeekday = state.preferences.weekStartsOn.firstWeekday
+        return cal
+    }
+
+    public var body: some View {
+        let weeks = TaktMonthLayoutEngine.monthWeeks(
+            for: state.selectedDate,
+            weekStartsOn: state.preferences.weekStartsOn,
+            calendar: calendar
+        )
+        let gridItems = state.visibleOccurrences.map {
+            TaktGridEventItem.from(occurrence: $0, state: state, attendeesByEventID: attendeesByEventID)
+        }
+        let weekLayouts = TaktMonthLayoutEngine.layoutMonth(
+            events: gridItems,
+            weeks: weeks,
+            showDeclinedEvents: state.preferences.showDeclinedEvents,
+            calendar: calendar
+        )
+        let headers = TaktMonthLayoutEngine.weekdayHeaders(weekStartsOn: state.preferences.weekStartsOn)
+        let anchorMonth = calendar.component(.month, from: state.selectedDate)
+        let today = Date()
+        let now = today
+
+        VStack(spacing: 0) {
+            weekdayStrip(headers: headers)
+
+            GeometryReader { proxy in
+                let rowCount = max(1, weekLayouts.count)
+                let rowHeight = proxy.size.height / CGFloat(rowCount)
+                let colWidth = proxy.size.width / 7.0
+                let maxSlots = TaktMonthLayoutEngine.maxVisibleSlots(forRowHeight: rowHeight)
+
+                VStack(spacing: 0) {
+                    ForEach(weekLayouts) { week in
+                        monthWeekRow(
+                            week: week,
+                            rowHeight: rowHeight,
+                            colWidth: colWidth,
+                            maxSlots: maxSlots,
+                            anchorMonth: anchorMonth,
+                            today: today,
+                            now: now
+                        )
+                        .frame(height: rowHeight)
+                    }
+                }
+            }
+        }
+        .background(theme.bgCanvas.color)
+    }
+
+    // MARK: - Weekday Strip
+
+    private func weekdayStrip(headers: [String]) -> some View {
+        HStack(spacing: 0) {
+            ForEach(Array(headers.enumerated()), id: \.offset) { _, label in
+                Text(label)
+                    .font(TaktTypography.sidebarWeekdayFont)
+                    .foregroundStyle(theme.textMuted.color)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 8)
+            }
+        }
+        .frame(height: TaktMetrics.monthWeekdayStripHeight)
+        .background(theme.bgCanvas.color)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(theme.borderSubtle.color)
+                .frame(height: TaktMetrics.hairlineWidth())
+        }
+    }
+
+    // MARK: - Week Row
+
+    private func monthWeekRow(
+        week: MonthWeekRowLayout,
+        rowHeight: CGFloat,
+        colWidth: CGFloat,
+        maxSlots: Int,
+        anchorMonth: Int,
+        today: Date,
+        now: Date
+    ) -> some View {
+        let hairline = TaktMetrics.hairlineWidth()
+        let barHeight = TaktMetrics.monthMultiDayBarHeight
+        let barPitch = barHeight + 2
+        let dayHeaderH = TaktMetrics.monthDayHeaderHeight
+
+        // Compute per-column overflow & allowed spanning rows.
+        let columnMeta = (0..<min(7, week.days.count)).map { col in
+            TaktMonthLayoutEngine.columnOverflow(
+                visibleSpanRows: week.spanRowCountByColumn[col],
+                timedEvents: week.timedEventsByColumn[col],
+                maxSlots: maxSlots
+            )
+        }
+        let maxVisibleSpanRow = columnMeta.map(\.visibleSpansLimit).max() ?? 0
+
+        return ZStack(alignment: .topLeading) {
+            // 1. Background cells (weekend shading, dividers, day numbers, click handlers).
+            HStack(spacing: 0) {
+                ForEach(Array(week.days.enumerated()), id: \.offset) { col, day in
+                    let isWeekend = TaktGridFormatting.isWeekend(day, calendar: calendar)
+                    let isToday = calendar.isDate(day, inSameDayAs: today)
+                    let isSelected = calendar.isDate(day, inSameDayAs: state.selectedDate)
+                    let isCurrentMonth = calendar.component(.month, from: day) == anchorMonth
+                    let isHovered = hoveredDay.map { calendar.isDate($0, inSameDayAs: day) } ?? false
+
+                    ZStack(alignment: .topTrailing) {
+                        Rectangle()
+                            .fill(
+                                isWeekend
+                                    ? theme.bgOffHours.color
+                                    : (isHovered ? theme.bgHover.color : Color.clear)
+                            )
+
+                        dayNumberBadge(
+                            day: day,
+                            isToday: isToday,
+                            isSelected: isSelected,
+                            isCurrentMonth: isCurrentMonth
+                        )
+                        .padding(.top, 3)
+                        .padding(.trailing, 6)
+                    }
+                    .frame(width: colWidth, height: rowHeight)
+                    .contentShape(Rectangle())
+                    .onHover { hovering in
+                        if hovering {
+                            hoveredDay = day
+                        } else if hoveredDay.map({ calendar.isDate($0, inSameDayAs: day) }) == true {
+                            hoveredDay = nil
+                        }
+                    }
+                    .onTapGesture(count: 2) {
+                        state.selectedDate = day
+                        state.selectViewMode(.day, calendar: calendar)
+                    }
+                    .onTapGesture(count: 1) {
+                        state.selectedDate = day
+                    }
+                    .overlay(alignment: .trailing) {
+                        if col < 6 {
+                            Rectangle()
+                                .fill(theme.borderGridVertical.color)
+                                .frame(width: hairline)
+                        }
+                    }
+                }
+            }
+
+            // 2. Multi-day / all-day spanning ribbons.
+            ForEach(week.spanningSegments.filter { $0.rowIndex < maxVisibleSpanRow }) { segment in
+                let x = CGFloat(segment.startColumn) * colWidth + (segment.clipsStart ? 0 : 3)
+                let width = CGFloat(segment.columnSpan) * colWidth
+                    - (segment.clipsStart ? 0 : 3)
+                    - (segment.clipsEnd ? 0 : 3)
+                let y = dayHeaderH + CGFloat(segment.rowIndex) * barPitch
+
+                spanningBar(segment: segment, now: now)
+                    .frame(width: max(8, width), height: barHeight)
+                    .offset(x: x, y: y)
+            }
+
+            // 3. Timed single-day event rows & `+N more` overflow triggers.
+            ForEach(Array(week.days.enumerated()), id: \.offset) { col, day in
+                let meta = columnMeta[col]
+                let topY = dayHeaderH + CGFloat(meta.visibleSpansLimit) * barPitch
+                let allEventsForDay = week.allEventsByColumn[col]
+
+                VStack(alignment: .leading, spacing: 1) {
+                    ForEach(meta.visibleTimed) { item in
+                        timedEventRow(item: item, now: now)
+                            .frame(height: TaktMetrics.monthTimedRowHeight)
+                    }
+
+                    if meta.overflowCount > 0 {
+                        overflowPill(count: meta.overflowCount, day: day, allEvents: allEventsForDay, now: now)
+                            .frame(height: 16)
+                    }
+                }
+                .padding(.horizontal, 4)
+                .frame(width: colWidth, alignment: .leading)
+                .offset(x: CGFloat(col) * colWidth, y: topY)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(theme.borderGridHour.color)
+                .frame(height: hairline)
+        }
+    }
+
+    // MARK: - Cell Components
+
+    private func dayNumberBadge(
+        day: Date,
+        isToday: Bool,
+        isSelected: Bool,
+        isCurrentMonth: Bool
+    ) -> some View {
+        let dayNum = calendar.component(.day, from: day)
+        let label: String
+        if dayNum == 1 {
+            let fmt = DateFormatter()
+            fmt.locale = Locale(identifier: "en_US_POSIX")
+            fmt.timeZone = primaryTimeZone
+            fmt.dateFormat = "MMM d"
+            label = fmt.string(from: day)
+        } else {
+            label = "\(dayNum)"
+        }
+
+        let fgColor: Color
+        if isToday {
+            fgColor = theme.todayText.color
+        } else if isCurrentMonth {
+            fgColor = theme.textSecondary.color
+        } else {
+            fgColor = theme.textMuted.withOpacity(0.38).color
+        }
+
+        return Text(label)
+            .font(
+                isToday
+                    ? TaktTypography.sidebarMiniMonthTodayFont
+                    : TaktTypography.sidebarMiniMonthDayFont
+            )
+            .foregroundStyle(fgColor)
+            .padding(.horizontal, dayNum == 1 ? 5 : 4)
+            .frame(minWidth: 22, minHeight: 18)
+            .background {
+                if isToday {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(theme.todayPill.color)
+                } else if isSelected {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(theme.textMuted.withOpacity(0.45).color, lineWidth: TaktMetrics.hairlineWidth())
+                }
+            }
+    }
+
+    private func spanningBar(segment: MonthSpanSegment, now: Date) -> some View {
+        let item = segment.event
+        let tokens = theme.eventCardTokens(forBaseColor: item.color)
+        let isSelected = state.selectedEventID == item.masterEventID
+        let isHovered = hoveredEventID == item.id
+        let isPast = item.endDate <= now
+        let opacity: Double = item.isDeclined
+            ? TaktMetrics.declinedEventOpacity
+            : (isPast ? TaktMetrics.pastEventOpacity : 1.0)
+
+        let leftRadius: CGFloat = segment.clipsStart ? 0 : 4
+        let rightRadius: CGFloat = segment.clipsEnd ? 0 : 4
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: leftRadius,
+            bottomLeadingRadius: leftRadius,
+            bottomTrailingRadius: rightRadius,
+            topTrailingRadius: rightRadius,
+            style: .continuous
+        )
+
+        return HStack(spacing: 0) {
+            if !segment.clipsStart && !item.isDeclined {
+                Rectangle()
+                    .fill(item.isOutOfOffice ? tokens.outOfOfficeBar.color : tokens.bar.color)
+                    .frame(width: TaktMetrics.eventAccentBarWidth)
+            }
+
+            if item.isFocusTime {
+                Image(systemName: "headphones")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(tokens.textMeta.color)
+                    .padding(.leading, 4)
+            } else if item.isOutOfOffice {
+                Image(systemName: "nosign")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(theme.textMuted.color)
+                    .padding(.leading, 4)
+            }
+
+            Text(item.title)
+                .font(TaktTypography.allDayPillFont)
+                .strikethrough(item.isDeclined)
+                .foregroundStyle(item.isOutOfOffice ? theme.textSecondary.color : tokens.textTitle.color)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .padding(.horizontal, 5)
+
+            Spacer(minLength: 0)
+        }
+        .background {
+            if item.isDeclined {
+                shape.fill(Color.clear)
+            } else if isSelected {
+                shape.fill(tokens.fillSelected.color)
+            } else if isHovered {
+                shape.fill(tokens.fillHover.color)
+            } else {
+                shape.fill(item.isOutOfOffice ? tokens.outOfOfficeFill.color : tokens.fillDefault.color)
+            }
+        }
+        .clipShape(shape)
+        .overlay {
+            shape.strokeBorder(
+                isSelected ? tokens.borderSelected.color : tokens.borderDefault.color,
+                lineWidth: isSelected ? 1.5 : TaktMetrics.hairlineWidth()
+            )
+        }
+        .opacity(opacity)
+        .contentShape(shape)
+        .onHover { hovering in
+            hoveredEventID = hovering ? item.id : (hoveredEventID == item.id ? nil : hoveredEventID)
+        }
+        .onTapGesture {
+            state.presentEvent(id: item.masterEventID)
+        }
+        .contextMenu {
+            eventContextMenu(for: item)
+        }
+    }
+
+    private func timedEventRow(item: TaktGridEventItem, now: Date) -> some View {
+        let tokens = theme.eventCardTokens(forBaseColor: item.color)
+        let isSelected = state.selectedEventID == item.masterEventID
+        let isHovered = hoveredEventID == item.id
+        let isPast = item.endDate <= now
+        let opacity: Double = item.isDeclined
+            ? TaktMetrics.declinedEventOpacity
+            : (isPast ? TaktMetrics.pastEventOpacity : 1.0)
+        let timeText = TaktGridFormatting.compactStartTime(
+            date: item.startDate,
+            use24HourTime: state.effectiveUses24HourTime,
+            timeZone: primaryTimeZone
+        )
+
+        return HStack(spacing: 4) {
+            Circle()
+                .fill(item.isOutOfOffice ? tokens.outOfOfficeBar.color : item.color.color)
+                .frame(width: 6, height: 6)
+
+            Text(timeText)
+                .font(TaktTypography.eventTimeFont)
+                .foregroundStyle(theme.textMuted.color)
+                .lineLimit(1)
+
+            Text(item.title)
+                .font(TaktTypography.allDayPillFont)
+                .strikethrough(item.isDeclined)
+                .foregroundStyle(theme.textPrimary.color)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 4)
+        .background {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(
+                    isSelected
+                        ? tokens.fillSelected.color
+                        : (isHovered ? theme.bgHover.color : Color.clear)
+                )
+        }
+        .overlay {
+            if isSelected {
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .strokeBorder(tokens.borderSelected.color, lineWidth: TaktMetrics.hairlineWidth())
+            }
+        }
+        .opacity(opacity)
+        .contentShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .onHover { hovering in
+            hoveredEventID = hovering ? item.id : (hoveredEventID == item.id ? nil : hoveredEventID)
+        }
+        .onTapGesture {
+            state.presentEvent(id: item.masterEventID)
+        }
+        .contextMenu {
+            eventContextMenu(for: item)
+        }
+    }
+
+    private func overflowPill(
+        count: Int,
+        day: Date,
+        allEvents: [TaktGridEventItem],
+        now: Date
+    ) -> some View {
+        let isPresented = Binding<Bool>(
+            get: { overflowPopoverDate.map { calendar.isDate($0, inSameDayAs: day) } ?? false },
+            set: { presented in
+                overflowPopoverDate = presented ? day : nil
+            }
+        )
+
+        return Button {
+            overflowPopoverDate = day
+        } label: {
+            Text("+\(count) more")
+                .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                .foregroundStyle(theme.textSecondary.color)
+                .padding(.horizontal, 5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color.clear)
+                )
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: isPresented, arrowEdge: .bottom) {
+            dayOverflowPopover(day: day, events: allEvents, now: now)
+        }
+    }
+
+    private func dayOverflowPopover(
+        day: Date,
+        events: [TaktGridEventItem],
+        now: Date
+    ) -> some View {
+        let headerFmt = DateFormatter()
+        headerFmt.locale = Locale(identifier: "en_US_POSIX")
+        headerFmt.timeZone = primaryTimeZone
+        headerFmt.dateFormat = "EEEE, MMM d"
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(headerFmt.string(from: day))
+                    .font(TaktTypography.agendaDayHeaderFont)
+                    .foregroundStyle(theme.textPrimary.color)
+                Spacer()
+                Button {
+                    overflowPopoverDate = nil
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(theme.textMuted.color)
+                }
+                .buttonStyle(.plain)
+            }
+
+            Divider()
+                .overlay(theme.borderSubtle.color)
+
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(events) { item in
+                        Button {
+                            overflowPopoverDate = nil
+                            state.presentEvent(id: item.masterEventID)
+                        } label: {
+                            HStack(spacing: 8) {
+                                RoundedRectangle(cornerRadius: 1.5)
+                                    .fill(item.color.color)
+                                    .frame(width: 3, height: 22)
+
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(item.title)
+                                        .font(TaktTypography.eventTitleFont)
+                                        .strikethrough(item.isDeclined)
+                                        .foregroundStyle(theme.textPrimary.color)
+                                        .lineLimit(1)
+                                    Text(
+                                        item.isAllDay
+                                            ? "All-day"
+                                            : TaktGridFormatting.timeRange(
+                                                start: item.startDate,
+                                                end: item.endDate,
+                                                use24HourTime: state.effectiveUses24HourTime,
+                                                timeZone: primaryTimeZone
+                                            )
+                                    )
+                                    .font(TaktTypography.eventTimeFont)
+                                    .foregroundStyle(theme.textMuted.color)
+                                }
+
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(state.selectedEventID == item.masterEventID ? theme.bgSelection.color : Color.clear)
+                            )
+                            .opacity(
+                                item.isDeclined
+                                    ? TaktMetrics.declinedEventOpacity
+                                    : (item.endDate <= now ? TaktMetrics.pastEventOpacity : 1.0)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            eventContextMenu(for: item)
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: 280)
+        }
+        .padding(12)
+        .frame(width: TaktMetrics.monthOverflowPopoverWidth)
+        .background(theme.bgSidebar.color)
+    }
+
+    // MARK: - Context Menu
+
+    @ViewBuilder
+    private func eventContextMenu(for item: TaktGridEventItem) -> some View {
+        if let meetingURL = item.meetingURL {
+            Button("Join Meeting") {
+                actionDelegate?.openMeetingURL(meetingURL)
+            }
+            Button("Copy Meeting Link") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(meetingURL.absoluteString, forType: .string)
+            }
+            Divider()
+        } else if let htmlLink = item.htmlLink {
+            Button("Copy Event Link") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(htmlLink.absoluteString, forType: .string)
+            }
+            Divider()
+        }
+
+        if item.isSelfAttendee {
+            Menu("RSVP") {
+                Button("Yes") { actionDelegate?.updateEventRSVP(eventID: item.masterEventID, status: .accepted) }
+                Button("Maybe") { actionDelegate?.updateEventRSVP(eventID: item.masterEventID, status: .tentative) }
+                Button("No") { actionDelegate?.updateEventRSVP(eventID: item.masterEventID, status: .declined) }
+            }
+        }
+
+        Button("Duplicate") {
+            actionDelegate?.duplicateEvent(eventID: item.masterEventID, startDate: nil, endDate: nil)
+        }
+
+        let targets = state.calendars.filter { !$0.isReadOnly && !$0.accessRole.isReadOnly && $0.id != item.calendarID }
+        if !targets.isEmpty {
+            Menu(item.isReadOnly ? "Copy to Calendar" : "Move to Calendar") {
+                ForEach(targets) { cal in
+                    Button(cal.title) {
+                        actionDelegate?.moveEventToCalendar(eventID: item.masterEventID, targetCalendarID: cal.id)
+                    }
+                }
+            }
+        }
+
+        if item.isWritableGoogleEvent {
+            Menu("Color") {
+                ForEach(TaktColorSlot.allCases) { slot in
+                    Button(slot.displayName) {
+                        actionDelegate?.setEventColor(eventID: item.masterEventID, colorID: slot.googleEventColorID)
+                    }
+                }
+            }
+        }
+
+        Button("Export .ics…") {
+            actionDelegate?.exportEventICS(eventID: item.masterEventID)
+        }
+
+        if !item.isReadOnly {
+            Divider()
+            Button(item.isSelfAttendee && !item.isOrganizer ? "Decline & Remove" : "Delete", role: .destructive) {
+                actionDelegate?.deleteEvent(eventID: item.masterEventID, recurrenceScope: .this, sendUpdates: .none)
+            }
+        }
+    }
+}
