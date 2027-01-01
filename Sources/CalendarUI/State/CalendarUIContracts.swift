@@ -479,6 +479,7 @@ public enum CalendarSyncStatus: Hashable, Sendable {
 public struct EventDraft: Identifiable, Hashable, Sendable {
     public let id: UUID
     public var existingEventID: UUID?
+    public var originalOccurrenceStart: Date?
     public var calendarID: UUID
     public var title: String
     public var startDate: Date
@@ -499,6 +500,7 @@ public struct EventDraft: Identifiable, Hashable, Sendable {
     public init(
         id: UUID = UUID(),
         existingEventID: UUID? = nil,
+        originalOccurrenceStart: Date? = nil,
         calendarID: UUID,
         title: String = "",
         startDate: Date,
@@ -518,6 +520,7 @@ public struct EventDraft: Identifiable, Hashable, Sendable {
     ) {
         self.id = id
         self.existingEventID = existingEventID
+        self.originalOccurrenceStart = originalOccurrenceStart
         self.calendarID = calendarID
         self.title = title
         self.startDate = startDate
@@ -654,6 +657,7 @@ public final class CalendarAppState {
     public var accounts: [Account]
     public var calendars: [CalendarSource]
     public var occurrences: [EventOccurrence]
+    public var attendeesByEventID: [UUID: [EventAttendee]]
     public var preferences: TaktPreferences
 
     public var isOnline: Bool
@@ -665,6 +669,7 @@ public final class CalendarAppState {
     public var activeSettingsTab: SettingsTab
     public var systemColorSchemeIsDark: Bool
     public var activeDraft: EventDraft?
+    private var preIsolationVisibleCalendarIDs: Set<UUID>?
 
     public init(
         selectedDate: Date = Date(),
@@ -679,6 +684,7 @@ public final class CalendarAppState {
         accounts: [Account] = [],
         calendars: [CalendarSource] = [],
         occurrences: [EventOccurrence] = [],
+        attendeesByEventID: [UUID: [EventAttendee]] = [:],
         preferences: TaktPreferences = .default,
         isOnline: Bool = true,
         pendingMutationCount: Int = 0,
@@ -706,6 +712,7 @@ public final class CalendarAppState {
         self.accounts = accounts
         self.calendars = calendars
         self.occurrences = occurrences
+        self.attendeesByEventID = attendeesByEventID
         self.preferences = preferences
         self.isOnline = isOnline
         self.pendingMutationCount = pendingMutationCount
@@ -817,18 +824,32 @@ public final class CalendarAppState {
     }
 
     public func slideDays(by delta: Int, calendar: Calendar = .current) {
-        guard let target = calendar.date(byAdding: .day, value: delta, to: selectedDate) else { return }
-        selectedDate = target
-        recomputeVisibleDateRange(calendar: calendar)
+        switch viewMode {
+        case .week, .customDays:
+            guard let targetStart = calendar.date(byAdding: .day, value: delta, to: visibleDateRange.start) else {
+                return
+            }
+            slideVisibleWindow(toStart: targetStart, calendar: calendar)
+        case .day, .month, .agenda:
+            guard let target = calendar.date(byAdding: .day, value: delta, to: selectedDate) else { return }
+            selectedDate = target
+            recomputeVisibleDateRange(calendar: calendar)
+        }
     }
 
     /// Shifts the visible time-grid window directly to `startDate` without snapping Week view
     /// back to the week start boundary, enabling smooth horizontal trackpad panning.
     public func slideVisibleWindow(toStart startDate: Date, calendar: Calendar = .current) {
         let startDay = calendar.startOfDay(for: startDate)
-        let columnCount = max(1, min(9, viewMode.columnCount ?? 7))
-        let endDay = calendar.date(byAdding: .day, value: columnCount, to: startDay)
-            ?? startDay.addingTimeInterval(Double(columnCount) * 86_400)
+        guard let columnCount = viewMode.columnCount else {
+            selectedDate = startDay
+            recomputeVisibleDateRange(calendar: calendar)
+            return
+        }
+
+        let clampedCount = max(1, min(9, columnCount))
+        let endDay = calendar.date(byAdding: .day, value: clampedCount, to: startDay)
+            ?? startDay.addingTimeInterval(Double(clampedCount) * 86_400)
 
         if case let .customDays(count) = viewMode, count == 9 {
             selectedDate = calendar.date(byAdding: .day, value: 1, to: startDay) ?? startDay
@@ -877,6 +898,8 @@ public final class CalendarAppState {
         if isInspectorVisible {
             if let currentID = editorPresentation.eventID ?? selectedEventID {
                 editorPresentation = .inspector(eventID: currentID)
+            } else if activeDraft != nil || editorPresentation.isFloating {
+                editorPresentation = .inspector(eventID: nil)
             }
         } else if case .inspector = editorPresentation {
             editorPresentation = .hidden
@@ -909,6 +932,7 @@ public final class CalendarAppState {
 
     public func setCalendarVisibility(id: UUID, isVisible: Bool) {
         isolatedCalendarID = nil
+        preIsolationVisibleCalendarIDs = nil
         if isVisible {
             visibleCalendarIDs.insert(id)
         } else {
@@ -919,8 +943,18 @@ public final class CalendarAppState {
     public func isolateCalendar(id: UUID) {
         if isolatedCalendarID == id {
             isolatedCalendarID = nil
-            visibleCalendarIDs = Set(calendars.map(\.id))
+            let allIDs = Set(calendars.map(\.id))
+            if let previous = preIsolationVisibleCalendarIDs {
+                let restored = previous.intersection(allIDs)
+                visibleCalendarIDs = restored.isEmpty ? allIDs : restored
+            } else {
+                visibleCalendarIDs = allIDs
+            }
+            preIsolationVisibleCalendarIDs = nil
         } else {
+            if isolatedCalendarID == nil {
+                preIsolationVisibleCalendarIDs = visibleCalendarIDs
+            }
             isolatedCalendarID = id
             visibleCalendarIDs = [id]
         }

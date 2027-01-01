@@ -25,9 +25,14 @@ final class TaktAppController: CalendarUIActionDelegate {
     let menuBarController: TaktMenuBarController
 
     var welcomeAuthState: WelcomeAuthState = .idle
-    var attendeesByEventID: [UUID: [EventAttendee]] = [:]
+    var attendeesByEventID: [UUID: [EventAttendee]] {
+        get { state.attendeesByEventID }
+        set { state.attendeesByEventID = newValue }
+    }
     var isSyncingFeedback = false
     var statusBannerMessage: String?
+    var lastErrorSummary: String?
+    var isUsingInMemoryFallback = false
 
     var openMainWindowHandler: (() -> Void)?
     var openSettingsHandler: (() -> Void)?
@@ -35,15 +40,32 @@ final class TaktAppController: CalendarUIActionDelegate {
     private var cachedBYOConfig: GoogleOAuthClientConfig?
     private let injectedClientConfig: GoogleOAuthClientConfig?
     private var hasStarted = false
+    private var databaseFallbackError: String?
     private var lastObservedRange: DateInterval?
     private var lastObservedCalendarIDs: Set<UUID>?
+    private var lastObservedAnchorDay: Date?
+    @ObservationIgnored private var metadataReloadGeneration: UInt64 = 0
 
-    @ObservationIgnored private var logStreamTask: Task<Void, Never>?
     @ObservationIgnored private var networkStreamTask: Task<Void, Never>?
     @ObservationIgnored private var coordinatorStreamTask: Task<Void, Never>?
     @ObservationIgnored private var occurrenceObservationTask: Task<Void, Never>?
     @ObservationIgnored private var appearanceObservation: NSKeyValueObservation?
     @ObservationIgnored private var reminderTask: Task<Void, Never>?
+    @ObservationIgnored private var systemObservers: [SystemObserverToken] = []
+
+    private final class SystemObserverToken: @unchecked Sendable {
+        private let center: NotificationCenter
+        private let token: any NSObjectProtocol
+
+        init(center: NotificationCenter, token: any NSObjectProtocol) {
+            self.center = center
+            self.token = token
+        }
+
+        deinit {
+            center.removeObserver(token)
+        }
+    }
 
     init() {
         let preferences = TaktPreferences.load()
@@ -54,13 +76,16 @@ final class TaktAppController: CalendarUIActionDelegate {
         self.state = initialState
 
         let databaseManager: DatabaseManager
+        let dbFallbackError: String?
         do {
             let dbURL = try DatabaseManager.defaultDatabaseURL()
             databaseManager = try DatabaseManager(path: dbURL.path)
+            dbFallbackError = nil
         } catch {
-            // Fallback only if Application Support is unavailable
+            // Fallback to keep app launchable while alerting the user visibly.
             // swiftlint:disable:next force_try
             databaseManager = try! DatabaseManager(inMemory: true)
+            dbFallbackError = error.localizedDescription
         }
 
         let store = EventStore(databaseManager: databaseManager)
@@ -90,17 +115,31 @@ final class TaktAppController: CalendarUIActionDelegate {
         self.notificationScheduler = NotificationScheduler()
         self.menuBarController = TaktMenuBarController(state: initialState)
         self.state.isOnline = netMonitor.currentState.isSatisfied
+        self.databaseFallbackError = dbFallbackError
+        if dbFallbackError != nil {
+            self.isUsingInMemoryFallback = true
+            let msg = "Unable to open calendar database. Changes won't persist after quitting."
+            self.lastErrorSummary = msg
+            self.statusBannerMessage = msg
+            logs.log(
+                RedactedLogEntry(
+                    level: .error,
+                    category: .storage,
+                    message: "Failed to open SQLite database; running in temporary in-memory mode"
+                )
+            )
+        }
 
         configureCollaborators()
     }
 
     deinit {
-        logStreamTask?.cancel()
         networkStreamTask?.cancel()
         coordinatorStreamTask?.cancel()
         occurrenceObservationTask?.cancel()
         reminderTask?.cancel()
         appearanceObservation?.invalidate()
+        // SystemObserverToken removes itself on deallocation.
     }
 
     private func configureCollaborators() {
@@ -119,7 +158,9 @@ final class TaktAppController: CalendarUIActionDelegate {
         notificationScheduler.installDelegate()
         menuBarController.start()
         observeSystemAppearance()
+        observeSystemClockChanges()
         startEventStreams()
+        presentDatabaseFallbackAlertIfNeeded()
 
         Task {
             await coordinator.startMonitoringNetwork()
@@ -140,7 +181,9 @@ final class TaktAppController: CalendarUIActionDelegate {
     func syncOccurrenceWindowIfNeeded() {
         let range = state.visibleDateRange
         let ids = state.visibleCalendarIDs
-        guard range != lastObservedRange || ids != lastObservedCalendarIDs else { return }
+        guard occurrenceObservationTask == nil
+            || range != lastObservedRange
+            || ids != lastObservedCalendarIDs else { return }
         restartOccurrenceObservation()
     }
 
@@ -164,6 +207,88 @@ final class TaktAppController: CalendarUIActionDelegate {
                 guard let self else { return }
                 self.state.systemColorSchemeIsDark = Self.isSystemDarkAppearance()
             }
+        }
+    }
+
+    private func observeSystemClockChanges() {
+        let tzObserver = NotificationCenter.default.addObserver(
+            forName: .NSSystemTimeZoneDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleSystemTimeZoneDidChange()
+            }
+        }
+
+        let dayObserver = NotificationCenter.default.addObserver(
+            forName: .NSCalendarDayChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleDayOrWakeChange()
+            }
+        }
+
+        let wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleDayOrWakeChange()
+            }
+        }
+
+        systemObservers = [
+            SystemObserverToken(center: NotificationCenter.default, token: tzObserver),
+            SystemObserverToken(center: NotificationCenter.default, token: dayObserver),
+            SystemObserverToken(center: NSWorkspace.shared.notificationCenter, token: wakeObserver)
+        ]
+    }
+
+    private func handleSystemTimeZoneDidChange() {
+        lastObservedAnchorDay = nil
+        state.recomputeVisibleDateRange()
+        restartOccurrenceObservation()
+        menuBarController.refresh()
+        Task {
+            // Recreate pending UNCalendarNotificationTrigger requests in the new system timezone.
+            await notificationScheduler.removeAllTaktReminders()
+            await reconcileReminders()
+        }
+    }
+
+    private func handleDayOrWakeChange() {
+        let rolledOverDay = lastObservedAnchorDay.map { !Calendar.current.isDate(Date(), inSameDayAs: $0) } ?? true
+        if rolledOverDay {
+            lastObservedAnchorDay = nil
+            restartOccurrenceObservation()
+        }
+        menuBarController.refresh()
+        Task {
+            await reconcileReminders()
+        }
+    }
+
+    private func presentDatabaseFallbackAlertIfNeeded() {
+        guard let details = databaseFallbackError else { return }
+        databaseFallbackError = nil
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "Could not open Takt's local calendar database"
+        alert.informativeText = """
+            Takt is running in temporary in-memory mode, so any changes made in this session \
+            will not be saved when you quit. Check disk space and Application Support permissions, \
+            then relaunch Takt.
+
+            Details: \(details)
+            """
+        alert.addButton(withTitle: "Continue Temporarily")
+        alert.addButton(withTitle: "Quit Takt")
+        if alert.runModal() == .alertSecondButtonReturn {
+            quitApp()
         }
     }
 
@@ -194,6 +319,7 @@ final class TaktAppController: CalendarUIActionDelegate {
         let visibleIDs = state.visibleCalendarIDs
         lastObservedRange = visibleRange
         lastObservedCalendarIDs = visibleIDs
+        lastObservedAnchorDay = Date()
 
         let queryWindow = effectiveQueryWindow()
         let calendarFilter: Set<UUID>? = visibleIDs.isEmpty ? Set<UUID>() : visibleIDs
@@ -272,8 +398,13 @@ final class TaktAppController: CalendarUIActionDelegate {
     // MARK: - Reloading Metadata
 
     func reloadMetadataAndRefreshOccurrences() async {
+        metadataReloadGeneration &+= 1
+        let generation = metadataReloadGeneration
+
         do {
             let accounts = try await eventStore.fetchAccounts()
+            guard generation == metadataReloadGeneration else { return }
+
             let calendars = try await eventStore.fetchCalendars().sorted { lhs, rhs in
                 if lhs.accountID != rhs.accountID {
                     let lhsProvider = accounts.first { $0.id == lhs.accountID }?.provider
@@ -288,6 +419,7 @@ final class TaktAppController: CalendarUIActionDelegate {
                 }
                 return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
             }
+            guard generation == metadataReloadGeneration else { return }
 
             state.accounts = accounts
             state.calendars = calendars
@@ -298,27 +430,33 @@ final class TaktAppController: CalendarUIActionDelegate {
                 state.visibleCalendarIDs = Set(calendars.filter(\.isVisible).map(\.id))
             }
 
-            await refreshSyncSummaries()
-            restartOccurrenceObservation()
+            await refreshSyncSummaries(expectedGeneration: generation)
+            guard generation == metadataReloadGeneration else { return }
+
+            let needsRestart = occurrenceObservationTask == nil
+                || lastObservedRange != state.visibleDateRange
+                || lastObservedCalendarIDs != state.visibleCalendarIDs
+                || lastObservedAnchorDay.map { !Calendar.current.isDate(Date(), inSameDayAs: $0) } ?? true
+            if needsRestart {
+                restartOccurrenceObservation()
+            }
             menuBarController.refresh()
         } catch {
-            logBuffer.log(
-                RedactedLogEntry(
-                    level: .error,
-                    category: .storage,
-                    message: "Failed to reload accounts and calendars"
-                )
-            )
+            guard generation == metadataReloadGeneration else { return }
+            reportError("Failed to reload accounts and calendars", category: .storage)
         }
     }
 
-    private func refreshSyncSummaries() async {
+    private func refreshSyncSummaries(expectedGeneration: UInt64? = nil) async {
         let states = await coordinator.snapshotStates()
+        if let expectedGeneration, expectedGeneration != metadataReloadGeneration { return }
+
         var summaries: [UUID: AccountSyncSummary] = [:]
         var totalPending = 0
 
         for item in states {
             let pending = (try? await eventStore.countPendingMutations(accountID: item.accountID)) ?? item.pendingMutationCount
+            if let expectedGeneration, expectedGeneration != metadataReloadGeneration { return }
             totalPending += pending
             summaries[item.accountID] = AccountSyncSummary(
                 accountID: item.accountID,
@@ -333,14 +471,16 @@ final class TaktAppController: CalendarUIActionDelegate {
 
         for account in state.accounts where summaries[account.id] == nil {
             let pending = (try? await eventStore.countPendingMutations(accountID: account.id)) ?? 0
+            if let expectedGeneration, expectedGeneration != metadataReloadGeneration { return }
             totalPending += pending
             summaries[account.id] = AccountSyncSummary(accountID: account.id, pendingMutationCount: pending)
         }
 
+        let rawConflicts = await coordinator.snapshotConflicts()
+        if let expectedGeneration, expectedGeneration != metadataReloadGeneration { return }
+
         state.accountSyncSummaries = summaries
         state.pendingMutationCount = totalPending
-
-        let rawConflicts = await coordinator.snapshotConflicts()
         state.conflicts = rawConflicts.map {
             SyncConflictSummary(
                 id: $0.id,
@@ -353,6 +493,19 @@ final class TaktAppController: CalendarUIActionDelegate {
         }
 
         updateOverallSyncStatus()
+    }
+
+    private func reportError(_ message: String, category: RedactedLogCategory) {
+        lastErrorSummary = message
+        statusBannerMessage = message
+        logBuffer.log(RedactedLogEntry(level: .error, category: category, message: message))
+    }
+
+    private func clearErrorIfNeeded() {
+        if let err = lastErrorSummary, statusBannerMessage == err {
+            statusBannerMessage = nil
+        }
+        lastErrorSummary = nil
     }
 
     private func updateOverallSyncStatus() {
@@ -553,11 +706,21 @@ final class TaktAppController: CalendarUIActionDelegate {
         }
     }
 
-    private func remindersJSON(for minutes: Int?) -> String? {
-        guard let minutes else { return nil }
-        let items = [ICSReminder(method: "popup", minutes: minutes)]
-        guard let data = try? JSONEncoder().encode(items) else { return nil }
-        return String(data: data, encoding: .utf8)
+    private func resolvedRemindersJSON(for draft: EventDraft, existingJSON: String?) -> String? {
+        if let existingJSON {
+            let existingPrimary = ReminderSchedulePlanner.primaryPopupReminderMinutes(
+                from: existingJSON,
+                defaultOffsetMinutes: nil
+            )
+            if draft.reminderMinutes == existingPrimary {
+                return existingJSON
+            }
+            return ReminderSchedulePlanner.encodeRemindersJSON(
+                popupMinutes: draft.reminderMinutes,
+                preservingNonPopupFrom: existingJSON
+            )
+        }
+        return ReminderSchedulePlanner.encodeRemindersJSON(popupMinutes: draft.reminderMinutes)
     }
 
     private func ensureLocalAccount() async throws -> Account {
@@ -647,7 +810,7 @@ final class TaktAppController: CalendarUIActionDelegate {
                 let isRecurring = existing?.rrule != nil || existing?.recurringMasterID != nil || draft.rrule != nil
                 let effectiveScope = isRecurring ? mapScope(recurrenceScope) : .all
                 let normalizedTitle = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                let finalEnd = draft.endDate > draft.startDate ? draft.endDate : draft.startDate.addingTimeInterval(1_800)
+                let normalizedRange = EventEditorLogic.normalizedDateRange(for: draft)
 
                 let updatedEvent = Event(
                     id: eventID,
@@ -658,8 +821,8 @@ final class TaktAppController: CalendarUIActionDelegate {
                     notes: draft.notes.isEmpty ? nil : draft.notes,
                     location: draft.location.isEmpty ? nil : draft.location,
                     meetingURL: draft.meetingURL ?? MeetingLinkExtractor.extractURL(location: draft.location, notes: draft.notes),
-                    startDate: draft.startDate,
-                    endDate: finalEnd,
+                    startDate: normalizedRange.start,
+                    endDate: normalizedRange.end,
                     timeZoneID: draft.timeZoneID,
                     isAllDay: draft.isAllDay,
                     rrule: draft.rrule?.isEmpty == true ? nil : draft.rrule,
@@ -682,7 +845,7 @@ final class TaktAppController: CalendarUIActionDelegate {
                     visibility: draft.visibility,
                     colorID: draft.colorID,
                     conferenceJSON: existing?.conferenceJSON,
-                    remindersJSON: remindersJSON(for: draft.reminderMinutes) ?? existing?.remindersJSON
+                    remindersJSON: resolvedRemindersJSON(for: draft, existingJSON: existing?.remindersJSON)
                 )
 
                 let normalizedAttendees = draft.attendees.map {
@@ -704,16 +867,15 @@ final class TaktAppController: CalendarUIActionDelegate {
                     operation: existing == nil ? .create : .update,
                     recurrenceScope: effectiveScope,
                     sendUpdates: mapSendUpdates(sendUpdates),
-                    occurrenceOriginalStart: existing?.recurrenceID ?? draft.startDate,
+                    occurrenceOriginalStart: draft.originalOccurrenceStart ?? existing?.recurrenceID ?? normalizedRange.start,
                     requestGoogleMeet: draft.requestGoogleMeet
                 )
 
+                clearErrorIfNeeded()
                 state.selectedEventID = eventID
                 await reloadMetadataAndRefreshOccurrences()
             } catch {
-                logBuffer.log(
-                    RedactedLogEntry(level: .error, category: .mutation, message: "Failed to save event")
-                )
+                reportError("Failed to save event", category: .mutation)
             }
         }
     }
@@ -744,11 +906,10 @@ final class TaktAppController: CalendarUIActionDelegate {
                     state.selectedEventID = nil
                     state.dismissEditor()
                 }
+                clearErrorIfNeeded()
                 await reloadMetadataAndRefreshOccurrences()
             } catch {
-                logBuffer.log(
-                    RedactedLogEntry(level: .error, category: .mutation, message: "Failed to delete event")
-                )
+                reportError("Failed to delete event", category: .mutation)
             }
         }
     }
@@ -760,9 +921,29 @@ final class TaktAppController: CalendarUIActionDelegate {
                       let calendar = try await eventStore.fetchCalendar(id: source.calendarID) else {
                     return
                 }
-                let targetStart = startDate ?? source.startDate.addingTimeInterval(3_600)
-                let duration = max(1_800, source.endDate.timeIntervalSince(source.startDate))
-                let targetEnd = endDate ?? targetStart.addingTimeInterval(duration)
+                let targetStart: Date
+                let targetEnd: Date
+                if source.isAllDay {
+                    let cal = TimezoneMath.calendar(for: source.timeZoneID)
+                    let baseStart = cal.startOfDay(for: startDate ?? source.startDate)
+                    let srcStart = cal.startOfDay(for: source.startDate)
+                    let srcEnd = cal.startOfDay(for: source.endDate)
+                    let daySpan = max(1, cal.dateComponents([.day], from: srcStart, to: srcEnd).day ?? 1)
+                    targetStart = baseStart
+                    if let endDate {
+                        let explicitEnd = cal.startOfDay(for: endDate)
+                        targetEnd = explicitEnd > baseStart
+                            ? explicitEnd
+                            : (cal.date(byAdding: .day, value: 1, to: baseStart) ?? baseStart.addingTimeInterval(86_400))
+                    } else {
+                        targetEnd = cal.date(byAdding: .day, value: daySpan, to: baseStart)
+                            ?? baseStart.addingTimeInterval(Double(daySpan) * 86_400)
+                    }
+                } else {
+                    targetStart = startDate ?? source.startDate.addingTimeInterval(3_600)
+                    let duration = max(1_800, source.endDate.timeIntervalSince(source.startDate))
+                    targetEnd = endDate ?? targetStart.addingTimeInterval(duration)
+                }
                 let newID = UUID()
                 let copy = Event(
                     id: newID,
@@ -788,12 +969,11 @@ final class TaktAppController: CalendarUIActionDelegate {
                     recurrenceScope: .all,
                     sendUpdates: .none
                 )
+                clearErrorIfNeeded()
                 state.selectedEventID = newID
                 await reloadMetadataAndRefreshOccurrences()
             } catch {
-                logBuffer.log(
-                    RedactedLogEntry(level: .error, category: .mutation, message: "Failed to duplicate event")
-                )
+                reportError("Failed to duplicate event", category: .mutation)
             }
         }
     }
@@ -828,9 +1008,22 @@ final class TaktAppController: CalendarUIActionDelegate {
                       let calendar = try await eventStore.fetchCalendar(id: event.calendarID) else {
                     return
                 }
-                let originalStart = event.recurrenceID ?? event.startDate
-                event.startDate = startDate
-                event.endDate = max(endDate, startDate.addingTimeInterval(900))
+                let selectedStart = state.selectedOccurrence?.masterEvent.id == eventID
+                    ? state.selectedOccurrence?.occurrenceStart
+                    : nil
+                let originalStart = selectedStart ?? event.recurrenceID ?? event.startDate
+                if event.isAllDay {
+                    let cal = TimezoneMath.calendar(for: event.timeZoneID)
+                    let startDay = cal.startOfDay(for: startDate)
+                    let endDay = cal.startOfDay(for: endDate)
+                    event.startDate = startDay
+                    event.endDate = endDay > startDay
+                        ? endDay
+                        : (cal.date(byAdding: .day, value: 1, to: startDay) ?? startDay.addingTimeInterval(86_400))
+                } else {
+                    event.startDate = startDate
+                    event.endDate = max(endDate, startDate.addingTimeInterval(900))
+                }
                 event.updatedAt = Date()
                 event.isDirty = true
 
@@ -843,11 +1036,10 @@ final class TaktAppController: CalendarUIActionDelegate {
                     sendUpdates: mapSendUpdates(state.preferences.defaultSendUpdates),
                     occurrenceOriginalStart: originalStart
                 )
+                clearErrorIfNeeded()
                 await reloadMetadataAndRefreshOccurrences()
             } catch {
-                logBuffer.log(
-                    RedactedLogEntry(level: .error, category: .mutation, message: "Failed to reschedule event")
-                )
+                reportError("Failed to reschedule event", category: .mutation)
             }
         }
     }
@@ -875,19 +1067,20 @@ final class TaktAppController: CalendarUIActionDelegate {
                     )
                 }
 
+                let isInstance = event.recurrenceID != nil || event.recurringMasterID != nil
                 try await persistEventChange(
                     event: event,
                     calendar: calendar,
                     attendees: attendees,
                     operation: .update,
-                    recurrenceScope: .all,
-                    sendUpdates: mapSendUpdates(state.preferences.defaultSendUpdates)
+                    recurrenceScope: isInstance ? .this : .all,
+                    sendUpdates: mapSendUpdates(state.preferences.defaultSendUpdates),
+                    occurrenceOriginalStart: event.recurrenceID ?? event.startDate
                 )
+                clearErrorIfNeeded()
                 await reloadMetadataAndRefreshOccurrences()
             } catch {
-                logBuffer.log(
-                    RedactedLogEntry(level: .error, category: .mutation, message: "Failed to update RSVP")
-                )
+                reportError("Failed to update RSVP", category: .mutation)
             }
         }
     }
@@ -915,9 +1108,20 @@ final class TaktAppController: CalendarUIActionDelegate {
                     timeZoneID: event.timeZoneID,
                     isAllDay: event.isAllDay,
                     rrule: event.rrule,
+                    recurrenceEndDate: event.recurrenceEndDate,
+                    exdates: event.exdates,
+                    status: event.status,
+                    eventType: event.eventType,
+                    organizerEmail: event.organizerEmail,
+                    organizerName: event.organizerName,
+                    isOrganizer: event.isOrganizer,
+                    guestsCanModify: event.guestsCanModify,
+                    guestsCanInviteOthers: event.guestsCanInviteOthers,
+                    guestsCanSeeOtherGuests: event.guestsCanSeeOtherGuests,
                     transparency: event.transparency,
                     visibility: event.visibility,
                     colorID: event.colorID,
+                    conferenceJSON: event.conferenceJSON,
                     remindersJSON: event.remindersJSON
                 )
                 let mappedAttendees = attendees.map {
@@ -948,13 +1152,13 @@ final class TaktAppController: CalendarUIActionDelegate {
                         recurrenceScope: .all,
                         sendUpdates: .none
                     )
+                    await notificationScheduler.removeReminders(forEventIDs: [event.id])
                 }
+                clearErrorIfNeeded()
                 state.selectedEventID = newID
                 await reloadMetadataAndRefreshOccurrences()
             } catch {
-                logBuffer.log(
-                    RedactedLogEntry(level: .error, category: .mutation, message: "Failed to move event to calendar")
-                )
+                reportError("Failed to move event to calendar", category: .mutation)
             }
         }
     }
@@ -967,19 +1171,20 @@ final class TaktAppController: CalendarUIActionDelegate {
                     return
                 }
                 event.colorID = colorID
+                let isInstance = event.recurrenceID != nil || event.recurringMasterID != nil
                 try await persistEventChange(
                     event: event,
                     calendar: calendar,
                     attendees: nil,
                     operation: .update,
-                    recurrenceScope: .all,
-                    sendUpdates: .none
+                    recurrenceScope: isInstance ? .this : .all,
+                    sendUpdates: .none,
+                    occurrenceOriginalStart: event.recurrenceID ?? event.startDate
                 )
+                clearErrorIfNeeded()
                 await reloadMetadataAndRefreshOccurrences()
             } catch {
-                logBuffer.log(
-                    RedactedLogEntry(level: .error, category: .mutation, message: "Failed to set event color")
-                )
+                reportError("Failed to update event color", category: .mutation)
             }
         }
     }
@@ -1039,11 +1244,10 @@ final class TaktAppController: CalendarUIActionDelegate {
                     prefs.hasCompletedOnboarding = true
                     updatePreferences(prefs)
                 }
+                clearErrorIfNeeded()
                 await reloadMetadataAndRefreshOccurrences()
             } catch {
-                logBuffer.log(
-                    RedactedLogEntry(level: .error, category: .storage, message: "Failed to create local calendar")
-                )
+                reportError("Failed to create local calendar", category: .storage)
             }
         }
     }
@@ -1136,20 +1340,37 @@ final class TaktAppController: CalendarUIActionDelegate {
         Task {
             do {
                 let accountCalendars = state.calendars.filter { $0.accountID == accountID }
+                let accountCalendarIDs = Set(accountCalendars.map(\.id))
                 var removedEventIDs = Set<UUID>()
                 for cal in accountCalendars {
                     let events = (try? await eventStore.fetchEvents(calendarID: cal.id)) ?? []
                     removedEventIDs.formUnion(events.map(\.id))
                 }
+                reminderTask?.cancel()
+                occurrenceObservationTask?.cancel()
+                occurrenceObservationTask = nil
+
                 try await coordinator.signOutAccount(id: accountID)
                 await notificationScheduler.removeReminders(forEventIDs: removedEventIDs)
+
+                for eventID in removedEventIDs {
+                    state.attendeesByEventID.removeValue(forKey: eventID)
+                }
+                if let isolated = state.isolatedCalendarID, accountCalendarIDs.contains(isolated) {
+                    state.isolatedCalendarID = nil
+                }
                 state.selectedEventID = nil
+                state.activeDraft = nil
                 state.dismissEditor()
+                welcomeAuthState = .idle
+                lastObservedRange = nil
+                lastObservedCalendarIDs = nil
+                lastObservedAnchorDay = nil
+                clearErrorIfNeeded()
+
                 await reloadMetadataAndRefreshOccurrences()
             } catch {
-                logBuffer.log(
-                    RedactedLogEntry(level: .error, category: .oauth, message: "Sign-out failed")
-                )
+                reportError("Failed to sign out account", category: .oauth)
             }
         }
     }
@@ -1173,10 +1394,11 @@ final class TaktAppController: CalendarUIActionDelegate {
             do {
                 let data = try Data(contentsOf: url)
                 let localAccount = try await ensureLocalAccount()
-                let preview = ICSParser.parse(data: data, calendarID: UUID())
+                let parsed = ICSParser.parse(data: data, calendarID: UUID())
                 let fallbackTitle = url.deletingPathExtension().lastPathComponent
-                let calendarTitle = (preview.calendarName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-                    ? preview.calendarName!.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmedName = parsed.calendarName?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let calendarTitle = (trimmedName?.isEmpty == false)
+                    ? trimmedName!
                     : (fallbackTitle.isEmpty ? "Imported" : fallbackTitle)
 
                 let existingCalendars = try await eventStore.fetchCalendars(accountID: localAccount.id)
@@ -1197,14 +1419,53 @@ final class TaktAppController: CalendarUIActionDelegate {
                     try await eventStore.saveCalendar(targetCalendar)
                 }
 
-                let parsed = ICSParser.parse(data: data, calendarID: targetCalendar.id)
-                let events = parsed.parsedEvents.map(\.event)
-                if !events.isEmpty {
-                    try await eventStore.upsertEvents(events)
-                    for parsedEvent in parsed.parsedEvents where !parsedEvent.attendees.isEmpty {
-                        try await eventStore.replaceAttendees(parsedEvent.attendees, forEventID: parsedEvent.event.id)
+                let existingEvents = try await eventStore.fetchEvents(calendarID: targetCalendar.id)
+                var existingByKey: [String: UUID] = [:]
+                for item in existingEvents {
+                    if let key = Self.icsDedupKey(calendarID: targetCalendar.id, event: item) {
+                        existingByKey[key] = item.id
                     }
                 }
+
+                var eventsToUpsert: [Event] = []
+                var attendeesByFinalID: [UUID: [EventAttendee]] = [:]
+                var seenKeysInFile: Set<String> = []
+                for parsedEvent in parsed.parsedEvents {
+                    let sourceEvent = parsedEvent.event
+                    var finalID = sourceEvent.id
+                    if let key = Self.icsDedupKey(calendarID: targetCalendar.id, event: sourceEvent) {
+                        if !seenKeysInFile.insert(key).inserted {
+                            continue
+                        }
+                        if let existingID = existingByKey[key] {
+                            finalID = existingID
+                        }
+                    }
+                    let event = Self.copyEvent(sourceEvent, id: finalID, calendarID: targetCalendar.id)
+                    eventsToUpsert.append(event)
+                    if !parsedEvent.attendees.isEmpty {
+                        attendeesByFinalID[event.id] = parsedEvent.attendees.map {
+                            EventAttendee(
+                                eventID: event.id,
+                                email: $0.email,
+                                displayName: $0.displayName,
+                                responseStatus: $0.responseStatus,
+                                isOptional: $0.isOptional,
+                                isOrganizer: $0.isOrganizer,
+                                isSelf: $0.isSelf,
+                                comment: $0.comment
+                            )
+                        }
+                    }
+                }
+
+                if !eventsToUpsert.isEmpty {
+                    try await eventStore.upsertEvents(eventsToUpsert)
+                    for (eventID, attendees) in attendeesByFinalID {
+                        try await eventStore.replaceAttendees(attendees, forEventID: eventID)
+                    }
+                }
+                let events = eventsToUpsert
                 if !state.preferences.hasCompletedOnboarding {
                     var prefs = state.preferences
                     prefs.hasCompletedOnboarding = true
@@ -1220,9 +1481,7 @@ final class TaktAppController: CalendarUIActionDelegate {
                     )
                 )
             } catch {
-                logBuffer.log(
-                    RedactedLogEntry(level: .error, category: .storage, message: "Failed to import .ics file")
-                )
+                reportError("Failed to import .ics file", category: .storage)
             }
         }
     }
@@ -1239,7 +1498,8 @@ final class TaktAppController: CalendarUIActionDelegate {
                 }
             }
             let payload = ICSExporter.exportCalendar(calendar, events: events, attendeesByEventID: attendeesMap)
-            presentICSSavePanel(suggestedName: "\(calendar.title).ics", content: payload)
+            let fileName = "\(Self.sanitizedICSFilename(from: calendar.title, fallback: "calendar")).ics"
+            presentICSSavePanel(suggestedName: fileName, content: payload)
         }
     }
 
@@ -1249,10 +1509,7 @@ final class TaktAppController: CalendarUIActionDelegate {
             let attendees = (try? await eventStore.fetchAttendees(forEventID: eventID)) ?? []
             let calendarName = state.calendar(forID: event.calendarID)?.title
             let payload = ICSExporter.exportEvent(event, attendees: attendees, calendarName: calendarName)
-            let sanitized = event.title
-                .replacingOccurrences(of: "/", with: "-")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let fileName = sanitized.isEmpty ? "event.ics" : "\(sanitized).ics"
+            let fileName = "\(Self.sanitizedICSFilename(from: event.title, fallback: "event")).ics"
             presentICSSavePanel(suggestedName: fileName, content: payload)
         }
     }
@@ -1317,13 +1574,28 @@ final class TaktAppController: CalendarUIActionDelegate {
 
     func resetLocalCache() {
         Task {
-            try? await coordinator.resetCloudCache()
-            await notificationScheduler.removeAllTaktReminders()
-            state.selectedEventID = nil
-            state.dismissEditor()
-            await reloadMetadataAndRefreshOccurrences()
-            _ = await coordinator.syncAllAccounts()
-            await reloadMetadataAndRefreshOccurrences()
+            do {
+                reminderTask?.cancel()
+                occurrenceObservationTask?.cancel()
+                occurrenceObservationTask = nil
+                try await coordinator.resetCloudCache()
+                await notificationScheduler.removeAllTaktReminders()
+                state.attendeesByEventID = [:]
+                state.isolatedCalendarID = nil
+                state.selectedEventID = nil
+                state.activeDraft = nil
+                state.dismissEditor()
+                welcomeAuthState = .idle
+                lastObservedRange = nil
+                lastObservedCalendarIDs = nil
+                lastObservedAnchorDay = nil
+                clearErrorIfNeeded()
+                await reloadMetadataAndRefreshOccurrences()
+                _ = await coordinator.syncAllAccounts()
+                await reloadMetadataAndRefreshOccurrences()
+            } catch {
+                reportError("Failed to reset local cache", category: .storage)
+            }
         }
     }
 
@@ -1389,6 +1661,63 @@ final class TaktAppController: CalendarUIActionDelegate {
                 && window.title == "Takt"
                 && window.identifier?.rawValue != "ugly-mvp"
         }
+    }
+
+    private static func sanitizedICSFilename(from raw: String, fallback: String) -> String {
+        let cleaned = raw
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+        return cleaned.isEmpty ? fallback : cleaned
+    }
+
+    private static func copyEvent(_ source: Event, id: UUID, calendarID: UUID) -> Event {
+        Event(
+            id: id,
+            calendarID: calendarID,
+            remoteID: source.remoteID,
+            iCalUID: source.iCalUID,
+            title: source.title,
+            notes: source.notes,
+            location: source.location,
+            meetingURL: source.meetingURL,
+            startDate: source.startDate,
+            endDate: source.endDate,
+            timeZoneID: source.timeZoneID,
+            isAllDay: source.isAllDay,
+            rrule: source.rrule,
+            recurrenceEndDate: source.recurrenceEndDate,
+            exdates: source.exdates,
+            recurringMasterID: source.recurringMasterID,
+            status: source.status,
+            eventType: source.eventType,
+            eTag: source.eTag,
+            updatedAt: source.updatedAt,
+            isDirty: source.isDirty,
+            recurrenceID: source.recurrenceID,
+            organizerEmail: source.organizerEmail,
+            organizerName: source.organizerName,
+            isOrganizer: source.isOrganizer,
+            guestsCanModify: source.guestsCanModify,
+            guestsCanInviteOthers: source.guestsCanInviteOthers,
+            guestsCanSeeOtherGuests: source.guestsCanSeeOtherGuests,
+            transparency: source.transparency,
+            visibility: source.visibility,
+            colorID: source.colorID,
+            conferenceJSON: source.conferenceJSON,
+            remindersJSON: source.remindersJSON
+        )
+    }
+
+    private static func icsDedupKey(calendarID: UUID, event: Event) -> String? {
+        guard let uid = event.iCalUID?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !uid.isEmpty else {
+            return nil
+        }
+        let recID = event.recurrenceID.map { String(Int64($0.timeIntervalSince1970.rounded())) } ?? "master"
+        return "\(calendarID.uuidString)|\(uid)|\(recID)"
     }
 
     private static func isSystemDarkAppearance() -> Bool {

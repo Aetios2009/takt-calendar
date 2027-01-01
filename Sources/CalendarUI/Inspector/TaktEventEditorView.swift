@@ -183,13 +183,25 @@ public struct TaktEventEditorView: View {
             loadActiveDraft()
         }
         .onChange(of: state.activeDraft) { _, newDraft in
-            if let newDraft, newDraft.id != draft?.id {
+            if let newDraft,
+               newDraft.id != draft?.id,
+               newDraft.existingEventID == state.editorPresentation.eventID {
                 draft = newDraft
                 originalDraft = newDraft
                 selectedSendUpdates = state.preferences.defaultSendUpdates
                 validationMessage = nil
                 isTitleFocused = newDraft.existingEventID == nil && layoutMode != .quickLook
             }
+        }
+        .onChange(of: state.attendeesByEventID) { _, newMap in
+            guard let eventID = draft?.existingEventID,
+                  let fetched = newMap[eventID],
+                  draft?.attendees == originalDraft?.attendees,
+                  fetched != originalDraft?.attendees else {
+                return
+            }
+            draft?.attendees = fetched
+            originalDraft?.attendees = fetched
         }
         .confirmationDialog(
             pendingAction == .delete ? "Delete Recurring Event" : "Save Recurring Event",
@@ -416,7 +428,8 @@ public struct TaktEventEditorView: View {
             set: { newEnd in
                 if let updatedEnd = setTime(minutes: newEnd, on: draft.wrappedValue.startDate, calendar: cal) {
                     if updatedEnd <= draft.wrappedValue.startDate {
-                        draft.wrappedValue.endDate = updatedEnd.addingTimeInterval(86_400)
+                        draft.wrappedValue.endDate = cal.date(byAdding: .day, value: 1, to: updatedEnd)
+                            ?? updatedEnd.addingTimeInterval(86_400)
                     } else {
                         draft.wrappedValue.endDate = updatedEnd
                     }
@@ -452,9 +465,19 @@ public struct TaktEventEditorView: View {
                         selection: Binding(
                             get: { draft.wrappedValue.startDate },
                             set: { newDate in
-                                let duration = draft.wrappedValue.endDate.timeIntervalSince(draft.wrappedValue.startDate)
-                                draft.wrappedValue.startDate = newDate
-                                draft.wrappedValue.endDate = newDate.addingTimeInterval(duration)
+                                if draft.wrappedValue.isAllDay {
+                                    let oldStart = cal.startOfDay(for: draft.wrappedValue.startDate)
+                                    let oldEnd = cal.startOfDay(for: draft.wrappedValue.endDate)
+                                    let daySpan = max(1, cal.dateComponents([.day], from: oldStart, to: oldEnd).day ?? 1)
+                                    let newStart = cal.startOfDay(for: newDate)
+                                    draft.wrappedValue.startDate = newStart
+                                    draft.wrappedValue.endDate = cal.date(byAdding: .day, value: daySpan, to: newStart)
+                                        ?? newStart.addingTimeInterval(Double(daySpan) * 86_400)
+                                } else {
+                                    let duration = draft.wrappedValue.endDate.timeIntervalSince(draft.wrappedValue.startDate)
+                                    draft.wrappedValue.startDate = newDate
+                                    draft.wrappedValue.endDate = newDate.addingTimeInterval(duration)
+                                }
                                 isShowingDatePicker = false
                             }
                         ),
@@ -523,7 +546,19 @@ public struct TaktEventEditorView: View {
             HStack(spacing: 8) {
                 Spacer().frame(width: 14)
 
-                Toggle("All-day", isOn: draft.isAllDay)
+                Toggle(
+                    "All-day",
+                    isOn: Binding(
+                        get: { draft.wrappedValue.isAllDay },
+                        set: { newValue in
+                            draft.wrappedValue = EventEditorLogic.convertDraft(
+                                draft.wrappedValue,
+                                toAllDay: newValue,
+                                defaultDurationMinutes: state.preferences.defaultEventDurationMinutes
+                            )
+                        }
+                    )
+                )
                     .toggleStyle(.checkbox)
                     .font(.system(size: 11.5))
                     .foregroundStyle(theme.textSecondary.color)
@@ -973,6 +1008,11 @@ public struct TaktEventEditorView: View {
                     Text("15 min before").tag(Optional(15))
                     Text("30 min before").tag(Optional(30))
                     Text("1 hour before").tag(Optional(60))
+                    if let current = draft.wrappedValue.reminderMinutes,
+                       ![5, 10, 15, 30, 60].contains(current) {
+                        Text(current == 0 ? "At time of event" : "\(current) min before")
+                            .tag(Optional(current))
+                    }
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
@@ -1058,7 +1098,8 @@ public struct TaktEventEditorView: View {
         validationMessage = nil
         isShowingDurationChips = false
 
-        if let activeDraft = state.activeDraft {
+        if let activeDraft = state.activeDraft,
+           activeDraft.existingEventID == state.editorPresentation.eventID {
             draft = activeDraft
             originalDraft = activeDraft
             isTitleFocused = activeDraft.existingEventID == nil && layoutMode != .quickLook
@@ -1066,7 +1107,12 @@ public struct TaktEventEditorView: View {
         }
 
         if let occurrence = activeOccurrence {
-            let loaded = EventEditorLogic.makeDraft(from: occurrence)
+            let attendees = state.attendeesByEventID[occurrence.masterEvent.id] ?? []
+            let loaded = EventEditorLogic.makeDraft(
+                from: occurrence,
+                attendees: attendees,
+                defaultReminderMinutes: state.preferences.defaultReminderMinutes
+            )
             draft = loaded
             originalDraft = loaded
             isTitleFocused = false
