@@ -23,6 +23,8 @@ checksums.sha256
 *.cer
 *.mobileprovision
 *sparkle_private_key*
+client_secret*.json
+secrets/
 .env
 
 # macOS & Editors
