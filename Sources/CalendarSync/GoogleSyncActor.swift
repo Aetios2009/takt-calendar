@@ -14,6 +14,7 @@ public enum GoogleSyncError: LocalizedError, Sendable, Equatable {
     case notFound404
     case invalidURL
     case decodingFailed(String)
+    case paginationLoopDetected
 
     public var errorDescription: String? {
         switch self {
@@ -27,7 +28,7 @@ public enum GoogleSyncError: LocalizedError, Sendable, Equatable {
             }
             return "Google Calendar API error (HTTP \(statusCode))."
         case let .rateLimited(retryAfter):
-            if let retryAfter {
+            if let retryAfter, retryAfter.isFinite, retryAfter >= 0 {
                 return "Google Calendar API rate limited (retry after \(Int(retryAfter))s)."
             }
             return "Google Calendar API rate limited."
@@ -41,6 +42,8 @@ public enum GoogleSyncError: LocalizedError, Sendable, Equatable {
             return "Failed to construct Google Calendar API URL."
         case let .decodingFailed(detail):
             return "Failed to decode Google Calendar API response: \(detail)"
+        case .paginationLoopDetected:
+            return "Google Calendar API pagination repeated or exceeded safety limit."
         }
     }
 }
@@ -49,6 +52,9 @@ public enum GoogleSyncError: LocalizedError, Sendable, Equatable {
 
 public actor GoogleSyncActor {
     public static let defaultBaseURL = URL(string: "https://www.googleapis.com/calendar/v3")!
+    public static let maxCalendarListPages = 50
+    public static let maxEventSyncPages = 200
+    public static let maxRetryAfterSeconds: TimeInterval = 3600
 
     public let accountID: UUID
     private let eventStore: EventStore
@@ -60,6 +66,7 @@ public actor GoogleSyncActor {
     private let defaultClientConfig: GoogleOAuthClientConfig?
 
     private var refreshTask: Task<OAuthTokens, Error>?
+    private var calendarTimeZonesByRemoteID: [String: String] = [:]
     public private(set) var needsReauth: Bool = false
 
     public init(
@@ -143,14 +150,37 @@ public actor GoogleSyncActor {
         var totalUpserted = 0
         var totalDeleted = 0
         var fullResyncs = 0
+        var failedCalendars = 0
+        var firstCalendarError: Error?
 
         for calendar in calendars {
-            let result = try await syncCalendarEvents(calendar)
-            totalUpserted += result.upserted
-            totalDeleted += result.deleted
-            if result.triggeredFullResync {
-                fullResyncs += 1
+            do {
+                let result = try await syncCalendarEvents(calendar)
+                totalUpserted += result.upserted
+                totalDeleted += result.deleted
+                if result.triggeredFullResync {
+                    fullResyncs += 1
+                }
+            } catch GoogleSyncError.needsReauth {
+                throw GoogleSyncError.needsReauth
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                failedCalendars += 1
+                if firstCalendarError == nil {
+                    firstCalendarError = error
+                }
+                emitLog(
+                    level: .warning,
+                    category: .sync,
+                    message: "Calendar sync failed; continuing remaining calendars",
+                    metadata: ["cal": RedactedLogEntry.calendarTag(calendar.id)]
+                )
             }
+        }
+
+        if failedCalendars == calendars.count, !calendars.isEmpty, let firstCalendarError {
+            throw firstCalendarError
         }
 
         emitLog(
@@ -159,6 +189,7 @@ public actor GoogleSyncActor {
             message: "Account sync completed",
             metadata: [
                 "calendars": "\(calendars.count)",
+                "failedCalendars": "\(failedCalendars)",
                 "upserted": "\(totalUpserted)",
                 "deleted": "\(totalDeleted)",
                 "fullResyncs": "\(fullResyncs)",
@@ -182,9 +213,17 @@ public actor GoogleSyncActor {
 
     public func syncCalendarList() async throws -> [CalendarSource] {
         var pageToken: String?
+        var seenPageTokens: Set<String> = []
+        var pageCount = 0
         var fetchedEntries: [GoogleCalendarListEntry] = []
 
         repeat {
+            guard pageCount < Self.maxCalendarListPages else {
+                emitLog(level: .error, category: .sync, message: "Calendar list pagination exceeded max page limit")
+                throw GoogleSyncError.paginationLoopDetected
+            }
+            pageCount += 1
+
             var queryItems = [
                 URLQueryItem(name: "minAccessRole", value: "freeBusyReader"),
                 URLQueryItem(name: "showHidden", value: "false")
@@ -205,21 +244,39 @@ public actor GoogleSyncActor {
             if let items = response.items {
                 fetchedEntries.append(contentsOf: items)
             }
-            pageToken = response.nextPageToken
+            let nextToken = response.nextPageToken?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let nextToken, !nextToken.isEmpty {
+                guard seenPageTokens.insert(nextToken).inserted else {
+                    emitLog(level: .error, category: .sync, message: "Calendar list pagination repeated nextPageToken")
+                    throw GoogleSyncError.paginationLoopDetected
+                }
+                pageToken = nextToken
+            } else {
+                pageToken = nil
+            }
         } while pageToken != nil
 
         let existingCalendars = try await eventStore.fetchCalendars(accountID: accountID)
         let existingByRemoteID = Dictionary(uniqueKeysWithValues: existingCalendars.map { ($0.remoteID, $0) })
 
         var syncedCalendars: [CalendarSource] = []
+        var syncedIndexByRemoteID: [String: Int] = [:]
         var activeRemoteIDs: Set<String> = []
         for entry in fetchedEntries {
             activeRemoteIDs.insert(entry.id)
+            if let tz = entry.timeZone?.trimmingCharacters(in: .whitespacesAndNewlines), !tz.isEmpty {
+                calendarTimeZonesByRemoteID[entry.id] = tz
+            }
             let mapped = entry.toDomain(
                 accountID: accountID,
                 existingCalendar: existingByRemoteID[entry.id]
             )
-            syncedCalendars.append(mapped)
+            if let existingIndex = syncedIndexByRemoteID[entry.id] {
+                syncedCalendars[existingIndex] = mapped
+            } else {
+                syncedIndexByRemoteID[entry.id] = syncedCalendars.count
+                syncedCalendars.append(mapped)
+            }
         }
 
         if !syncedCalendars.isEmpty {
@@ -320,18 +377,31 @@ public actor GoogleSyncActor {
         deleteNonDirtyBeforeCommit: Bool
     ) async throws -> (upserted: Int, deleted: Int, syncTokenLength: Int) {
         var pageToken: String?
+        var seenPageTokens: Set<String> = []
+        var pageCount = 0
         var finalSyncToken: String?
         var allItems: [GoogleEventDTO] = []
 
         repeat {
+            guard pageCount < Self.maxEventSyncPages else {
+                emitLog(
+                    level: .error,
+                    category: .sync,
+                    message: "Events pagination exceeded max page limit",
+                    metadata: ["cal": RedactedLogEntry.calendarTag(calendar.id)]
+                )
+                throw GoogleSyncError.paginationLoopDetected
+            }
+            pageCount += 1
+
             var queryItems: [URLQueryItem] = [
-                URLQueryItem(name: "singleEvents", value: "false"),
                 URLQueryItem(name: "maxResults", value: "2500")
             ]
             if let syncToken {
-                // Google forbids timeMin/timeMax/orderBy/q/showDeleted=false when syncToken is set.
+                // Google forbids timeMin/timeMax/orderBy/q/showDeleted=false (and gcal_sync omits singleEvents) with syncToken.
                 queryItems.append(URLQueryItem(name: "syncToken", value: syncToken))
             } else {
+                queryItems.append(URLQueryItem(name: "singleEvents", value: "false"))
                 queryItems.append(URLQueryItem(name: "showDeleted", value: "false"))
             }
             if let pageToken {
@@ -353,8 +423,20 @@ public actor GoogleSyncActor {
             if let items = response.items {
                 allItems.append(contentsOf: items)
             }
-            pageToken = response.nextPageToken
-            if pageToken == nil {
+            let nextToken = response.nextPageToken?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let nextToken, !nextToken.isEmpty {
+                guard seenPageTokens.insert(nextToken).inserted else {
+                    emitLog(
+                        level: .error,
+                        category: .sync,
+                        message: "Events pagination repeated nextPageToken",
+                        metadata: ["cal": RedactedLogEntry.calendarTag(calendar.id)]
+                    )
+                    throw GoogleSyncError.paginationLoopDetected
+                }
+                pageToken = nextToken
+            } else {
+                pageToken = nil
                 finalSyncToken = response.nextSyncToken
             }
         } while pageToken != nil
@@ -364,15 +446,19 @@ public actor GoogleSyncActor {
         var remoteToLocalID: [String: UUID] = [:]
         for event in existingEvents {
             if let remoteID = event.remoteID {
-                existingByRemoteID[remoteID] = event
-                remoteToLocalID[remoteID] = event.id
+                if existingByRemoteID[remoteID]?.isDirty != true {
+                    existingByRemoteID[remoteID] = event
+                }
+                remoteToLocalID[remoteID] = existingByRemoteID[remoteID]?.id ?? event.id
             }
         }
 
         var upsertedEvents: [Event] = []
         var deletedEventIDs: [UUID] = []
+        var deletedMasterRemoteIDs: Set<String> = []
         var attendeesByEventID: [UUID: [EventAttendee]] = [:]
         var recentAttendees: [RecentAttendee] = []
+        let calendarTimeZone = calendarTimeZonesByRemoteID[calendar.remoteID]
 
         let mastersAndSingles = allItems.filter { $0.recurringEventId == nil }
         let exceptions = allItems.filter { $0.recurringEventId != nil }
@@ -382,7 +468,14 @@ public actor GoogleSyncActor {
             guard let remoteID = dto.id else { continue }
             let existing = existingByRemoteID[remoteID]
 
+            // Never clobber or delete local dirty events during delta or 410 full resync.
+            if let existing, existing.isDirty {
+                remoteToLocalID[remoteID] = existing.id
+                continue
+            }
+
             if dto.status == "cancelled" {
+                deletedMasterRemoteIDs.insert(remoteID)
                 if let existingID = existing?.id {
                     deletedEventIDs.append(existingID)
                     remoteToLocalID.removeValue(forKey: remoteID)
@@ -395,7 +488,7 @@ public actor GoogleSyncActor {
                 calendarID: calendar.id,
                 localID: localID,
                 resolvedMasterID: nil,
-                calendarTimeZone: nil
+                calendarTimeZone: calendarTimeZone
             ) else {
                 continue
             }
@@ -421,6 +514,22 @@ public actor GoogleSyncActor {
         for dto in exceptions {
             guard let remoteID = dto.id, let masterRemoteID = dto.recurringEventId else { continue }
             let existing = existingByRemoteID[remoteID]
+
+            // Never clobber local dirty exceptions during delta or 410 full resync.
+            if let existing, existing.isDirty {
+                remoteToLocalID[remoteID] = existing.id
+                continue
+            }
+
+            // Prune orphan cancelled exceptions whose master was deleted in Pass 1.
+            if deletedMasterRemoteIDs.contains(masterRemoteID) && dto.status == "cancelled" {
+                if let existingID = existing?.id {
+                    deletedEventIDs.append(existingID)
+                    remoteToLocalID.removeValue(forKey: remoteID)
+                }
+                continue
+            }
+
             let localID = existing?.id ?? UUID()
             let resolvedMasterID = remoteToLocalID[masterRemoteID] ?? existing?.recurringMasterID
 
@@ -428,7 +537,7 @@ public actor GoogleSyncActor {
                 calendarID: calendar.id,
                 localID: localID,
                 resolvedMasterID: resolvedMasterID,
-                calendarTimeZone: nil
+                calendarTimeZone: calendarTimeZone
             ) else {
                 continue
             }
@@ -475,14 +584,25 @@ public actor GoogleSyncActor {
 
         var flushed = 0
         var conflicts: [SyncConflict] = []
+        var latestETagByEntityID: [UUID: String] = [:]
+        var latestRemoteIDByEntityID: [UUID: String] = [:]
         let decoder = JSONDecoder()
 
-        for mutation in mutations {
+        for index in mutations.indices {
+            let mutation = mutations[index]
             guard let mutationID = mutation.id else { continue }
             guard let payloadData = mutation.payloadJSON.data(using: .utf8),
-                  let payload = try? decoder.decode(PendingMutationPayload.self, from: payloadData) else {
+                  var payload = try? decoder.decode(PendingMutationPayload.self, from: payloadData) else {
                 try await eventStore.deleteMutation(id: mutationID)
                 continue
+            }
+
+            // Apply freshly returned server eTag/remoteID from an earlier queued mutation for the same entity.
+            if !payload.forceOverwrite, let freshETag = latestETagByEntityID[mutation.entityID] {
+                payload.expectedETag = freshETag
+            }
+            if payload.remoteID == nil, let freshRemoteID = latestRemoteIDByEntityID[mutation.entityID] {
+                payload.remoteID = freshRemoteID
             }
 
             guard let calendar = try await eventStore.fetchCalendar(id: payload.calendarID) else {
@@ -491,13 +611,31 @@ public actor GoogleSyncActor {
             }
 
             do {
+                let updatedMeta: (entityID: UUID, remoteID: String?, eTag: String?)?
                 switch mutation.operation {
                 case .create:
-                    try await flushCreate(mutation: mutation, payload: payload, calendar: calendar)
+                    updatedMeta = try await flushCreate(mutation: mutation, payload: payload, calendar: calendar)
                 case .update:
-                    try await flushUpdate(mutation: mutation, payload: payload, calendar: calendar)
+                    updatedMeta = try await flushUpdate(mutation: mutation, payload: payload, calendar: calendar)
                 case .delete:
                     try await flushDelete(mutation: mutation, payload: payload, calendar: calendar)
+                    updatedMeta = nil
+                }
+                if let updatedMeta {
+                    if let newETag = updatedMeta.eTag, !newETag.isEmpty {
+                        latestETagByEntityID[updatedMeta.entityID] = newETag
+                    }
+                    if let newRemoteID = updatedMeta.remoteID, !newRemoteID.isEmpty {
+                        latestRemoteIDByEntityID[updatedMeta.entityID] = newRemoteID
+                    }
+                    await chainMutationMetadata(
+                        mutations: mutations,
+                        afterIndex: index,
+                        entityID: updatedMeta.entityID,
+                        newRemoteID: updatedMeta.remoteID,
+                        newETag: updatedMeta.eTag,
+                        scope: payload.recurrenceScope
+                    )
                 }
                 try await eventStore.deleteMutation(id: mutationID)
                 flushed += 1
@@ -513,7 +651,21 @@ public actor GoogleSyncActor {
                     conflicts.append(conflict)
                 }
             } catch GoogleSyncError.notFound404, GoogleSyncError.gone410 {
-                try await eventStore.deleteEvent(id: mutation.entityID)
+                if payload.recurrenceScope == .this {
+                    let localEvent = try await eventStore.fetchEvent(id: mutation.entityID)
+                    if localEvent?.recurringMasterID != nil {
+                        try await eventStore.deleteEvent(id: mutation.entityID)
+                    } else if let instanceRemoteID = payload.remoteID,
+                              let instanceRow = try await eventStore.fetchEvent(
+                                  calendarID: calendar.id,
+                                  remoteID: instanceRemoteID
+                              ),
+                              instanceRow.id != mutation.entityID {
+                        try await eventStore.deleteEvent(id: instanceRow.id)
+                    }
+                } else {
+                    try await eventStore.deleteEvent(id: mutation.entityID)
+                }
                 try await eventStore.deleteMutation(id: mutationID)
                 emitLog(
                     level: .info,
@@ -535,18 +687,48 @@ public actor GoogleSyncActor {
         return (flushed, conflicts)
     }
 
+    private func chainMutationMetadata(
+        mutations: [PendingMutation],
+        afterIndex: Int,
+        entityID: UUID,
+        newRemoteID: String?,
+        newETag: String?,
+        scope: RecurrenceEditScope
+    ) async {
+        guard (afterIndex + 1) < mutations.count, (newRemoteID != nil || newETag != nil) else { return }
+        let decoder = JSONDecoder()
+        let encoder = JSONEncoder()
+        for idx in (afterIndex + 1)..<mutations.count {
+            let next = mutations[idx]
+            guard next.entityID == entityID,
+                  let nextID = next.id,
+                  let data = next.payloadJSON.data(using: .utf8),
+                  var nextPayload = try? decoder.decode(PendingMutationPayload.self, from: data) else {
+                continue
+            }
+            var changed = false
+            if let newRemoteID, !newRemoteID.isEmpty, nextPayload.remoteID == nil {
+                nextPayload.remoteID = newRemoteID
+                changed = true
+            }
+            if let newETag, !newETag.isEmpty, !nextPayload.forceOverwrite, nextPayload.recurrenceScope == scope {
+                nextPayload.expectedETag = newETag
+                changed = true
+            }
+            if changed, let updatedData = try? encoder.encode(nextPayload),
+               let updatedJSON = String(data: updatedData, encoding: .utf8) {
+                try? await eventStore.updateMutationPayload(id: nextID, payloadJSON: updatedJSON)
+            }
+        }
+    }
+
     private func flushCreate(
         mutation: PendingMutation,
         payload: PendingMutationPayload,
         calendar: CalendarSource
-    ) async throws {
-        let localEvent: Event?
-        if let snapshot = payload.eventSnapshot {
-            localEvent = snapshot
-        } else {
-            localEvent = try await eventStore.fetchEvent(id: mutation.entityID)
-        }
-        guard let event = localEvent else { return }
+    ) async throws -> (entityID: UUID, remoteID: String?, eTag: String?)? {
+        let localEvent = try await eventStore.fetchEvent(id: mutation.entityID) ?? payload.eventSnapshot
+        guard let event = localEvent else { return nil }
 
         let dto = GoogleEventDTO.fromDomain(
             event,
@@ -564,6 +746,7 @@ public actor GoogleSyncActor {
 
         let (data, _) = try await performRequest(url: url, method: "POST", body: body)
         let createdDTO = try decodeEvent(from: data)
+        var savedMeta: (entityID: UUID, remoteID: String?, eTag: String?)?
         if let saved = createdDTO.toDomain(
             calendarID: calendar.id,
             localID: event.id,
@@ -573,6 +756,7 @@ public actor GoogleSyncActor {
             try await eventStore.upsertEvents([saved])
             let attendees = createdDTO.toAttendees(eventID: saved.id)
             try await eventStore.replaceAttendees(attendees, forEventID: saved.id)
+            savedMeta = (saved.id, saved.remoteID, saved.eTag)
         }
 
         emitLog(
@@ -584,20 +768,24 @@ public actor GoogleSyncActor {
                 "evt": RedactedLogEntry.eventTag(event.id)
             ]
         )
+        return savedMeta
     }
 
     private func flushUpdate(
         mutation: PendingMutation,
         payload: PendingMutationPayload,
         calendar: CalendarSource
-    ) async throws {
+    ) async throws -> (entityID: UUID, remoteID: String?, eTag: String?)? {
         let localEvent: Event?
-        if let snapshot = payload.eventSnapshot {
+        if payload.recurrenceScope == .all {
+            localEvent = try await eventStore.fetchEvent(id: mutation.entityID) ?? payload.eventSnapshot
+        } else if let snapshot = payload.eventSnapshot {
             localEvent = snapshot
         } else {
             localEvent = try await eventStore.fetchEvent(id: mutation.entityID)
         }
-        guard let event = localEvent else { return }
+        guard let event = localEvent else { return nil }
+        var savedMeta: (entityID: UUID, remoteID: String?, eTag: String?)?
 
         switch payload.recurrenceScope {
         case .all:
@@ -608,9 +796,31 @@ public actor GoogleSyncActor {
                 masterEvent = nil
             }
             let targetEvent = masterEvent ?? event
-            guard let targetRemoteID = masterEvent?.remoteID ?? payload.remoteID ?? event.remoteID else { return }
+            guard let targetRemoteID = masterEvent?.remoteID ?? payload.remoteID ?? event.remoteID else { return nil }
+
+            // When applying .all from a detached override, merge content fields onto master
+            // so override dates and nil rrule never overwrite the recurring series schedule.
+            let patchSource: Event
+            if let masterEvent, event.recurringMasterID != nil {
+                var merged = masterEvent
+                merged.title = event.title
+                merged.notes = event.notes
+                merged.location = event.location
+                merged.colorID = event.colorID
+                merged.transparency = event.transparency
+                merged.visibility = event.visibility
+                merged.guestsCanModify = event.guestsCanModify
+                merged.guestsCanInviteOthers = event.guestsCanInviteOthers
+                merged.guestsCanSeeOtherGuests = event.guestsCanSeeOtherGuests
+                merged.conferenceJSON = event.conferenceJSON ?? masterEvent.conferenceJSON
+                merged.remindersJSON = event.remindersJSON ?? masterEvent.remindersJSON
+                patchSource = merged
+            } else {
+                patchSource = event
+            }
+
             let dto = GoogleEventDTO.fromDomain(
-                event,
+                patchSource,
                 attendees: payload.attendees,
                 requestGoogleMeet: payload.requestGoogleMeet
             )
@@ -619,7 +829,7 @@ public actor GoogleSyncActor {
                 eventRemoteID: targetRemoteID,
                 dto: dto,
                 sendUpdates: payload.sendUpdates,
-                expectedETag: payload.forceOverwrite ? nil : (masterEvent?.eTag ?? payload.expectedETag ?? event.eTag)
+                expectedETag: payload.forceOverwrite ? nil : (payload.expectedETag ?? masterEvent?.eTag ?? event.eTag)
             )
             if let saved = updatedDTO.toDomain(
                 calendarID: calendar.id,
@@ -629,6 +839,7 @@ public actor GoogleSyncActor {
             ) {
                 try await eventStore.upsertEvents([saved])
                 try await eventStore.replaceAttendees(updatedDTO.toAttendees(eventID: saved.id), forEventID: saved.id)
+                savedMeta = (saved.id, saved.remoteID, saved.eTag)
             }
 
         case .this:
@@ -661,21 +872,22 @@ public actor GoogleSyncActor {
             ) {
                 try await eventStore.upsertEvents([saved])
                 try await eventStore.replaceAttendees(updatedDTO.toAttendees(eventID: saved.id), forEventID: saved.id)
+                savedMeta = (saved.id, saved.remoteID, saved.eTag)
             }
             if let masterID {
                 await refreshMasterETagIfPossible(masterID: masterID, calendar: calendar)
             }
 
         case .thisAndFollowing:
-            let splitStart = payload.splitStartDate ?? event.startDate
+            let truncateBefore = payload.occurrenceOriginalStart ?? payload.splitStartDate ?? event.recurrenceID ?? event.startDate
             let masterID = event.recurringMasterID ?? event.id
             guard let oldMaster = try await eventStore.fetchEvent(id: masterID),
                   let oldMasterRemoteID = oldMaster.remoteID ?? payload.remoteID,
                   let oldRRule = oldMaster.rrule else {
-                return
+                return nil
             }
 
-            if splitStart <= oldMaster.startDate {
+            if truncateBefore <= oldMaster.startDate {
                 let dto = GoogleEventDTO.fromDomain(
                     event,
                     attendees: payload.attendees,
@@ -696,13 +908,14 @@ public actor GoogleSyncActor {
                 ) {
                     try await eventStore.upsertEvents([saved])
                     try await eventStore.replaceAttendees(updatedDTO.toAttendees(eventID: saved.id), forEventID: saved.id)
+                    savedMeta = (saved.id, saved.remoteID, saved.eTag)
                 }
-                return
+                return savedMeta
             }
 
             let truncatedRRule = Self.truncateRRule(
                 oldRRule,
-                before: splitStart,
+                before: truncateBefore,
                 isAllDay: oldMaster.isAllDay,
                 timeZoneID: oldMaster.timeZoneID
             )
@@ -723,6 +936,8 @@ public actor GoogleSyncActor {
             ) {
                 try await eventStore.upsertEvents([updatedMaster])
             }
+
+            await pruneCleanFutureExceptions(masterID: oldMaster.id, calendarID: calendar.id, from: truncateBefore)
 
             var newSeriesEvent = event
             if newSeriesEvent.rrule == nil {
@@ -757,6 +972,7 @@ public actor GoogleSyncActor {
                     createdDTO.toAttendees(eventID: createdMaster.id),
                     forEventID: createdMaster.id
                 )
+                savedMeta = (createdMaster.id, createdMaster.remoteID, createdMaster.eTag)
             }
         }
 
@@ -770,6 +986,7 @@ public actor GoogleSyncActor {
                 "scope": payload.recurrenceScope.rawValue
             ]
         )
+        return savedMeta
     }
 
     private func flushDelete(
@@ -837,14 +1054,14 @@ public actor GoogleSyncActor {
 
         case .thisAndFollowing:
             guard let event = localEvent else { return }
-            let splitStart = payload.splitStartDate ?? event.startDate
+            let truncateBefore = payload.occurrenceOriginalStart ?? payload.splitStartDate ?? event.recurrenceID ?? event.startDate
             let masterID = event.recurringMasterID ?? event.id
             guard let oldMaster = try await eventStore.fetchEvent(id: masterID),
                   let oldMasterRemoteID = oldMaster.remoteID ?? payload.remoteID else {
                 return
             }
 
-            if splitStart <= oldMaster.startDate {
+            if truncateBefore <= oldMaster.startDate {
                 try await deleteRemoteEvent(
                     calendarRemoteID: calendar.remoteID,
                     eventRemoteID: oldMasterRemoteID,
@@ -858,7 +1075,7 @@ public actor GoogleSyncActor {
             guard let oldRRule = oldMaster.rrule else { return }
             let truncatedRRule = Self.truncateRRule(
                 oldRRule,
-                before: splitStart,
+                before: truncateBefore,
                 isAllDay: oldMaster.isAllDay,
                 timeZoneID: oldMaster.timeZoneID
             )
@@ -878,6 +1095,7 @@ public actor GoogleSyncActor {
             ) {
                 try await eventStore.upsertEvents([updatedMaster])
             }
+            await pruneCleanFutureExceptions(masterID: oldMaster.id, calendarID: calendar.id, from: truncateBefore)
         }
 
         emitLog(
@@ -905,19 +1123,48 @@ public actor GoogleSyncActor {
             localEvent = try await eventStore.fetchEvent(id: mutation.entityID)
         }
         guard let remoteID = payload.remoteID ?? localEvent?.remoteID else {
-            return nil
+            guard let localEvent else { return nil }
+            return SyncConflict(
+                accountID: accountID,
+                calendarID: calendar.id,
+                eventID: mutation.entityID,
+                remoteID: "",
+                eventTitle: localEvent.title,
+                serverETag: fallbackETag,
+                localSnapshot: localEvent,
+                sendUpdates: payload.sendUpdates
+            )
         }
+
+        let isMasterWithSingleInstanceScope = payload.recurrenceScope == .this
+            && localEvent?.recurringMasterID == nil
+            && localEvent?.rrule != nil
+            && remoteID != localEvent?.remoteID
 
         let url = try makeURL(pathSegments: ["calendars", calendar.remoteID, "events", remoteID])
         do {
             let (data, _) = try await performRequest(url: url, method: "GET")
             let serverDTO = try decodeEvent(from: data)
-            if let serverEvent = serverDTO.toDomain(
+            let targetLocalID: UUID
+            let resolvedMasterID: UUID?
+            if isMasterWithSingleInstanceScope {
+                let existingException = try await eventStore.fetchEvent(calendarID: calendar.id, remoteID: remoteID)
+                targetLocalID = existingException?.id ?? UUID()
+                resolvedMasterID = localEvent?.id
+            } else {
+                targetLocalID = mutation.entityID
+                resolvedMasterID = localEvent?.recurringMasterID
+            }
+
+            if var serverEvent = serverDTO.toDomain(
                 calendarID: calendar.id,
-                localID: mutation.entityID,
-                resolvedMasterID: localEvent?.recurringMasterID,
+                localID: targetLocalID,
+                resolvedMasterID: resolvedMasterID,
                 calendarTimeZone: localEvent?.timeZoneID
             ) {
+                if serverEvent.eTag == nil, let fallbackETag, !fallbackETag.isEmpty {
+                    serverEvent.eTag = fallbackETag
+                }
                 try await eventStore.upsertEvents([serverEvent])
                 try await eventStore.replaceAttendees(serverDTO.toAttendees(eventID: serverEvent.id), forEventID: serverEvent.id)
                 emitLog(
@@ -930,7 +1177,7 @@ public actor GoogleSyncActor {
                 return SyncConflict(
                     accountID: accountID,
                     calendarID: calendar.id,
-                    eventID: mutation.entityID,
+                    eventID: targetLocalID,
                     remoteID: remoteID,
                     eventTitle: localEvent?.title ?? serverEvent.title,
                     serverETag: serverEvent.eTag ?? fallbackETag,
@@ -938,9 +1185,26 @@ public actor GoogleSyncActor {
                     sendUpdates: payload.sendUpdates
                 )
             }
-            return nil
+
+            // Preserve the updated ETag and local snapshot even if server payload couldn't be mapped.
+            if let fallbackETag, !fallbackETag.isEmpty, var existing = localEvent, !isMasterWithSingleInstanceScope {
+                existing.eTag = fallbackETag
+                try? await eventStore.upsertEvents([existing])
+            }
+            return SyncConflict(
+                accountID: accountID,
+                calendarID: calendar.id,
+                eventID: mutation.entityID,
+                remoteID: remoteID,
+                eventTitle: localEvent?.title ?? "",
+                serverETag: fallbackETag,
+                localSnapshot: localEvent,
+                sendUpdates: payload.sendUpdates
+            )
         } catch GoogleSyncError.notFound404, GoogleSyncError.gone410 {
-            try await eventStore.deleteEvent(id: mutation.entityID)
+            if !isMasterWithSingleInstanceScope {
+                try await eventStore.deleteEvent(id: mutation.entityID)
+            }
             return nil
         }
     }
@@ -1030,6 +1294,17 @@ public actor GoogleSyncActor {
         try? await eventStore.upsertEvents([master])
     }
 
+    /// Removes clean local child exceptions of a truncated master starting at or after `cutoff`.
+    private func pruneCleanFutureExceptions(masterID: UUID, calendarID: UUID, from cutoff: Date) async {
+        guard let events = try? await eventStore.fetchEvents(calendarID: calendarID) else { return }
+        for event in events where event.recurringMasterID == masterID && !event.isDirty {
+            let effectiveStart = event.recurrenceID ?? event.startDate
+            if effectiveStart >= cutoff {
+                try? await eventStore.deleteEvent(id: event.id)
+            }
+        }
+    }
+
     private func decodeEvent(from data: Data) throws -> GoogleEventDTO {
         do {
             return try JSONDecoder().decode(GoogleEventDTO.self, from: data)
@@ -1053,29 +1328,27 @@ public actor GoogleSyncActor {
             .replacingOccurrences(of: "RRULE:", with: "", options: [.anchored, .caseInsensitive])
 
         var parts: [String] = []
-        for token in cleaned.split(separator: ";") {
-            let key = token.split(separator: "=", maxSplits: 1).first?.uppercased() ?? ""
+        for rawToken in cleaned.split(separator: ";") {
+            let token = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !token.isEmpty else { continue }
+            let key = token.split(separator: "=", maxSplits: 1).first?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .uppercased() ?? ""
             if key == "COUNT" || key == "UNTIL" {
                 continue
             }
-            parts.append(String(token))
+            parts.append(token)
         }
 
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
+        let formatter: DateFormatter
         if isAllDay {
             let tz = TimeZone(identifier: timeZoneID) ?? .current
-            formatter.timeZone = tz
-            var cal = Calendar(identifier: .gregorian)
-            cal.timeZone = tz
-            let previousDay = cal.date(byAdding: .day, value: -1, to: splitStart)
-                ?? splitStart.addingTimeInterval(-86_400)
-            formatter.dateFormat = "yyyyMMdd"
+            formatter = GoogleDateParser.cachedGregorianFormatter(timeZone: tz, dateFormat: "yyyyMMdd")
+            let previousDay = TimezoneMath.addingDays(-1, to: splitStart, in: tz.identifier)
             parts.append("UNTIL=\(formatter.string(from: previousDay))")
         } else {
-            formatter.timeZone = .gmt
+            formatter = GoogleDateParser.cachedGregorianFormatter(timeZone: .gmt, dateFormat: "yyyyMMdd'T'HHmmss'Z'")
             let cutoff = splitStart.addingTimeInterval(-1)
-            formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
             parts.append("UNTIL=\(formatter.string(from: cutoff))")
         }
 
@@ -1179,18 +1452,24 @@ public actor GoogleSyncActor {
         return url
     }
 
-    private static func parseRetryAfter(_ header: String?) -> TimeInterval? {
+    public static func parseRetryAfter(_ header: String?, now: Date = Date()) -> TimeInterval? {
         guard let header = header?.trimmingCharacters(in: .whitespacesAndNewlines), !header.isEmpty else {
             return nil
         }
-        if let seconds = TimeInterval(header), seconds >= 0 {
-            return seconds
+        if let seconds = TimeInterval(header), seconds.isFinite, seconds >= 0 {
+            return min(seconds, maxRetryAfterSeconds)
         }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
-        if let date = formatter.date(from: header) {
-            return max(0, date.timeIntervalSinceNow)
+
+        let formats = [
+            "EEE, dd MMM yyyy HH:mm:ss zzz",
+            "EEEE, dd-MMM-yy HH:mm:ss zzz",
+            "EEE MMM d HH:mm:ss yyyy"
+        ]
+        for format in formats {
+            let formatter = GoogleDateParser.cachedGregorianFormatter(timeZone: .gmt, dateFormat: format)
+            if let date = formatter.date(from: header) {
+                return min(max(0, date.timeIntervalSince(now)), maxRetryAfterSeconds)
+            }
         }
         return nil
     }

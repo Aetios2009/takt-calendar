@@ -355,6 +355,52 @@ public struct GoogleEventReminders: Codable, Sendable, Equatable {
 }
 
 public struct GoogleEventDTO: Codable, Sendable, Equatable {
+    private struct DynamicCodingKey: CodingKey {
+        var stringValue: String
+        var intValue: Int?
+
+        init?(stringValue: String) {
+            self.stringValue = stringValue
+            self.intValue = nil
+        }
+
+        init?(intValue: Int) {
+            self.stringValue = "\(intValue)"
+            self.intValue = intValue
+        }
+    }
+
+    enum CodingKeys: String, CodingKey, CaseIterable {
+        case id
+        case iCalUID
+        case status
+        case summary
+        case description
+        case location
+        case hangoutLink
+        case start
+        case end
+        case recurrence
+        case recurringEventId
+        case originalStartTime
+        case etag
+        case updated
+        case eventType
+        case colorId
+        case transparency
+        case visibility
+        case organizer
+        case guestsCanModify
+        case guestsCanInviteOthers
+        case guestsCanSeeOtherGuests
+        case attendees
+        case conferenceData
+        case reminders
+        case focusTimeProperties
+        case workingLocationProperties
+        case outOfOfficeProperties
+    }
+
     public var id: String?
     public var iCalUID: String?
     public var status: String?
@@ -383,6 +429,7 @@ public struct GoogleEventDTO: Codable, Sendable, Equatable {
     public var focusTimeProperties: JSONValue?
     public var workingLocationProperties: JSONValue?
     public var outOfOfficeProperties: JSONValue?
+    public var unknownFields: [String: JSONValue]?
 
     public init(
         id: String? = nil,
@@ -412,7 +459,8 @@ public struct GoogleEventDTO: Codable, Sendable, Equatable {
         reminders: GoogleEventReminders? = nil,
         focusTimeProperties: JSONValue? = nil,
         workingLocationProperties: JSONValue? = nil,
-        outOfOfficeProperties: JSONValue? = nil
+        outOfOfficeProperties: JSONValue? = nil,
+        unknownFields: [String: JSONValue]? = nil
     ) {
         self.id = id
         self.iCalUID = iCalUID
@@ -442,6 +490,91 @@ public struct GoogleEventDTO: Codable, Sendable, Equatable {
         self.focusTimeProperties = focusTimeProperties
         self.workingLocationProperties = workingLocationProperties
         self.outOfOfficeProperties = outOfOfficeProperties
+        self.unknownFields = unknownFields
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(String.self, forKey: .id)
+        iCalUID = try container.decodeIfPresent(String.self, forKey: .iCalUID)
+        status = try container.decodeIfPresent(String.self, forKey: .status)
+        summary = try container.decodeIfPresent(String.self, forKey: .summary)
+        description = try container.decodeIfPresent(String.self, forKey: .description)
+        location = try container.decodeIfPresent(String.self, forKey: .location)
+        hangoutLink = try container.decodeIfPresent(String.self, forKey: .hangoutLink)
+        start = try container.decodeIfPresent(GoogleEventDateTime.self, forKey: .start)
+        end = try container.decodeIfPresent(GoogleEventDateTime.self, forKey: .end)
+        recurrence = try container.decodeIfPresent([String].self, forKey: .recurrence)
+        recurringEventId = try container.decodeIfPresent(String.self, forKey: .recurringEventId)
+        originalStartTime = try container.decodeIfPresent(GoogleEventDateTime.self, forKey: .originalStartTime)
+        etag = try container.decodeIfPresent(String.self, forKey: .etag)
+        updated = try container.decodeIfPresent(String.self, forKey: .updated)
+        eventType = try container.decodeIfPresent(String.self, forKey: .eventType)
+        colorId = try container.decodeIfPresent(String.self, forKey: .colorId)
+        transparency = try container.decodeIfPresent(String.self, forKey: .transparency)
+        visibility = try container.decodeIfPresent(String.self, forKey: .visibility)
+        organizer = try container.decodeIfPresent(GoogleEventOrganizer.self, forKey: .organizer)
+        guestsCanModify = try container.decodeIfPresent(Bool.self, forKey: .guestsCanModify)
+        guestsCanInviteOthers = try container.decodeIfPresent(Bool.self, forKey: .guestsCanInviteOthers)
+        guestsCanSeeOtherGuests = try container.decodeIfPresent(Bool.self, forKey: .guestsCanSeeOtherGuests)
+        attendees = try container.decodeIfPresent([GoogleEventAttendee].self, forKey: .attendees)
+        conferenceData = try container.decodeIfPresent(GoogleConferenceData.self, forKey: .conferenceData)
+        reminders = try container.decodeIfPresent(GoogleEventReminders.self, forKey: .reminders)
+        focusTimeProperties = try container.decodeIfPresent(JSONValue.self, forKey: .focusTimeProperties)
+        workingLocationProperties = try container.decodeIfPresent(JSONValue.self, forKey: .workingLocationProperties)
+        outOfOfficeProperties = try container.decodeIfPresent(JSONValue.self, forKey: .outOfOfficeProperties)
+
+        let knownKeys = Set(CodingKeys.allCases.map(\.rawValue))
+        let dynamicContainer = try decoder.container(keyedBy: DynamicCodingKey.self)
+        var extras: [String: JSONValue] = [:]
+        for key in dynamicContainer.allKeys where !knownKeys.contains(key.stringValue) {
+            if let value = try? dynamicContainer.decode(JSONValue.self, forKey: key) {
+                extras[key.stringValue] = value
+            }
+        }
+        unknownFields = extras.isEmpty ? nil : extras
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(id, forKey: .id)
+        try container.encodeIfPresent(iCalUID, forKey: .iCalUID)
+        try container.encodeIfPresent(status, forKey: .status)
+        try container.encodeIfPresent(summary, forKey: .summary)
+        try container.encodeIfPresent(description, forKey: .description)
+        try container.encodeIfPresent(location, forKey: .location)
+        try container.encodeIfPresent(hangoutLink, forKey: .hangoutLink)
+        try container.encodeIfPresent(start, forKey: .start)
+        try container.encodeIfPresent(end, forKey: .end)
+        try container.encodeIfPresent(recurrence, forKey: .recurrence)
+        try container.encodeIfPresent(recurringEventId, forKey: .recurringEventId)
+        try container.encodeIfPresent(originalStartTime, forKey: .originalStartTime)
+        try container.encodeIfPresent(etag, forKey: .etag)
+        try container.encodeIfPresent(updated, forKey: .updated)
+        try container.encodeIfPresent(eventType, forKey: .eventType)
+        try container.encodeIfPresent(colorId, forKey: .colorId)
+        try container.encodeIfPresent(transparency, forKey: .transparency)
+        try container.encodeIfPresent(visibility, forKey: .visibility)
+        try container.encodeIfPresent(organizer, forKey: .organizer)
+        try container.encodeIfPresent(guestsCanModify, forKey: .guestsCanModify)
+        try container.encodeIfPresent(guestsCanInviteOthers, forKey: .guestsCanInviteOthers)
+        try container.encodeIfPresent(guestsCanSeeOtherGuests, forKey: .guestsCanSeeOtherGuests)
+        try container.encodeIfPresent(attendees, forKey: .attendees)
+        try container.encodeIfPresent(conferenceData, forKey: .conferenceData)
+        try container.encodeIfPresent(reminders, forKey: .reminders)
+        try container.encodeIfPresent(focusTimeProperties, forKey: .focusTimeProperties)
+        try container.encodeIfPresent(workingLocationProperties, forKey: .workingLocationProperties)
+        try container.encodeIfPresent(outOfOfficeProperties, forKey: .outOfOfficeProperties)
+
+        if let unknownFields, !unknownFields.isEmpty {
+            let knownKeys = Set(CodingKeys.allCases.map(\.rawValue))
+            var dynamicContainer = encoder.container(keyedBy: DynamicCodingKey.self)
+            for (keyName, value) in unknownFields where !knownKeys.contains(keyName) {
+                if let key = DynamicCodingKey(stringValue: keyName) {
+                    try dynamicContainer.encode(value, forKey: key)
+                }
+            }
+        }
     }
 
     public func toDomain(
@@ -456,8 +589,14 @@ public struct GoogleEventDTO: Codable, Sendable, Equatable {
         let parsedOriginal = originalStartTime.flatMap {
             GoogleDateParser.parseEventDateTime($0, fallbackTimeZoneID: calendarTimeZone)
         }
-        let parsedEnd = end.flatMap {
-            GoogleDateParser.parseEventDateTime($0, fallbackTimeZoneID: parsedStart?.timeZoneID ?? calendarTimeZone)
+        let parsedEnd = end.flatMap { endValue in
+            let adjustedEnd = (parsedStart?.isAllDay == true && endValue.date != nil && endValue.timeZone == nil)
+                ? GoogleEventDateTime(date: endValue.date, dateTime: endValue.dateTime, timeZone: parsedStart?.timeZoneID)
+                : endValue
+            return GoogleDateParser.parseEventDateTime(
+                adjustedEnd,
+                fallbackTimeZoneID: parsedStart?.timeZoneID ?? calendarTimeZone
+            )
         }
 
         // Cancelled occurrence items sometimes omit start/end; fall back to originalStartTime.
@@ -467,8 +606,15 @@ public struct GoogleEventDTO: Codable, Sendable, Equatable {
 
         let startDate = effectiveStart.date
         let isAllDay = effectiveStart.isAllDay
-        let endDate = parsedEnd?.date ?? (isAllDay ? startDate.addingTimeInterval(86_400) : startDate)
         let timeZoneID = effectiveStart.timeZoneID
+        let endDate: Date
+        if let parsedEnd {
+            endDate = parsedEnd.date
+        } else if isAllDay {
+            endDate = TimezoneMath.addingDays(1, to: startDate, in: timeZoneID)
+        } else {
+            endDate = startDate
+        }
 
         let parsedRecurrence = GoogleDateParser.parseRecurrenceLines(
             recurrence ?? [],
@@ -611,7 +757,19 @@ public struct GoogleEventDTO: Codable, Sendable, Equatable {
 
         let reminders: GoogleEventReminders?
         if let json = event.remindersJSON, let data = json.data(using: .utf8) {
-            reminders = try? decoder.decode(GoogleEventReminders.self, from: data)
+            if let googleReminders = try? decoder.decode(GoogleEventReminders.self, from: data) {
+                reminders = googleReminders
+            } else if let icsReminders = try? decoder.decode([ICSReminder].self, from: data) {
+                let overrides = icsReminders.map {
+                    GoogleEventReminderOverride(method: $0.method, minutes: max(0, $0.minutes))
+                }
+                reminders = GoogleEventReminders(
+                    useDefault: false,
+                    overrides: overrides.isEmpty ? nil : overrides
+                )
+            } else {
+                reminders = nil
+            }
         } else {
             reminders = nil
         }
@@ -695,23 +853,95 @@ public struct GoogleAPIErrorDetail: Codable, Sendable, Equatable {
 // MARK: - Date & Recurrence Parsing Helpers
 
 public enum GoogleDateParser {
+    static func cachedGregorianFormatter(timeZone: TimeZone, dateFormat: String) -> DateFormatter {
+        let key = "takt.df.\(timeZone.identifier).\(dateFormat)"
+        let dict = Thread.current.threadDictionary
+        if let cached = dict[key] as? DateFormatter {
+            return cached
+        }
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.isLenient = false
+        formatter.dateFormat = dateFormat
+        dict[key] = formatter
+        return formatter
+    }
+
+    private static func cachedISO8601Formatter(
+        fractionalSeconds: Bool,
+        timeZone: TimeZone? = nil
+    ) -> ISO8601DateFormatter {
+        let tzKey = timeZone?.identifier ?? "parse"
+        let key = "takt.iso.\(fractionalSeconds ? "f" : "s").\(tzKey)"
+        let dict = Thread.current.threadDictionary
+        if let cached = dict[key] as? ISO8601DateFormatter {
+            return cached
+        }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = fractionalSeconds
+            ? [.withInternetDateTime, .withFractionalSeconds]
+            : [.withInternetDateTime]
+        if let timeZone {
+            formatter.timeZone = timeZone
+        }
+        dict[key] = formatter
+        return formatter
+    }
+
+    private static func normalizeRFC3339(_ raw: String) -> String {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.hasSuffix("z") {
+            value.removeLast()
+            value.append("Z")
+        }
+        if let tIndex = value.firstIndex(of: "t"), tIndex == value.index(value.startIndex, offsetBy: 10, limitedBy: value.endIndex) {
+            value.replaceSubrange(tIndex...tIndex, with: "T")
+        }
+        // Truncate sub-millisecond fractional digits (e.g., microseconds/nanoseconds) to 3 digits for ISO8601DateFormatter.
+        if let dotIndex = value.firstIndex(of: ".") {
+            let fracStart = value.index(after: dotIndex)
+            var fracEnd = fracStart
+            while fracEnd < value.endIndex && value[fracEnd].isASCII && value[fracEnd].isNumber {
+                fracEnd = value.index(after: fracEnd)
+            }
+            let fracCount = value.distance(from: fracStart, to: fracEnd)
+            if fracCount > 3 {
+                let keepEnd = value.index(fracStart, offsetBy: 3)
+                value.removeSubrange(keepEnd..<fracEnd)
+            }
+        }
+        return value
+    }
+
     public static func parseDateTime(_ raw: String) -> Date? {
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: raw) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let fractional = cachedISO8601Formatter(fractionalSeconds: true)
+        if let date = fractional.date(from: trimmed) {
             return date
         }
-        let standard = ISO8601DateFormatter()
-        standard.formatOptions = [.withInternetDateTime]
-        return standard.date(from: raw)
+        let standard = cachedISO8601Formatter(fractionalSeconds: false)
+        if let date = standard.date(from: trimmed) {
+            return date
+        }
+        let normalized = normalizeRFC3339(trimmed)
+        if normalized != trimmed {
+            if let date = fractional.date(from: normalized) {
+                return date
+            }
+            return standard.date(from: normalized)
+        }
+        return nil
     }
 
     public static func parseAllDayDate(_ raw: String, timeZoneID: String? = nil) -> Date? {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = timeZoneID.flatMap(TimeZone.init(identifier:)) ?? .current
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.date(from: raw)
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tz = timeZoneID.flatMap(TimeZone.init(identifier:)) ?? .current
+        let formatter = cachedGregorianFormatter(timeZone: tz, dateFormat: "yyyy-MM-dd")
+        return formatter.date(from: trimmed)
     }
 
     public static func parseEventDateTime(
@@ -733,17 +963,14 @@ public enum GoogleDateParser {
     }
 
     public static func formatDateTime(_ date: Date, timeZoneID: String? = nil) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        formatter.timeZone = timeZoneID.flatMap(TimeZone.init(identifier:)) ?? .gmt
+        let tz = timeZoneID.flatMap(TimeZone.init(identifier:)) ?? .gmt
+        let formatter = cachedISO8601Formatter(fractionalSeconds: false, timeZone: tz)
         return formatter.string(from: date)
     }
 
     public static func formatAllDayDate(_ date: Date, timeZoneID: String? = nil) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = timeZoneID.flatMap(TimeZone.init(identifier:)) ?? .current
-        formatter.dateFormat = "yyyy-MM-dd"
+        let tz = timeZoneID.flatMap(TimeZone.init(identifier:)) ?? .current
+        let formatter = cachedGregorianFormatter(timeZone: tz, dateFormat: "yyyy-MM-dd")
         return formatter.string(from: date)
     }
 
@@ -753,10 +980,9 @@ public enum GoogleDateParser {
         isAllDay: Bool,
         timeZoneID: String = TimeZone.current.identifier
     ) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = isAllDay ? (TimeZone(identifier: timeZoneID) ?? .current) : .gmt
-        formatter.dateFormat = isAllDay ? "yyyyMMdd" : "yyyyMMdd'T'HHmmss'Z'"
+        let tz = isAllDay ? (TimeZone(identifier: timeZoneID) ?? .current) : .gmt
+        let format = isAllDay ? "yyyyMMdd" : "yyyyMMdd'T'HHmmss'Z'"
+        let formatter = cachedGregorianFormatter(timeZone: tz, dateFormat: format)
         return "\(masterRemoteID)_\(formatter.string(from: originalStart))"
     }
 
@@ -771,7 +997,7 @@ public enum GoogleDateParser {
             let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             let upper = line.uppercased()
             if upper.hasPrefix("RRULE:") {
-                rrule = String(line.dropFirst(6))
+                rrule = String(line.dropFirst(6)).trimmingCharacters(in: .whitespacesAndNewlines)
             } else if upper.hasPrefix("EXDATE") {
                 exdates.append(contentsOf: parseEXDateLine(line, defaultTimeZoneID: defaultTimeZoneID))
             }
@@ -785,16 +1011,13 @@ public enum GoogleDateParser {
         timeZoneID: String
     ) -> String? {
         guard !dates.isEmpty else { return nil }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
         if isAllDay {
-            formatter.timeZone = TimeZone(identifier: timeZoneID) ?? .current
-            formatter.dateFormat = "yyyyMMdd"
+            let tz = TimeZone(identifier: timeZoneID) ?? .current
+            let formatter = cachedGregorianFormatter(timeZone: tz, dateFormat: "yyyyMMdd")
             let values = dates.map { formatter.string(from: $0) }.joined(separator: ",")
             return "EXDATE;VALUE=DATE:\(values)"
         } else {
-            formatter.timeZone = .gmt
-            formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+            let formatter = cachedGregorianFormatter(timeZone: .gmt, dateFormat: "yyyyMMdd'T'HHmmss'Z'")
             let values = dates.map { formatter.string(from: $0) }.joined(separator: ",")
             return "EXDATE:\(values)"
         }
@@ -820,22 +1043,16 @@ public enum GoogleDateParser {
             }
         }
 
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
         return valuesPart.split(separator: ",").compactMap { token in
             let raw = String(token).trimmingCharacters(in: .whitespaces)
             if isDateOnly || (!raw.contains("T") && raw.count == 8) {
-                formatter.timeZone = TimeZone(identifier: tzID) ?? .current
-                formatter.dateFormat = "yyyyMMdd"
-                return formatter.date(from: raw)
+                let tz = TimeZone(identifier: tzID) ?? .current
+                return cachedGregorianFormatter(timeZone: tz, dateFormat: "yyyyMMdd").date(from: raw)
             } else if raw.hasSuffix("Z") {
-                formatter.timeZone = .gmt
-                formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
-                return formatter.date(from: raw)
+                return cachedGregorianFormatter(timeZone: .gmt, dateFormat: "yyyyMMdd'T'HHmmss'Z'").date(from: raw)
             } else {
-                formatter.timeZone = TimeZone(identifier: tzID) ?? .gmt
-                formatter.dateFormat = "yyyyMMdd'T'HHmmss"
-                return formatter.date(from: raw)
+                let tz = TimeZone(identifier: tzID) ?? .gmt
+                return cachedGregorianFormatter(timeZone: tz, dateFormat: "yyyyMMdd'T'HHmmss").date(from: raw)
             }
         }
     }

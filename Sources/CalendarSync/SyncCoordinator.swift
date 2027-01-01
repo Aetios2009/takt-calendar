@@ -116,7 +116,10 @@ public actor SyncCoordinator {
 
     private var syncActors: [UUID: GoogleSyncActor] = [:]
     private var activeSyncTasks: [UUID: Task<SyncResult, Never>] = [:]
+    private var retryTasks: [UUID: Task<Void, Never>] = [:]
+    private var periodicSyncTask: Task<Void, Never>?
     private var accountStates: [UUID: AccountSyncState] = [:]
+    private var accountEpochs: [UUID: Int] = [:]
     private var failureCounts: [UUID: Int] = [:]
     private var conflicts: [SyncConflict] = []
     private var networkState: NetworkPathState
@@ -157,8 +160,8 @@ public actor SyncCoordinator {
         retryAfter: TimeInterval? = nil,
         jitterFactor: Double = 0.0
     ) -> TimeInterval {
-        if let retryAfter {
-            return max(0, retryAfter)
+        if let retryAfter, retryAfter.isFinite {
+            return min(max(0, retryAfter), GoogleSyncActor.maxRetryAfterSeconds)
         }
         let clampedIndex = min(max(0, attempt), backgroundBackoffSchedule.count - 1)
         let base = backgroundBackoffSchedule[clampedIndex]
@@ -183,6 +186,69 @@ public actor SyncCoordinator {
     public func stopMonitoringNetwork() {
         networkMonitorTask?.cancel()
         networkMonitorTask = nil
+    }
+
+    /// Starts a low-frequency periodic background sync loop when network is satisfied.
+    public func startPeriodicSync(interval: Duration = .seconds(300)) {
+        guard periodicSyncTask == nil else { return }
+        periodicSyncTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: interval)
+                guard !Task.isCancelled, let self else { break }
+                if await self.currentNetworkState().isSatisfied {
+                    _ = await self.syncAllAccounts()
+                }
+            }
+        }
+    }
+
+    public func stopPeriodicSync() {
+        periodicSyncTask?.cancel()
+        periodicSyncTask = nil
+    }
+
+    /// Call on system wake to cancel stale backoff timers and trigger a sync if online.
+    public func handleSystemWake() async {
+        guard networkState.isSatisfied else { return }
+        for task in retryTasks.values {
+            task.cancel()
+        }
+        retryTasks.removeAll()
+        failureCounts.removeAll()
+        for accountID in accountStates.keys {
+            accountStates[accountID]?.backoffSeconds = nil
+        }
+        logBuffer.log(
+            RedactedLogEntry(
+                level: .info,
+                category: .lifecycle,
+                message: "System wake detected; triggering sync"
+            )
+        )
+        notifyStateChanged()
+        _ = await syncAllAccounts()
+    }
+
+    private func scheduleRetry(for accountID: UUID, delaySeconds: TimeInterval, epoch: Int) {
+        retryTasks[accountID]?.cancel()
+        retryTasks.removeValue(forKey: accountID)
+        guard networkState.isSatisfied else { return }
+        let clampedDelay = min(max(0, delaySeconds), GoogleSyncActor.maxRetryAfterSeconds)
+        retryTasks[accountID] = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(clampedDelay))
+            guard !Task.isCancelled, let self else { return }
+            await self.runScheduledRetry(for: accountID, epoch: epoch)
+        }
+    }
+
+    private func runScheduledRetry(for accountID: UUID, epoch: Int) async {
+        retryTasks.removeValue(forKey: accountID)
+        guard !Task.isCancelled,
+              (accountEpochs[accountID] ?? 0) == epoch,
+              networkState.isSatisfied else {
+            return
+        }
+        _ = await syncAccount(id: accountID)
     }
 
     public func stateChanges() -> AsyncStream<Void> {
@@ -236,7 +302,18 @@ public actor SyncCoordinator {
             )
         }
 
+        if wasInitialized && !nextState.isSatisfied {
+            for task in retryTasks.values {
+                task.cancel()
+            }
+            retryTasks.removeAll()
+        }
+
         if wasInitialized && !previousState.isSatisfied && nextState.isSatisfied {
+            for task in retryTasks.values {
+                task.cancel()
+            }
+            retryTasks.removeAll()
             failureCounts.removeAll()
             for accountID in accountStates.keys {
                 accountStates[accountID]?.backoffSeconds = nil
@@ -257,6 +334,7 @@ public actor SyncCoordinator {
             return await existingTask.value
         }
 
+        let epoch = accountEpochs[id] ?? 0
         var state = accountStates[id] ?? AccountSyncState(accountID: id)
         state.isSyncing = true
         state.lastErrorSummary = nil
@@ -265,11 +343,13 @@ public actor SyncCoordinator {
 
         let task = Task<SyncResult, Never> { [weak self] in
             guard let self else { return SyncResult() }
-            return await self.runSync(for: id)
+            return await self.runSync(for: id, epoch: epoch)
         }
         activeSyncTasks[id] = task
         let result = await task.value
-        activeSyncTasks.removeValue(forKey: id)
+        if activeSyncTasks[id] == task {
+            activeSyncTasks.removeValue(forKey: id)
+        }
         return result
     }
 
@@ -297,20 +377,29 @@ public actor SyncCoordinator {
         }
     }
 
-    private func runSync(for accountID: UUID) async -> SyncResult {
+    private func isActiveEpoch(_ epoch: Int, for accountID: UUID, actor: GoogleSyncActor) -> Bool {
+        !Task.isCancelled && (accountEpochs[accountID] ?? 0) == epoch && syncActors[accountID] === actor
+    }
+
+    private func runSync(for accountID: UUID, epoch: Int) async -> SyncResult {
         let actor = syncActor(for: accountID)
         var state = accountStates[accountID] ?? AccountSyncState(accountID: accountID)
 
         do {
             let result = try await actor.syncAll()
-            guard !Task.isCancelled else { return SyncResult() }
+            guard isActiveEpoch(epoch, for: accountID, actor: actor) else { return SyncResult() }
+            let pendingCount = (try? await eventStore.countPendingMutations(accountID: accountID)) ?? 0
+            guard isActiveEpoch(epoch, for: accountID, actor: actor) else { return SyncResult() }
+
             failureCounts[accountID] = 0
+            retryTasks[accountID]?.cancel()
+            retryTasks.removeValue(forKey: accountID)
             state.isSyncing = false
             state.needsReauth = false
             state.lastSuccessfulSync = Date()
             state.backoffSeconds = nil
             state.lastErrorSummary = nil
-            state.pendingMutationCount = (try? await eventStore.countPendingMutations(accountID: accountID)) ?? 0
+            state.pendingMutationCount = pendingCount
             accountStates[accountID] = state
 
             if !result.conflictsDetected.isEmpty {
@@ -319,37 +408,50 @@ public actor SyncCoordinator {
             notifyStateChanged()
             return result
         } catch GoogleSyncError.needsReauth {
-            guard !Task.isCancelled else { return SyncResult() }
+            guard isActiveEpoch(epoch, for: accountID, actor: actor) else { return SyncResult() }
+            let pendingCount = (try? await eventStore.countPendingMutations(accountID: accountID)) ?? 0
+            guard isActiveEpoch(epoch, for: accountID, actor: actor) else { return SyncResult() }
+
+            retryTasks[accountID]?.cancel()
+            retryTasks.removeValue(forKey: accountID)
             state.isSyncing = false
             state.needsReauth = true
             state.backoffSeconds = nil
             state.lastErrorSummary = GoogleSyncError.needsReauth.errorDescription
-            state.pendingMutationCount = (try? await eventStore.countPendingMutations(accountID: accountID)) ?? 0
+            state.pendingMutationCount = pendingCount
             accountStates[accountID] = state
             notifyStateChanged()
             return SyncResult(needsReauth: true)
         } catch let GoogleSyncError.rateLimited(retryAfter) {
-            guard !Task.isCancelled else { return SyncResult() }
+            guard isActiveEpoch(epoch, for: accountID, actor: actor) else { return SyncResult() }
+            let pendingCount = (try? await eventStore.countPendingMutations(accountID: accountID)) ?? 0
+            guard isActiveEpoch(epoch, for: accountID, actor: actor) else { return SyncResult() }
+
             let attempt = failureCounts[accountID] ?? 0
             let delay = Self.backoffDelay(attempt: attempt, retryAfter: retryAfter, jitterFactor: Double.random(in: 0...1))
             failureCounts[accountID] = attempt + 1
             state.isSyncing = false
             state.backoffSeconds = delay
             state.lastErrorSummary = GoogleSyncError.rateLimited(retryAfter: delay).errorDescription
-            state.pendingMutationCount = (try? await eventStore.countPendingMutations(accountID: accountID)) ?? 0
+            state.pendingMutationCount = pendingCount
             accountStates[accountID] = state
+            scheduleRetry(for: accountID, delaySeconds: delay, epoch: epoch)
             notifyStateChanged()
             return SyncResult()
         } catch {
-            guard !Task.isCancelled else { return SyncResult() }
+            guard isActiveEpoch(epoch, for: accountID, actor: actor) else { return SyncResult() }
+            let pendingCount = (try? await eventStore.countPendingMutations(accountID: accountID)) ?? 0
+            guard isActiveEpoch(epoch, for: accountID, actor: actor) else { return SyncResult() }
+
             let attempt = failureCounts[accountID] ?? 0
             let delay = Self.backoffDelay(attempt: attempt, jitterFactor: Double.random(in: 0...1))
             failureCounts[accountID] = attempt + 1
             state.isSyncing = false
             state.backoffSeconds = delay
             state.lastErrorSummary = (error as? LocalizedError)?.errorDescription ?? "Sync failed."
-            state.pendingMutationCount = (try? await eventStore.countPendingMutations(accountID: accountID)) ?? 0
+            state.pendingMutationCount = pendingCount
             accountStates[accountID] = state
+            scheduleRetry(for: accountID, delaySeconds: delay, epoch: epoch)
             logBuffer.log(
                 RedactedLogEntry(
                     level: .error,
@@ -410,24 +512,32 @@ public actor SyncCoordinator {
         notifyStateChanged()
 
         if flushImmediately && networkState.isSatisfied {
+            let epoch = accountEpochs[accountID] ?? 0
             let actor = syncActor(for: accountID)
             do {
                 let flushResult = try await actor.flushPendingMutations()
+                guard isActiveEpoch(epoch, for: accountID, actor: actor) else { return }
+                let pendingCount = (try? await eventStore.countPendingMutations(accountID: accountID)) ?? 0
+                guard isActiveEpoch(epoch, for: accountID, actor: actor) else { return }
                 if !flushResult.conflicts.isEmpty {
                     conflicts.append(contentsOf: flushResult.conflicts)
                 }
                 state.lastErrorSummary = nil
-                state.pendingMutationCount = (try? await eventStore.countPendingMutations(accountID: accountID)) ?? 0
+                state.pendingMutationCount = pendingCount
                 accountStates[accountID] = state
                 notifyStateChanged()
             } catch GoogleSyncError.needsReauth {
+                guard isActiveEpoch(epoch, for: accountID, actor: actor) else { return }
                 state.needsReauth = true
                 state.lastErrorSummary = GoogleSyncError.needsReauth.errorDescription
                 accountStates[accountID] = state
                 notifyStateChanged()
             } catch {
+                guard isActiveEpoch(epoch, for: accountID, actor: actor) else { return }
+                let pendingCount = (try? await eventStore.countPendingMutations(accountID: accountID)) ?? 0
+                guard isActiveEpoch(epoch, for: accountID, actor: actor) else { return }
                 state.lastErrorSummary = (error as? LocalizedError)?.errorDescription ?? "Failed to sync change."
-                state.pendingMutationCount = (try? await eventStore.countPendingMutations(accountID: accountID)) ?? 0
+                state.pendingMutationCount = pendingCount
                 accountStates[accountID] = state
                 logBuffer.log(
                     RedactedLogEntry(
@@ -472,19 +582,23 @@ public actor SyncCoordinator {
     // MARK: - Sign-Out & Safe Cache Reset
 
     public func signOutAccount(id: UUID) async throws {
+        // Invalidate epoch and purge in-memory state before any await so in-flight syncs cannot resurrect this account.
+        accountEpochs[id, default: 0] += 1
         activeSyncTasks[id]?.cancel()
         activeSyncTasks.removeValue(forKey: id)
+        retryTasks[id]?.cancel()
+        retryTasks.removeValue(forKey: id)
+        syncActors.removeValue(forKey: id)
+        accountStates.removeValue(forKey: id)
+        failureCounts.removeValue(forKey: id)
+        conflicts.removeAll { $0.accountID == id }
+        notifyStateChanged()
 
         if let tokens = try? keychainStore.loadTokens(for: id) {
             await oauthClient.revokeToken(tokens.refreshToken)
         }
         try? keychainStore.deleteTokens(for: id)
         try await eventStore.deleteAccountAndData(accountID: id)
-
-        syncActors.removeValue(forKey: id)
-        accountStates.removeValue(forKey: id)
-        failureCounts.removeValue(forKey: id)
-        conflicts.removeAll { $0.accountID == id }
 
         logBuffer.log(
             RedactedLogEntry(
@@ -498,15 +612,25 @@ public actor SyncCoordinator {
     }
 
     public func resetCloudCache() async throws {
+        let knownIDs = Set(accountStates.keys)
+            .union(syncActors.keys)
+            .union(activeSyncTasks.keys)
+        for accountID in knownIDs {
+            accountEpochs[accountID, default: 0] += 1
+        }
         for task in activeSyncTasks.values {
             task.cancel()
         }
         activeSyncTasks.removeAll()
-
-        try await eventStore.resetCloudCache()
+        for task in retryTasks.values {
+            task.cancel()
+        }
+        retryTasks.removeAll()
         syncActors.removeAll()
         failureCounts.removeAll()
         conflicts.removeAll()
+
+        try await eventStore.resetCloudCache()
         for accountID in accountStates.keys {
             accountStates[accountID]?.lastSuccessfulSync = nil
             accountStates[accountID]?.backoffSeconds = nil

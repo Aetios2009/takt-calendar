@@ -95,6 +95,42 @@ public final class GoogleOAuthClient: GoogleOAuthClientProtocol, Sendable {
         return url
     }
 
+    public static func decodeQueryParameters(
+        fromPercentEncodedQuery query: String?,
+        treatPlusAsSpace: Bool = false
+    ) -> [String: String]? {
+        guard let query, !query.isEmpty else { return [:] }
+        var params: [String: String] = [:]
+        for pair in query.split(separator: "&", omittingEmptySubsequences: true) {
+            let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard let rawName = parts.first, !rawName.isEmpty else { continue }
+            let rawValue = parts.count > 1 ? String(parts[1]) : ""
+            let nameSource = treatPlusAsSpace ? String(rawName).replacingOccurrences(of: "+", with: " ") : String(rawName)
+            let valueSource = treatPlusAsSpace ? rawValue.replacingOccurrences(of: "+", with: " ") : rawValue
+            guard let name = nameSource.removingPercentEncoding,
+                  let value = valueSource.removingPercentEncoding else {
+                return nil
+            }
+            if params[name] == nil {
+                params[name] = value
+            }
+        }
+        return params
+    }
+
+    static func parseCallbackComponents(fromRequestLine target: String) -> URLComponents? {
+        if target.hasPrefix("http://") || target.hasPrefix("https://") {
+            guard let components = URLComponents(string: target),
+                  let host = components.host?.lowercased(),
+                  host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]" else {
+                return nil
+            }
+            return components
+        }
+        guard target.hasPrefix("/") else { return nil }
+        return URLComponents(string: "http://127.0.0.1\(target)")
+    }
+
     public static func parseCallbackRequestLine(
         _ rawHTTP: String,
         expectedState: String
@@ -111,14 +147,16 @@ public final class GoogleOAuthClient: GoogleOAuthClientProtocol, Sendable {
         }
 
         let target = String(parts[1])
-        guard let components = URLComponents(string: "http://127.0.0.1\(target)"),
+        guard let components = parseCallbackComponents(fromRequestLine: target),
               components.path == "/callback" else {
             return .failure(.invalidResponse)
         }
 
-        var params: [String: String] = [:]
-        for item in components.queryItems ?? [] where params[item.name] == nil {
-            params[item.name] = item.value ?? ""
+        guard let params = decodeQueryParameters(
+            fromPercentEncodedQuery: components.percentEncodedQuery,
+            treatPlusAsSpace: false
+        ) else {
+            return .failure(.invalidResponse)
         }
 
         if let returnedState = params["state"] {
@@ -127,16 +165,16 @@ public final class GoogleOAuthClient: GoogleOAuthClientProtocol, Sendable {
             }
         }
 
-        if params["error"] == "access_denied" {
-            return .failure(.accessDenied)
+        if let rawError = params["error"], !rawError.isEmpty {
+            let errorCode = sanitizeErrorCode(rawError) ?? "unknown_error"
+            if errorCode == "access_denied" {
+                return .failure(.accessDenied)
+            }
+            return .failure(.tokenRequestFailed(statusCode: 400, errorCode: errorCode))
         }
 
         guard params["state"] != nil else {
             return .failure(.stateMismatch)
-        }
-
-        if let error = params["error"], !error.isEmpty {
-            return .failure(.tokenRequestFailed(statusCode: 400, errorCode: error))
         }
 
         guard let code = params["code"], !code.isEmpty else {
@@ -175,21 +213,17 @@ public final class GoogleOAuthClient: GoogleOAuthClientProtocol, Sendable {
         }
 
         let authURI: URL
-        if let rawAuthURI = installed.authURI {
-            guard let parsed = URL(string: rawAuthURI), parsed.scheme != nil, parsed.host != nil else {
-                throw GoogleOAuthError.invalidClientSecretJSON("Invalid auth_uri value.")
-            }
-            authURI = parsed
+        if let rawAuthURI = installed.authURI?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawAuthURI.isEmpty {
+            authURI = try validateEndpointURI(rawAuthURI, fieldName: "auth_uri")
         } else {
             authURI = GoogleOAuthClientConfig.defaultAuthURI
         }
 
         let tokenURI: URL
-        if let rawTokenURI = installed.tokenURI {
-            guard let parsed = URL(string: rawTokenURI), parsed.scheme != nil, parsed.host != nil else {
-                throw GoogleOAuthError.invalidClientSecretJSON("Invalid token_uri value.")
-            }
-            tokenURI = parsed
+        if let rawTokenURI = installed.tokenURI?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawTokenURI.isEmpty {
+            tokenURI = try validateEndpointURI(rawTokenURI, fieldName: "token_uri")
         } else {
             tokenURI = GoogleOAuthClientConfig.defaultTokenURI
         }
@@ -200,6 +234,20 @@ public final class GoogleOAuthClient: GoogleOAuthClientProtocol, Sendable {
             authURI: authURI,
             tokenURI: tokenURI
         )
+    }
+
+    private static func validateEndpointURI(_ raw: String, fieldName: String) throws -> URL {
+        guard let parsed = URL(string: raw),
+              let scheme = parsed.scheme?.lowercased(),
+              let host = parsed.host?.lowercased(),
+              !host.isEmpty else {
+            throw GoogleOAuthError.invalidClientSecretJSON("Invalid \(fieldName) value.")
+        }
+        let isLoopback = host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
+        guard scheme == "https" || (scheme == "http" && isLoopback) else {
+            throw GoogleOAuthError.invalidClientSecretJSON("\(fieldName) must use HTTPS.")
+        }
+        return parsed
     }
 
     // MARK: - GoogleOAuthClientProtocol
@@ -289,13 +337,18 @@ public final class GoogleOAuthClient: GoogleOAuthClientProtocol, Sendable {
             throw GoogleOAuthError.invalidResponse
         }
 
-        let refreshedToken = (tokenResponse.refreshToken?.isEmpty == false)
-            ? tokenResponse.refreshToken!
-            : existingTokens.refreshToken
+        let refreshedToken: String
+        if let rotated = tokenResponse.refreshToken,
+           !rotated.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            refreshedToken = rotated
+        } else {
+            refreshedToken = existingTokens.refreshToken
+        }
         let scopes = tokenResponse.scope.map {
             $0.split(whereSeparator: { $0.isWhitespace }).map(String.init)
         } ?? existingTokens.scopes
-        let expiresAt = Date().addingTimeInterval(TimeInterval(tokenResponse.expiresIn))
+        let effectiveExpiresIn = tokenResponse.expiresIn.map { max(0, $0) } ?? 3600
+        let expiresAt = Date().addingTimeInterval(TimeInterval(effectiveExpiresIn))
 
         log(.info, "OAuth access token refreshed", httpStatus: status)
         return OAuthTokens(
@@ -448,12 +501,13 @@ public final class GoogleOAuthClient: GoogleOAuthClientProtocol, Sendable {
         let scopes = tokenResponse.scope.map {
             $0.split(whereSeparator: { $0.isWhitespace }).map(String.init)
         } ?? GoogleOAuthClientConfig.defaultScopes
+        let effectiveExpiresIn = tokenResponse.expiresIn.map { max(0, $0) } ?? 3600
 
         log(.info, "OAuth token exchange succeeded", httpStatus: status)
         return OAuthTokens(
             accessToken: tokenResponse.accessToken,
             refreshToken: refreshToken,
-            expiresAt: Date().addingTimeInterval(TimeInterval(tokenResponse.expiresIn)),
+            expiresAt: Date().addingTimeInterval(TimeInterval(effectiveExpiresIn)),
             scopes: scopes.isEmpty ? GoogleOAuthClientConfig.defaultScopes : scopes,
             clientConfig: config
         )
@@ -508,13 +562,28 @@ public final class GoogleOAuthClient: GoogleOAuthClientProtocol, Sendable {
         return diff == 0
     }
 
-    private static func extractErrorDetails(from data: Data) -> (code: String?, description: String?) {
-        guard let errorPayload = try? JSONDecoder().decode(TokenErrorResponse.self, from: data) else {
-            return (nil, nil)
+    static func extractErrorDetails(from data: Data) -> (code: String?, description: String?) {
+        var rawCode: String?
+        if let errorPayload = try? JSONDecoder().decode(TokenErrorResponse.self, from: data) {
+            rawCode = errorPayload.error
+        } else if let apiError = try? JSONDecoder().decode(GoogleAPIErrorResponse.self, from: data) {
+            rawCode = apiError.error.primaryReason
         }
-        let code = errorPayload.error?.isEmpty == false ? errorPayload.error : nil
-        let desc = errorPayload.errorDescription?.isEmpty == false ? errorPayload.errorDescription : nil
-        return (code, desc)
+        let code = sanitizeErrorCode(rawCode)
+        // Return only curated, secret-free guidance mapped from the known error code.
+        let actionableDescription = GoogleOAuthError.actionableMessage(for: code)
+        return (code, actionableDescription)
+    }
+
+    static func sanitizeErrorCode(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_-."))
+        let sanitizedScalars = trimmed.unicodeScalars.prefix(64).filter { allowed.contains($0) }
+        let sanitized = String(String.UnicodeScalarView(sanitizedScalars))
+        return sanitized.isEmpty ? nil : sanitized
     }
 
     private func log(
@@ -556,7 +625,7 @@ private struct InstalledClientPayload: Decodable {
 private struct TokenResponse: Decodable {
     let accessToken: String
     let refreshToken: String?
-    let expiresIn: Int
+    let expiresIn: Int?
     let scope: String?
 
     enum CodingKeys: String, CodingKey {
@@ -588,6 +657,7 @@ private final class LoopbackSignInSession: @unchecked Sendable {
 
     private let lock = NSLock()
     private let listener: NWListener
+    private var activeConnections: [ObjectIdentifier: NWConnection] = [:]
     private var continuation: CheckedContinuation<(code: String, redirectURI: String), Error>?
     private var timeoutWorkItem: DispatchWorkItem?
     private var redirectURI: String?
@@ -659,15 +729,16 @@ private final class LoopbackSignInSession: @unchecked Sendable {
     }
 
     func finish(with result: Result<String, GoogleOAuthError>) {
-        let (continuationToResume, workItem, uri, cleanup) = lock.withLock {
+        let (continuationToResume, workItem, uri, cleanup, connectionsToCancel) = lock.withLock {
             () -> (
                 CheckedContinuation<(code: String, redirectURI: String), Error>?,
                 DispatchWorkItem?,
                 String?,
-                (@Sendable (LoopbackSignInSession) -> Void)?
+                (@Sendable (LoopbackSignInSession) -> Void)?,
+                [NWConnection]
             ) in
             guard !isFinished else {
-                return (nil, nil, nil, nil)
+                return (nil, nil, nil, nil, [])
             }
             isFinished = true
             let cont = continuation
@@ -676,10 +747,16 @@ private final class LoopbackSignInSession: @unchecked Sendable {
             timeoutWorkItem = nil
             let cleanupHandler = onCleanup
             onCleanup = nil
-            return (cont, item, redirectURI, cleanupHandler)
+            let conns = Array(activeConnections.values)
+            activeConnections.removeAll()
+            return (cont, item, redirectURI, cleanupHandler, conns)
         }
 
         workItem?.cancel()
+        for connection in connectionsToCancel {
+            connection.stateUpdateHandler = nil
+            connection.cancel()
+        }
         listener.stateUpdateHandler = nil
         listener.newConnectionHandler = nil
         listener.cancel()
@@ -743,6 +820,25 @@ private final class LoopbackSignInSession: @unchecked Sendable {
         expectedState: String,
         activateAppHandler: @escaping @Sendable () -> Void
     ) {
+        let connID = ObjectIdentifier(connection)
+        let shouldStart = lock.withLock { () -> Bool in
+            guard !isFinished else { return false }
+            activeConnections[connID] = connection
+            return true
+        }
+        guard shouldStart else {
+            connection.cancel()
+            return
+        }
+
+        connection.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .failed, .cancelled:
+                self?.removeConnection(connID)
+            default:
+                break
+            }
+        }
         connection.start(queue: queue)
         receiveHTTPRequest(
             on: connection,
@@ -752,13 +848,20 @@ private final class LoopbackSignInSession: @unchecked Sendable {
         )
     }
 
+    private func removeConnection(_ connID: ObjectIdentifier) {
+        _ = lock.withLock {
+            activeConnections.removeValue(forKey: connID)
+        }
+    }
+
     private func receiveHTTPRequest(
         on connection: NWConnection,
         buffer: Data,
         expectedState: String,
         activateAppHandler: @escaping @Sendable () -> Void
     ) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: Self.maxRequestBytes) { [weak self] data, _, isComplete, error in
+        let remaining = max(1, Self.maxRequestBytes - buffer.count)
+        connection.receive(minimumIncompleteLength: 1, maximumLength: remaining) { [weak self] data, _, isComplete, error in
             guard let self else {
                 connection.cancel()
                 return
@@ -774,9 +877,13 @@ private final class LoopbackSignInSession: @unchecked Sendable {
                 updatedBuffer.append(data)
             }
 
-            let rawHTTP = String(bytes: updatedBuffer, encoding: .utf8) ?? ""
-            let hasHeaderTerminator = rawHTTP.contains("\r\n\r\n") || rawHTTP.contains("\n\n")
+            // Browser preconnects or stale sockets may close immediately with zero bytes.
+            if updatedBuffer.isEmpty && isComplete {
+                connection.cancel()
+                return
+            }
 
+            let hasHeaderTerminator = Self.containsHeaderTerminator(in: updatedBuffer)
             if !hasHeaderTerminator && !isComplete && updatedBuffer.count < Self.maxRequestBytes {
                 self.receiveHTTPRequest(
                     on: connection,
@@ -787,12 +894,37 @@ private final class LoopbackSignInSession: @unchecked Sendable {
                 return
             }
 
-            guard Self.requestPath(from: rawHTTP) == "/callback" else {
+            if !hasHeaderTerminator && updatedBuffer.count >= Self.maxRequestBytes {
+                self.sendResponse(
+                    on: connection,
+                    statusLine: "431 Request Header Fields Too Large",
+                    contentType: "text/plain; charset=utf-8",
+                    body: "Request Header Fields Too Large"
+                ) {
+                    connection.cancel()
+                }
+                return
+            }
+
+            let rawHTTP = String(decoding: updatedBuffer, as: UTF8.self)
+            let requestInfo = Self.requestMethodAndPath(from: rawHTTP)
+            guard requestInfo?.path == "/callback" else {
                 self.sendResponse(
                     on: connection,
                     statusLine: "404 Not Found",
                     contentType: "text/plain; charset=utf-8",
                     body: "Not Found"
+                ) {
+                    connection.cancel()
+                }
+                return
+            }
+            guard requestInfo?.method == "GET" else {
+                self.sendResponse(
+                    on: connection,
+                    statusLine: "405 Method Not Allowed",
+                    contentType: "text/plain; charset=utf-8",
+                    body: "Method Not Allowed"
                 ) {
                     connection.cancel()
                 }
@@ -878,7 +1010,13 @@ private final class LoopbackSignInSession: @unchecked Sendable {
         })
     }
 
-    private static func requestPath(from rawHTTP: String) -> String? {
+    private static func containsHeaderTerminator(in data: Data) -> Bool {
+        let crlfTerminator = Data([0x0D, 0x0A, 0x0D, 0x0A])
+        let lfTerminator = Data([0x0A, 0x0A])
+        return data.range(of: crlfTerminator) != nil || data.range(of: lfTerminator) != nil
+    }
+
+    private static func requestMethodAndPath(from rawHTTP: String) -> (method: String, path: String)? {
         guard let firstLine = rawHTTP.split(whereSeparator: { $0 == "\r" || $0 == "\n" }).first else {
             return nil
         }
@@ -886,8 +1024,12 @@ private final class LoopbackSignInSession: @unchecked Sendable {
         guard parts.count >= 2 else {
             return nil
         }
+        let method = String(parts[0]).uppercased()
         let target = String(parts[1])
-        return URLComponents(string: "http://127.0.0.1\(target)")?.path
+        guard let path = GoogleOAuthClient.parseCallbackComponents(fromRequestLine: target)?.path else {
+            return nil
+        }
+        return (method, path)
     }
 
     private static func htmlPage(title: String, message: String) -> String {
