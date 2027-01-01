@@ -21,7 +21,7 @@ Native macOS top menu bar (`Takt | File | Edit | View | Window | Help`) handles 
 - **App Menu:** About, Settings… (`Cmd+,`), Quit
 - **File:** New Event (`Cmd+N`), Import `.ics` Calendar File…, Export `.ics`…
 - **Edit:** Undo, Redo, Cut, Copy, Paste, Delete Event
-- **View:** Today (`T` or menu), Day / Week / 9-Day / Month / Agenda, Toggle Left Sidebar, Toggle Right Inspector
+- **View:** Today (`T` or menu), Day / Week / 9-Day (`1`–`9` Days) / Month / Agenda, Toggle Left Sidebar, Toggle Right Inspector
 - **Window / Help:** Standard macOS window management
 
 ---
@@ -42,7 +42,7 @@ Mirrors Notion Calendar's clean dark-first layout, minus the bloat:
 
 ### Top Window Bar
 - **Left:** Sidebar toggle icon (`[`), New Event (`+`) icon, Month + Year + subtle Week pill (`December 2026  W53`).
-- **Right:** Compact View selector dropdown (`Week ▾` → `Day`, `Week`, `9 Days`, `Month`, `Agenda`), `Today` button, `<` `>` navigation arrows, Right Inspector toggle icon (`]`).
+- **Right:** Compact View selector dropdown (`Week ▾` → `Day`, `Week`, `9 Days`, `Month`, `Agenda`; dynamically displays `N Days` when `2`–`8` is active), `Today` button, `<` `>` navigation arrows, Right Inspector toggle icon (`]`).
 - *Note:* Connected account identity lives in the Left Sidebar (`GOOGLE`, `LOCAL`) and `Settings → Accounts` to keep the Top Bar minimal.
 - *Excluded from MVP:* `Cmd+K` command palette, `Cmd+F` search bar, `Cmd+G` date jump, AI prompts, natural-language parser bar (see [FUTURE_FEATURES.md](./FUTURE_FEATURES.md)).
 
@@ -52,17 +52,17 @@ Mirrors Notion Calendar's clean dark-first layout, minus the bloat:
 - *Excluded from MVP:* Bottom World Clock, Calendar Set presets, `Scheduling`, `Meet with...`, `Add Notion database`, `Notion` section (see [FUTURE_FEATURES.md](./FUTURE_FEATURES.md)).
 
 ### Center Canvas
-- **Day & Multi-Day Grid (`Day`, `Week`, `9 Days`):**
-  - Left primary timezone gutter (`PST`; secondary timezone columns deferred to Post-MVP).
-  - Day column headers (`Mon 28` … `Sun 3`, today badge highlighted).
+- **Day & Multi-Day Grid (`Day`, `Week`, `2–9 Days`):**
+  - Left primary timezone gutter (`PST`; secondary timezone columns deferred to Post-MVP), pinned during horizontal panning.
+  - Day column headers (`Mon 28` … `Sun 3`, today badge highlighted): single-click selects date, double-click drills into Day view (`D`).
   - Collapsible All-Day / Multi-Day event strip at top.
-  - 60Hz AppKit `TimeGridView` with hourly hairlines, event blocks, and live red current-time line + badge.
-- **Month (`M`) & Agenda (`A`) Views:** Swap cleanly inside the same Center Canvas, keeping the Left Sidebar and Right Inspector intact. See [VISUAL_SPEC.md](./VISUAL_SPEC.md) for full Month, 9-Day, and Agenda geometry.
+  - 60Hz AppKit `TimeGridView` (`1`–`9` columns via `D`, `W`, or `1`–`9`) with continuous 1:1 two-finger horizontal trackpad panning (with vertical scroll axis-lock and snap-to-day deceleration), hourly hairlines, event blocks, and live red current-time line + badge.
+- **Month (`M`) & Agenda (`A`) Views:** Swap cleanly inside the same Center Canvas, keeping the Left Sidebar and Right Inspector intact. See [VISUAL_SPEC.md](./VISUAL_SPEC.md) for full Month, 2–9 Day, and Agenda geometry.
 
 ### Event Editing: Hybrid Right-Hand Inspector + Floating Popover
 Matches Notion Calendar's exact dual behavior:
 - **When Right Inspector is OPEN:** Clicking or creating an event selects and edits it directly in the docked `280 pt` Right Inspector panel.
-- **When Right Inspector is CLOSED:** Clicking or creating an event opens a **`300 pt` floating Popover** anchored to the event block, with a **Dock to Right Panel** button (`rectangle.righthalf.inset.filled`) in its top-right corner to pop it into the Right Inspector.
+- **When Right Inspector is CLOSED:** Clicking, creating, or pressing `Space` (Quick-Look toggle) on a selected event opens a **`300 pt` floating Popover** anchored to the event block, with a **Dock to Right Panel** button (`rectangle.righthalf.inset.filled`) in its top-right corner to pop it into the Right Inspector (`Return` enters/focuses the title for editing in whichever panel is active).
 - **Fields included (in exact vertical order):**
   1. Event Title *(clean text input—no "Press 'space' for AI", auto-focused on create)*
   2. Date & Time block (`Start/End` time combobox + duration pill, `Date`, `All-day` toggle, `Time zone`, `Repeat`)

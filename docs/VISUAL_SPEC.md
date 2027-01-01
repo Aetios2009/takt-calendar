@@ -11,7 +11,7 @@ No recurring onboarding walls, no Notion workspace/database pages, no hosted sch
 | # | Surface | Container | Dimensions | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
 | **0** | **Welcome Screen** *(First launch only)* | `NSWindow` (`hiddenTitleBar`) | `460 × 380 pt` fixed | Connect Google Calendar, import `.ics`, or start locally (never shown once configured) |
-| **1** | **Main Calendar Window** | `NSWindow` (`hiddenTitleBar`) | Min `920 × 620 pt`, Default `1240 × 800 pt` | Left sidebar + Top bar + `Day \| Week \| 9 Days \| Month \| Agenda` canvas |
+| **1** | **Main Calendar Window** | `NSWindow` (`hiddenTitleBar`) | Min `920 × 620 pt`, Default `1240 × 800 pt` | Left sidebar + Top bar + `Day \| Week \| 2–9 Days \| Month \| Agenda` canvas |
 | **2** | **Hybrid Event Editor** | Docked right panel **or** anchored `NSPopover` | Docked `280 pt` wide / Popover `300 pt` wide (max `440 pt` tall) | View/edit title, date/time, repeat, video link, location, RSVP, notes, metadata |
 | **3** | **Menu Bar Companion** | `NSStatusItem` + `NSPanel` | Popover `320 pt` wide × max `440 pt` tall | Live countdown title, read-only upcoming agenda, `Open Takt`, `Settings…`, `Quit` |
 | **4** | **Settings (`Cmd+,`)** | `Settings` `NSWindow` | `540 × 440 pt` fixed | 3 tabs only: **General** *(incl. Theme Picker)*, **Accounts**, **Shortcuts** |
@@ -164,11 +164,12 @@ Combines Horin Calendar's ultra-clean vertical rhythm with Cron's `220 pt` densi
 - **Right (`16 pt` padding, `6 pt` gap between controls):**
   - **Compact View Dropdown (`Week ▾`):** Height `26 pt`, `padding: 0 10 pt`, `cornerRadius: 6 pt`, fill `bg.elevated`, `1 px` border `border.subtle`, `12 pt` `Medium` label + `9 pt` `chevron.down`.
     - Menu items (with right-aligned muted shortcut glyphs):
-      - `Day` (`D`)
+      - `Day` (`D` / `1`)
       - `Week` (`W`)
       - `9 Days` (`9`)
       - `Month` (`M`)
       - `Agenda` (`A`)
+    - *Dynamic N-Day label:* Pressing `2`–`8` sets an arbitrary `N`-day column count and displays `N Days` (e.g., `3 Days`, `5 Days`) on the dropdown button.
     - *Why dropdown over segmented pill:* Keeps the Top Bar uncluttered and prevents collision with `December 2026  W53` at the `920 pt` minimum window width (matching Notion Calendar).
   - **Today Button:** Height `26 pt`, `padding: 0 11 pt`, `cornerRadius: 6 pt`, fill `bg.elevated`, `1 px` border `border.subtle`, `text.primary`.
   - **Prev / Next Chevrons:** `26 × 26 pt` each, `cornerRadius: 6 pt`, `11 pt` `chevron.left` / `chevron.right`, `bg.hover` on hover.
@@ -176,16 +177,17 @@ Combines Horin Calendar's ultra-clean vertical rhythm with Cron's `220 pt` densi
 
 ---
 
-## 7. Center Canvas Views (`Day`, `Week`, `9 Days`, `Month`, `Agenda`)
+## 7. Center Canvas Views (`Day`, `Week`, `2–9 Days`, `Month`, `Agenda`)
 
-### 7.1 Day (`D`), Week (`W`), and 9-Day (`9`) Time-Grid Views
-All three multi-day views share the single AppKit `TimeGridView` engine (`columnCount = 1`, `7`, or `9`):
+### 7.1 Day (`D` / `1`), Week (`W`), and 2–9 Day (`2`–`9`) Time-Grid Views
+All multi-day and day views share the single AppKit `TimeGridView` engine (`columnCount = 1...9`):
 
 - **Day Column Header (`34 pt` height):**
   - **Primary Time Gutter (`54 pt` wide):** Shows primary local timezone acronym (`PST`) in `10 pt` `Semibold` `text.muted`.
   - **Day Columns:** Equal-width columns separated by `1 px` `border.gridVertical`.
     - Weekday (`Mon`) + `5 pt` gap + Day number (`28`). Weekend columns show clean `Sat 2` / `Sun 3` (no `(off)` label).
     - **Today Header:** Day number inside a `26 × 22 pt` rounded pill (`cornerRadius: 6 pt`), fill `accent.todayPill`, text `accent.todayText`.
+    - **Header Click & Hover Semantics:** Subtle `bg.hover` pill on hover. **Single-click** selects that date (syncs mini-month selection ring without leaving the view); **double-click** switches to **Day** view (`D`) focused on that date.
 - **All-Day / Multi-Day Strip (Collapsible, `0 pt` when empty):**
   - `24 pt` per row (max 3 visible rows before `+N more` pill in `10.5 pt` `text.muted`), `4 pt` vertical padding, `1 px` bottom border `border.subtle`.
 - **Hour Height & Gridlines:**
@@ -199,10 +201,13 @@ All three multi-day views share the single AppKit `TimeGridView` engine (`column
   - **Today Column:** `1.5 px` solid horizontal line in `accent.nowLine` + `7 × 7 pt` solid circle anchored at the left edge of Today's column (`-3.5 pt` x-offset).
   - **Time Gutter Badge:** `42 × 16 pt` rounded pill (`cornerRadius: 4 pt`, fill `accent.nowLine`, text `#FFFFFF` `10 pt` `Semibold` `.monospacedDigit()`, e.g., `14:23`) centered over the current-time line in the primary gutter.
   - **Non-Today Columns:** `1 px` hairline at `0.22` opacity of `accent.nowLine`.
-- **9-Day View Specifics (`9`):**
-  - **Anchor Window:** Defaults to rolling **Yesterday through +7 days** (`Today - 1` … `Today + 7`) so Today sits prominently near the left with 1 day of backward context and a full week ahead.
-  - **Stepping (`<` / `>`):** Steps by **7 days** to preserve familiar weekday alignment.
-  - **Compact Width Adaptation:** At `920 pt` minimum window width (`~71 pt` per column when sidebar is open), weekday header abbreviates to 3 letters (`Thu 31`) and event cards automatically collapse to single-line compact mode (`Title`, full time range on hover tooltip).
+- **Continuous Trackpad Panning & Keyboard Stepping:**
+  - **Two-Finger Horizontal Swipe:** Continuous, 1:1 day-by-day horizontal panning across `TimeGridView` using pre-rendered buffered columns while the `54 pt` time gutter, current-time badge, and Top Bar remain pinned. Engages via a directional axis-lock threshold (so fast vertical hour scrolling never drifts sideways), tracks native momentum, and snaps cleanly to the nearest whole day-column boundary on deceleration. Top Bar month/year/week badge (`W53`) and mini-month highlight update live during the pan.
+  - **Period & Day Stepping:** `←` / `→` (and Top Bar `<` / `>`) step by a full period (`1` day in Day, `7` days in Week & 9-Day to preserve weekday alignment, `N` days in `2`–`8` Day views). `Shift + ←` / `→` slides the window by `±1` day.
+- **9-Day & N-Day Specifics (`2`–`9`):**
+  - **9-Day Anchor Window (`9`):** Defaults to rolling **Yesterday through +7 days** (`Today - 1` … `Today + 7`) so Today sits prominently near the left with 1 day of backward context and a full week ahead.
+  - **2–8 Day Anchor Window (`2`–`8`):** Anchors on the currently selected date (or `Today` if none).
+  - **Compact Width Adaptation:** At `920 pt` minimum window width (`~71 pt` per column in 9-Day when sidebar is open), weekday header abbreviates to 3 letters (`Thu 31`) and event cards automatically collapse to single-line compact mode (`Title`, full time range on hover tooltip).
 
 ---
 
@@ -315,8 +320,8 @@ Every calendar color (`baseAccent` hex) derives its card tokens deterministicall
 Matches Notion Calendar's dual-mode editing behavior seamlessly:
 
 - **Routing Rule:**
-  - When **Right Inspector is OPEN:** Clicking or creating an event populates the docked `280 pt` panel immediately without opening a floating popover.
-  - When **Right Inspector is CLOSED:** Clicking or creating an event opens an anchored **Floating Popover** (`NSPopover`) next to the event block. Clicking the **Dock to Right Panel** button transfers the active event/draft into the docked panel and closes the popover.
+  - When **Right Inspector is OPEN:** Clicking or creating an event populates the docked `280 pt` panel immediately without opening a floating popover (`Return` focuses the title).
+  - When **Right Inspector is CLOSED:** Clicking, creating, or pressing `Space` (Quick-Look toggle) on a selected event opens an anchored **Floating Popover** (`NSPopover`) next to the event block (`Space` again or `Esc` dismisses; `Return` focuses the title). Clicking the **Dock to Right Panel** button transfers the active event/draft into the docked panel and closes the popover.
 
 ### 9.1 Container Dimensions & Chrome
 
@@ -390,8 +395,8 @@ Fixed `540 × 440 pt` native macOS `Settings` `NSWindow` with **3 tabs only** (`
 
 ### 11.3 Tab 3 — `Shortcuts` (MVP Read-Only Reference)
 - Clean 2-column grouped table of **MVP-active shortcuts only** using keycap badges (`10.5 pt` `.monospacedDigit()`, `bg.elevated`, `1 px` `border.strong`, `cornerRadius: 4 pt`, `5 pt` horizontal padding):
-  - **Navigation:** `T` (Today), `D` / `W` / `9` / `M` / `A` (Views), `←` / `→` (Prev / Next period), `[` / `Cmd+\` (Sidebar), `]` (Inspector).
-  - **Events & App:** `C` / `Cmd+N` (New Event), `Return` (Edit selected), `Delete` (Delete selected), `Cmd+R` (Sync now), `Cmd+,` (Settings), `Esc` (Dismiss / Cancel).
+  - **Navigation:** `T` (Today), `D` / `W` / `1`–`9` / `M` / `A` (Views), `←` / `→` (Prev / Next period), `Shift + ←` / `→` (`±1` day slide), `[` / `Cmd+\` (Sidebar), `]` (Inspector).
+  - **Events & App:** `C` / `Cmd+N` (New Event), `Space` (Quick-Look popover), `Return` (Edit selected), `Delete` (Delete selected), `Cmd+R` (Sync now), `Cmd+,` (Settings), `Esc` (Dismiss / Cancel).
 - Muted footer note (`11.5 pt` `text.muted`): *"Custom shortcut editing, inline search (`Cmd+F`), and Go to Date (`Cmd+G`) are planned for a future release."*
 
 ---
