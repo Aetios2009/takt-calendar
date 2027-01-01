@@ -15,6 +15,7 @@ public struct TaktMonthView: View {
     @State private var overflowPopoverDate: Date?
     @State private var hoveredEventID: String?
     @State private var hoveredDay: Date?
+    @State private var selectedOccurrenceID: String?
 
     public init(
         state: CalendarAppState,
@@ -238,11 +239,7 @@ public struct TaktMonthView: View {
         let dayNum = calendar.component(.day, from: day)
         let label: String
         if dayNum == 1 {
-            let fmt = DateFormatter()
-            fmt.locale = Locale(identifier: "en_US_POSIX")
-            fmt.timeZone = primaryTimeZone
-            fmt.dateFormat = "MMM d"
-            label = fmt.string(from: day)
+            label = TaktGridFormatting.formattedDate(day, format: "MMM d", timeZone: primaryTimeZone)
         } else {
             label = "\(dayNum)"
         }
@@ -276,10 +273,22 @@ public struct TaktMonthView: View {
             }
     }
 
+    private func isEventSelected(_ item: TaktGridEventItem) -> Bool {
+        guard state.selectedEventID == item.masterEventID else { return false }
+        if let selectedOccurrenceID,
+           selectedOccurrenceID != item.id,
+           state.visibleOccurrences.contains(where: {
+               $0.id == selectedOccurrenceID && $0.masterEvent.id == item.masterEventID
+           }) {
+            return false
+        }
+        return true
+    }
+
     private func spanningBar(segment: MonthSpanSegment, now: Date) -> some View {
         let item = segment.event
         let tokens = theme.eventCardTokens(forBaseColor: item.color)
-        let isSelected = state.selectedEventID == item.masterEventID
+        let isSelected = isEventSelected(item)
         let isHovered = hoveredEventID == item.id
         let isPast = item.endDate <= now
         let opacity: Double = item.isDeclined
@@ -349,6 +358,7 @@ public struct TaktMonthView: View {
             hoveredEventID = hovering ? item.id : (hoveredEventID == item.id ? nil : hoveredEventID)
         }
         .onTapGesture {
+            selectedOccurrenceID = item.id
             state.presentEvent(id: item.masterEventID)
         }
         .contextMenu {
@@ -358,7 +368,7 @@ public struct TaktMonthView: View {
 
     private func timedEventRow(item: TaktGridEventItem, now: Date) -> some View {
         let tokens = theme.eventCardTokens(forBaseColor: item.color)
-        let isSelected = state.selectedEventID == item.masterEventID
+        let isSelected = isEventSelected(item)
         let isHovered = hoveredEventID == item.id
         let isPast = item.endDate <= now
         let opacity: Double = item.isDeclined
@@ -410,6 +420,7 @@ public struct TaktMonthView: View {
             hoveredEventID = hovering ? item.id : (hoveredEventID == item.id ? nil : hoveredEventID)
         }
         .onTapGesture {
+            selectedOccurrenceID = item.id
             state.presentEvent(id: item.masterEventID)
         }
         .contextMenu {
@@ -454,14 +465,11 @@ public struct TaktMonthView: View {
         events: [TaktGridEventItem],
         now: Date
     ) -> some View {
-        let headerFmt = DateFormatter()
-        headerFmt.locale = Locale(identifier: "en_US_POSIX")
-        headerFmt.timeZone = primaryTimeZone
-        headerFmt.dateFormat = "EEEE, MMM d"
+        let headerTitle = TaktGridFormatting.formattedDate(day, format: "EEEE, MMM d", timeZone: primaryTimeZone)
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(headerFmt.string(from: day))
+                Text(headerTitle)
                     .font(TaktTypography.agendaDayHeaderFont)
                     .foregroundStyle(theme.textPrimary.color)
                 Spacer()
@@ -483,6 +491,7 @@ public struct TaktMonthView: View {
                     ForEach(events) { item in
                         Button {
                             overflowPopoverDate = nil
+                            selectedOccurrenceID = item.id
                             state.presentEvent(id: item.masterEventID)
                         } label: {
                             HStack(spacing: 8) {
@@ -516,7 +525,7 @@ public struct TaktMonthView: View {
                             .padding(.vertical, 4)
                             .background(
                                 RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .fill(state.selectedEventID == item.masterEventID ? theme.bgSelection.color : Color.clear)
+                                    .fill(isEventSelected(item) ? theme.bgSelection.color : Color.clear)
                             )
                             .opacity(
                                 item.isDeclined
@@ -543,8 +552,10 @@ public struct TaktMonthView: View {
     @ViewBuilder
     private func eventContextMenu(for item: TaktGridEventItem) -> some View {
         if let meetingURL = item.meetingURL {
-            Button("Join Meeting") {
-                actionDelegate?.openMeetingURL(meetingURL)
+            if item.status != .cancelled {
+                Button("Join Meeting") {
+                    actionDelegate?.openMeetingURL(meetingURL)
+                }
             }
             Button("Copy Meeting Link") {
                 NSPasteboard.general.clearContents()
@@ -559,7 +570,7 @@ public struct TaktMonthView: View {
             Divider()
         }
 
-        if item.isSelfAttendee {
+        if item.isSelfAttendee && !item.isReadOnly && item.status != .cancelled {
             Menu("RSVP") {
                 Button("Yes") { actionDelegate?.updateEventRSVP(eventID: item.masterEventID, status: .accepted) }
                 Button("Maybe") { actionDelegate?.updateEventRSVP(eventID: item.masterEventID, status: .tentative) }
@@ -582,7 +593,7 @@ public struct TaktMonthView: View {
             }
         }
 
-        if item.isWritableGoogleEvent {
+        if item.isWritableGoogleEvent && !item.isReadOnly && item.status != .cancelled {
             Menu("Color") {
                 ForEach(TaktColorSlot.allCases) { slot in
                     Button(slot.displayName) {
