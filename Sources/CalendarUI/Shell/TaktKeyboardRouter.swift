@@ -10,6 +10,7 @@ public struct TaktKeyEvent: Hashable, Sendable {
     public let option: Bool
     public let shift: Bool
     public let control: Bool
+    public let isRepeat: Bool
 
     public init(
         key: String,
@@ -17,7 +18,8 @@ public struct TaktKeyEvent: Hashable, Sendable {
         command: Bool = false,
         option: Bool = false,
         shift: Bool = false,
-        control: Bool = false
+        control: Bool = false,
+        isRepeat: Bool = false
     ) {
         self.key = key
         self.keyCode = keyCode
@@ -25,6 +27,7 @@ public struct TaktKeyEvent: Hashable, Sendable {
         self.option = option
         self.shift = shift
         self.control = control
+        self.isRepeat = isRepeat
     }
 
     public init(nsEvent: NSEvent) {
@@ -35,7 +38,8 @@ public struct TaktKeyEvent: Hashable, Sendable {
             command: flags.contains(.command),
             option: flags.contains(.option),
             shift: flags.contains(.shift),
-            control: flags.contains(.control)
+            control: flags.contains(.control),
+            isRepeat: nsEvent.isARepeat
         )
     }
 
@@ -92,13 +96,15 @@ public enum TaktKeyboardRouter {
     ) -> TaktKeyAction? {
         let lower = event.key.lowercased()
 
-        // Escape is always handled regardless of text focus.
+        // Escape is handled regardless of text focus (unless combined with Cmd/Opt/Ctrl or repeated).
         if event.keyCode == keyCodeEscape || event.key == "\u{1B}" {
+            guard event.hasNoModifiersExceptShift, !event.isRepeat else { return nil }
             return .escape
         }
 
         // Command shortcuts
         if event.command && !event.control {
+            guard !event.isRepeat else { return nil }
             if !event.option && !event.shift {
                 switch lower {
                 case "n": return .createEvent
@@ -121,13 +127,16 @@ public enum TaktKeyboardRouter {
         guard !isTextInputFocused else { return nil }
         guard event.hasNoModifiersExceptShift else { return nil }
 
-        // Arrow navigation
+        // Arrow navigation (supports key repeat for smooth stepping/sliding)
         if event.keyCode == keyCodeLeftArrow {
             return event.shift ? .slideDays(-1) : .stepPeriod(-1)
         }
         if event.keyCode == keyCodeRightArrow {
             return event.shift ? .slideDays(1) : .stepPeriod(1)
         }
+
+        // Ignore key repeat for toggles, view switches, deletion, and draft creation.
+        guard !event.isRepeat else { return nil }
 
         // Non-character action keys
         if !event.shift {
@@ -198,21 +207,25 @@ struct TaktKeyboardMonitorView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView(frame: .zero)
+        context.coordinator.hostingView = view
         context.coordinator.startMonitoring()
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.hostingView = nsView
         context.coordinator.isTextInputFocused = isTextInputFocused
         context.coordinator.handleEvent = handleEvent
     }
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.hostingView = nil
         coordinator.stopMonitoring()
     }
 
     @MainActor
     final class Coordinator {
+        weak var hostingView: NSView?
         var isTextInputFocused: () -> Bool
         var handleEvent: (TaktKeyEvent) -> Bool
         private var monitor: Any?
@@ -229,11 +242,26 @@ struct TaktKeyboardMonitorView: NSViewRepresentable {
             guard monitor == nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self else { return event }
-                let textFocused = self.isTextInputFocused() || Self.isFirstResponderTextInput(in: event.window)
-                let keyEvent = TaktKeyEvent(nsEvent: event)
-                // Only route if text isn't focused, or if it's Esc / Command shortcut.
-                if textFocused && keyEvent.keyCode != TaktKeyboardRouter.keyCodeEscape && !keyEvent.command {
+                let hostingWindow = self.hostingView?.window
+                guard Self.shouldMonitorEvent(eventWindow: event.window, hostingWindow: hostingWindow) else {
                     return event
+                }
+                // Let IME / marked text composition own all key events, including Esc and Return.
+                let keyWindow = NSApp.keyWindow
+                if Self.isComposingTextInput(in: hostingWindow) || Self.isComposingTextInput(in: keyWindow) {
+                    return event
+                }
+                let textFocused = self.isTextInputFocused()
+                    || Self.isFirstResponderTextInput(in: hostingWindow)
+                    || Self.isFirstResponderTextInput(in: keyWindow)
+                let keyEvent = TaktKeyEvent(nsEvent: event)
+                let isEscape = keyEvent.keyCode == TaktKeyboardRouter.keyCodeEscape || keyEvent.key == "\u{1B}"
+                // While text is focused, suppress single-key shortcuts and let standard Cmd shortcuts pass through.
+                if textFocused {
+                    let isUnmodifiedEscape = isEscape && keyEvent.hasNoModifiersExceptShift
+                    if !isUnmodifiedEscape && !keyEvent.command {
+                        return event
+                    }
                 }
                 return self.handleEvent(keyEvent) ? nil : event
             }
@@ -246,9 +274,44 @@ struct TaktKeyboardMonitorView: NSViewRepresentable {
             }
         }
 
-        private static func isFirstResponderTextInput(in window: NSWindow?) -> Bool {
-            guard let responder = window?.firstResponder else { return false }
-            return responder is NSText || responder is NSTextView || responder is NSTextField
+        /// Only route key events targeting the hosting view's own window with no modal sheet/alert attached.
+        static func shouldMonitorEvent(eventWindow: NSWindow?, hostingWindow: NSWindow?) -> Bool {
+            guard let hostingWindow,
+                  eventWindow === hostingWindow,
+                  hostingWindow.attachedSheet == nil else {
+                return false
+            }
+            return true
+        }
+
+        static func isResponderTextInput(_ responder: NSResponder?) -> Bool {
+            guard let responder else { return false }
+            if responder is NSText || responder is NSTextView || responder is NSTextField {
+                return true
+            }
+            if let textClient = responder as? any NSTextInputClient, textClient.hasMarkedText() {
+                return true
+            }
+            return false
+        }
+
+        static func isFirstResponderTextInput(in window: NSWindow?) -> Bool {
+            guard let window else { return false }
+            let responder = window.firstResponder
+            if isResponderTextInput(responder) {
+                return true
+            }
+            if let fieldEditor = window.fieldEditor(false, for: nil), responder === fieldEditor {
+                return true
+            }
+            return false
+        }
+
+        static func isComposingTextInput(in window: NSWindow?) -> Bool {
+            guard let textClient = window?.firstResponder as? any NSTextInputClient else {
+                return false
+            }
+            return textClient.hasMarkedText()
         }
     }
 }

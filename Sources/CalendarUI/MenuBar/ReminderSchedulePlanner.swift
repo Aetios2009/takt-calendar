@@ -87,8 +87,17 @@ public enum ReminderSchedulePlanner {
     ) -> [Int] {
         guard let raw = remindersJSON?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty,
-              let data = raw.data(using: .utf8),
-              let payload = try? JSONDecoder().decode(RawRemindersPayload.self, from: data) else {
+              let data = raw.data(using: .utf8) else {
+            return defaultOffsetMinutes >= 0 ? [defaultOffsetMinutes] : []
+        }
+
+        // Format 1: `[ICSReminder]` JSON array (`[{"method":"popup","minutes":15}]`) written by ICSParser / TaktAppController.
+        if let array = try? JSONDecoder().decode([RawReminderOverride].self, from: data) {
+            return popupOffsets(from: array)
+        }
+
+        // Format 2: Google-style `{useDefault, overrides}` JSON object.
+        guard let payload = try? JSONDecoder().decode(RawRemindersPayload.self, from: data) else {
             return defaultOffsetMinutes >= 0 ? [defaultOffsetMinutes] : []
         }
 
@@ -96,19 +105,25 @@ public enum ReminderSchedulePlanner {
         let useDefault = payload.useDefault ?? true
 
         if let overrides = payload.overrides {
-            for entry in overrides {
-                let method = entry.method?.lowercased() ?? "popup"
-                // Only local popup/display notifications map to macOS banners.
-                guard method == "popup" || method == "display" else { continue }
-                guard let minutes = entry.minutes, minutes >= 0 else { continue }
-                offsets.insert(minutes)
-            }
+            offsets.formUnion(popupOffsets(from: overrides))
         }
 
         if useDefault, defaultOffsetMinutes >= 0, payload.overrides?.isEmpty ?? true {
             offsets.insert(defaultOffsetMinutes)
         }
 
+        return offsets.sorted()
+    }
+
+    private static func popupOffsets(from entries: [RawReminderOverride]) -> [Int] {
+        var offsets: Set<Int> = []
+        for entry in entries {
+            let method = entry.method?.lowercased() ?? "popup"
+            // Only local popup/display notifications map to macOS banners.
+            guard method == "popup" || method == "display" else { continue }
+            guard let minutes = entry.minutes, minutes >= 0 else { continue }
+            offsets.insert(minutes)
+        }
         return offsets.sorted()
     }
 

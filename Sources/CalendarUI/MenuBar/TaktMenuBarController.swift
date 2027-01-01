@@ -24,6 +24,7 @@ public final class TaktMenuBarController: NSObject {
     private var hostingController: NSHostingController<TaktMenuBarPopoverView>?
     private var refreshTimer: Timer?
     private var wakeObserver: (any NSObjectProtocol)?
+    private var systemChangeObservers: [any NSObjectProtocol] = []
 
     public private(set) var isRunning = false
 
@@ -68,7 +69,13 @@ public final class TaktMenuBarController: NSObject {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
             self.wakeObserver = nil
         }
+        for observer in systemChangeObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        systemChangeObservers.removeAll()
         closePopover()
+        popover = nil
+        hostingController = nil
         removeStatusItem()
     }
 
@@ -174,6 +181,8 @@ public final class TaktMenuBarController: NSObject {
             }
         } else {
             closePopover()
+            popover = nil
+            hostingController = nil
             removeStatusItem()
         }
     }
@@ -252,16 +261,36 @@ public final class TaktMenuBarController: NSObject {
     }
 
     private func installWakeObserver() {
-        guard wakeObserver == nil else { return }
-        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didWakeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.isRunning else { return }
-                self.refresh(now: Date())
-                self.scheduleNextTick()
+        if wakeObserver == nil {
+            wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isRunning else { return }
+                    self.refresh(now: Date())
+                    self.scheduleNextTick()
+                }
+            }
+        }
+        if systemChangeObservers.isEmpty {
+            let names: [Notification.Name] = [
+                .NSSystemTimeZoneDidChange,
+                .NSCalendarDayChanged
+            ]
+            systemChangeObservers = names.map { name in
+                NotificationCenter.default.addObserver(
+                    forName: name,
+                    object: nil,
+                    queue: .main
+                ) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.isRunning else { return }
+                        self.refresh(now: Date())
+                        self.scheduleNextTick()
+                    }
+                }
             }
         }
     }

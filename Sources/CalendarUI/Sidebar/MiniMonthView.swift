@@ -1,3 +1,4 @@
+import CalendarCore
 import Foundation
 import SwiftUI
 
@@ -83,7 +84,35 @@ public enum MiniMonthGridBuilder {
     }
 
     public static func dayComponents(for date: Date, calendar: Calendar = .current) -> DateComponents {
-        calendar.dateComponents([.year, .month, .day], from: date)
+        let comps = calendar.dateComponents([.year, .month, .day], from: date)
+        return DateComponents(year: comps.year, month: comps.month, day: comps.day)
+    }
+
+    /// Computes day keys that have at least one non-cancelled occurrence, advancing by
+    /// calendar day so 23-hour DST spring-forward days never drop multi-day event dots.
+    public static func eventDates(
+        for occurrences: [EventOccurrence],
+        calendar: Calendar = .current
+    ) -> Set<DateComponents> {
+        var dates = Set<DateComponents>()
+        for occurrence in occurrences {
+            guard occurrence.masterEvent.status != .cancelled else { continue }
+            let startDay = calendar.startOfDay(for: occurrence.occurrenceStart)
+            dates.insert(dayComponents(for: startDay, calendar: calendar))
+            if let nextDay = calendar.date(byAdding: .day, value: 1, to: startDay),
+               occurrence.occurrenceEnd > nextDay {
+                let lastIncluded = occurrence.occurrenceEnd.addingTimeInterval(-1)
+                var cursor = nextDay
+                var guardCount = 0
+                while cursor <= lastIncluded && guardCount < 62 {
+                    dates.insert(dayComponents(for: cursor, calendar: calendar))
+                    guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
+                    cursor = next
+                    guardCount += 1
+                }
+            }
+        }
+        return dates
     }
 
     public static func weekdaySymbols(weekStartsOn: WeekdayStart) -> [String] {
@@ -98,6 +127,9 @@ public enum MiniMonthGridBuilder {
     public static func monthTitle(for displayedMonth: Date, calendar: Calendar = .current) -> String {
         let formatter = DateFormatter()
         formatter.calendar = calendar
+        if let locale = calendar.locale, !locale.identifier.isEmpty {
+            formatter.locale = locale
+        }
         formatter.timeZone = calendar.timeZone
         formatter.dateFormat = "MMMM"
         return formatter.string(from: displayedMonth)

@@ -26,24 +26,7 @@ public struct TaktSidebarView: View {
     private var theme: TaktTheme { state.resolvedTheme }
 
     private var eventDates: Set<DateComponents> {
-        let cal = Calendar.current
-        var dates = Set<DateComponents>()
-        for occurrence in state.visibleOccurrences {
-            let startDay = cal.startOfDay(for: occurrence.occurrenceStart)
-            dates.insert(MiniMonthGridBuilder.dayComponents(for: startDay, calendar: cal))
-            if occurrence.occurrenceEnd > startDay.addingTimeInterval(86_400) {
-                let lastIncluded = occurrence.occurrenceEnd.addingTimeInterval(-1)
-                var cursor = cal.date(byAdding: .day, value: 1, to: startDay) ?? lastIncluded
-                var guardCount = 0
-                while cursor <= lastIncluded && guardCount < 62 {
-                    dates.insert(MiniMonthGridBuilder.dayComponents(for: cursor, calendar: cal))
-                    guard let next = cal.date(byAdding: .day, value: 1, to: cursor) else { break }
-                    cursor = next
-                    guardCount += 1
-                }
-            }
-        }
-        return dates
+        MiniMonthGridBuilder.eventDates(for: state.visibleOccurrences, calendar: .current)
     }
 
     private var groupedAccounts: [(header: String, accounts: [Account])] {
