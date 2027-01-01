@@ -70,7 +70,7 @@ final class UglyMVPViewModel: ObservableObject {
             keychainStore: keychain,
             oauthClient: oauth,
             networkMonitor: netMonitor,
-            logSink: logs
+            logBuffer: logs
         )
 
         self.networkState = netMonitor.currentState
@@ -226,9 +226,8 @@ final class UglyMVPViewModel: ObservableObject {
                 try keychainStore.saveTokens(storedTokens, for: accountID)
                 try await eventStore.saveAccount(account)
 
-                if let actor = await coordinator.syncActor(for: accountID) {
-                    await actor.resetReauthState()
-                }
+                let actor = await coordinator.syncActor(for: accountID)
+                await actor.resetReauthState()
 
                 statusMessage = "Signed in: \(account.displayName)"
                 await reloadFromDatabase()
@@ -428,14 +427,21 @@ final class UglyMVPViewModel: ObservableObject {
                 let effectiveScope: RecurrenceEditScope = (event.rrule != nil || event.recurringMasterID != nil)
                     ? recurrenceScope
                     : .all
-                try await coordinator.enqueueEventMutation(
-                    accountID: calendar.accountID,
-                    event: event,
-                    operation: operation,
+                let payload = PendingMutationPayload(
+                    calendarID: calendar.id,
+                    remoteID: existing?.remoteID,
+                    expectedETag: existing?.eTag,
                     sendUpdates: sendUpdates,
                     recurrenceScope: effectiveScope,
                     splitStartDate: effectiveScope == .thisAndFollowing ? draftStartDate : nil,
                     occurrenceOriginalStart: existing?.recurrenceID ?? existing?.startDate,
+                    eventSnapshot: event
+                )
+                try await coordinator.enqueueEventMutation(
+                    accountID: calendar.accountID,
+                    event: event,
+                    operation: operation,
+                    payload: payload,
                     flushImmediately: true
                 )
                 statusMessage = "\(operation.rawValue.capitalized) saved (sendUpdates=\(sendUpdates.rawValue))"
@@ -461,14 +467,21 @@ final class UglyMVPViewModel: ObservableObject {
 
         Task {
             do {
-                try await coordinator.enqueueEventMutation(
-                    accountID: calendar.accountID,
-                    event: event,
-                    operation: .delete,
+                let payload = PendingMutationPayload(
+                    calendarID: calendar.id,
+                    remoteID: event.remoteID,
+                    expectedETag: event.eTag,
                     sendUpdates: sendUpdates,
                     recurrenceScope: effectiveScope,
                     splitStartDate: effectiveScope == .thisAndFollowing ? event.startDate : nil,
                     occurrenceOriginalStart: event.recurrenceID ?? event.startDate,
+                    eventSnapshot: event
+                )
+                try await coordinator.enqueueEventMutation(
+                    accountID: calendar.accountID,
+                    event: event,
+                    operation: .delete,
+                    payload: payload,
                     flushImmediately: true
                 )
                 statusMessage = "Delete queued/sent (sendUpdates=\(sendUpdates.rawValue))"

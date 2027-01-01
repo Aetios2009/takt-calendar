@@ -703,11 +703,13 @@ struct CalendarSyncTests {
             keychainStore: keychain,
             oauthClient: oauth,
             networkMonitor: monitor,
-            logSink: logs
+            logBuffer: logs
         )
 
-        try await coordinator.enqueueEventMutation(accountID: a1.id, event: e1, operation: .create, flushImmediately: true)
-        try await coordinator.enqueueEventMutation(accountID: a2.id, event: e2, operation: .create, flushImmediately: true)
+        let p1 = PendingMutationPayload(calendarID: c1.id, eventSnapshot: e1)
+        let p2 = PendingMutationPayload(calendarID: c2.id, eventSnapshot: e2)
+        try await coordinator.enqueueEventMutation(accountID: a1.id, event: e1, operation: .create, payload: p1, flushImmediately: true)
+        try await coordinator.enqueueEventMutation(accountID: a2.id, event: e2, operation: .create, payload: p2, flushImmediately: true)
 
         #expect(try await store.countPendingMutations(accountID: a1.id) == 1)
         #expect(try await store.countPendingMutations(accountID: a2.id) == 1)
