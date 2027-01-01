@@ -2,11 +2,17 @@
   <img src="assets/icon.svg" width="76" height="76" alt="Takt">
   <h1>Takt</h1>
   <p>A fast, local-first native macOS calendar built in Swift 6 — zero web runtime, zero telemetry, zero subscriptions.</p>
+  <p>
+    <a href="https://aetios2009.github.io/takt-calendar/">Website</a> ·
+    <a href="https://github.com/Aetios2009/takt-calendar/releases/latest">Releases</a> ·
+    <a href="https://aetios2009.github.io/takt-calendar/privacy.html">Privacy Policy</a> ·
+    <a href="https://aetios2009.github.io/takt-calendar/support.html">Support</a>
+  </p>
 </div>
 
 ---
 
-Takt pairs a 60Hz AppKit/SwiftUI planning grid with a lightweight native menu bar companion in a single 5–20 MB binary (~30–80 MB idle RAM). Everything reads from local SQLite, credentials stay in macOS Keychain, and your calendar stays on your Mac.
+Takt pairs a 60Hz AppKit/SwiftUI planning grid with a lightweight native menu bar companion in a single native binary. Events sync directly with Google Calendar into local SQLite, OAuth tokens live in macOS Keychain, and there are no Takt servers, accounts, or analytics.
 
 ## Installation
 
@@ -17,14 +23,27 @@ brew install --cask --no-quarantine takt
 ```
 
 ### Direct Download (GitHub Releases)
-Takt is distributed 100% free and open source using **ad-hoc signing ($0)** rather than paid Apple notarization. macOS Gatekeeper will prompt once after downloading from a browser:
+Download the latest `.dmg` or `.zip` from [GitHub Releases](https://github.com/Aetios2009/takt-calendar/releases/latest).
+
+Takt is distributed free and open source using **ad-hoc signing ($0)** rather than paid Apple notarization. macOS Gatekeeper will prompt once after downloading from a browser:
 1. Open **System Settings → Privacy & Security** and click **Open Anyway**, or
 2. Clear the quarantine attribute in Terminal:
    ```bash
    xattr -cr /Applications/Takt.app
    ```
 
+## Privacy & Google Calendar OAuth
+
+- **Zero servers, zero telemetry:** Takt connects directly from your Mac to Google Calendar APIs. Nothing passes through third-party infrastructure.
+- **Minimal OAuth scopes:** `calendar.events`, `calendar.calendarlist.readonly`, `openid`, `userinfo.email`, and `userinfo.profile`.
+- **Local storage:** Events are cached in `~/Library/Application Support/Takt/` and OAuth credentials stay in macOS Keychain (`com.aetios2009.takt.oauth`).
+- **Bring Your Own OAuth Client:** Users who prefer zero shared client credentials can import their own Google Cloud Desktop `client_secret_*.json` in **Settings → Accounts**.
+
+Read the full [Privacy Policy](https://aetios2009.github.io/takt-calendar/privacy.html) and [Terms of Service](https://aetios2009.github.io/takt-calendar/terms.html).
+
 ## Build Locally
+Requires macOS 14+, Swift 6, and XcodeGen (`brew install xcodegen`).
+
 ```bash
 swift test --parallel
 xcodegen generate
@@ -56,6 +75,7 @@ open Takt.xcodeproj
 - [Security, Privacy & Permissions](docs/SECURITY_AND_PRIVACY.md)
 - [Build, CI/CD & Distribution](docs/BUILD_CI_AND_DISTRIBUTION.md)
 - [Testing & Quality Strategy](docs/TESTING_STRATEGY.md)
+- [Public Launch Checklist](docs/PUBLIC_LAUNCH_CHECKLIST.md)
 
 ---
 

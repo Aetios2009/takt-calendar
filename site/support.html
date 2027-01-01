@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Support — Takt</title>
+  <meta name="description" content="Installation help, Gatekeeper guidance, BYO Google OAuth setup, and issue reporting for Takt.">
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="./">
+        <img src="icon.svg" alt="Takt">
+        <span>Takt</span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <a href="./">Overview</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
+        <a href="support.html" aria-current="page">Support</a>
+        <a href="https://github.com/Aetios2009/takt-calendar">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <article class="container container-narrow prose">
+      <h1>Support</h1>
+      <p class="prose-meta">Troubleshooting, installation notes, and bug reports</p>
+
+      <h2>Bug Reports &amp; Feature Requests</h2>
+      <p>Report bugs or request features via <a href="https://github.com/Aetios2009/takt-calendar/issues">GitHub Issues</a>. Including your macOS version, Takt version, and exact steps to reproduce helps resolve problems quickly. Never post OAuth tokens, <code>client_secret</code> values, or private calendar data in an issue.</p>
+
+      <h2>Installing &amp; Updating via Homebrew</h2>
+      <pre><code>brew tap Aetios2009/tap
+brew install --cask --no-quarantine takt</code></pre>
+      <p>To upgrade to a newer release:</p>
+      <pre><code>brew update
+brew upgrade --cask --no-quarantine takt</code></pre>
+
+      <h2>macOS Gatekeeper Warning (Ad-Hoc Signed Builds)</h2>
+      <p>Takt is free, open source, and <strong>ad-hoc signed ($0)</strong> rather than notarized with a paid Apple Developer ID. If you download the <code>.dmg</code> or <code>.zip</code> directly from a browser, macOS Gatekeeper may block the first launch.</p>
+      <ol>
+        <li>Open <strong>System Settings → Privacy &amp; Security</strong>, scroll down, and click <strong>Open Anyway</strong>, or</li>
+        <li>Remove the quarantine attribute in Terminal after moving <code>Takt.app</code> to <code>/Applications</code>:</li>
+      </ol>
+      <pre><code>xattr -cr /Applications/Takt.app</code></pre>
+      <p>When upgrading an ad-hoc signed build, macOS may prompt once to re-authorize Keychain access for <code>com.aetios2009.takt.oauth</code>. Choose <strong>Always Allow</strong> to keep your session active.</p>
+
+      <h2>Bring Your Own Google OAuth Client (Optional)</h2>
+      <p>If you prefer not to use Takt’s built-in desktop OAuth client, or while Google OAuth verification is pending, you can supply your own Google Cloud Desktop app client in <strong>Settings → Accounts → Custom Google OAuth Client ID</strong>:</p>
+      <ol>
+        <li>Create a project in Google Cloud Console and enable the <strong>Google Calendar API</strong>.</li>
+        <li>Configure the OAuth consent screen and add the scopes listed in our <a href="privacy.html">Privacy Policy</a>.</li>
+        <li>Create an OAuth 2.0 Client ID of type <strong>Desktop app</strong> and download the JSON file.</li>
+        <li>Import that <code>client_secret_*.json</code> file inside Takt. Your credentials stay strictly in your macOS login Keychain.</li>
+      </ol>
+
+      <h2>Revoking Access &amp; Uninstalling</h2>
+      <p>Sign out from <strong>Settings → Accounts</strong> to clear Keychain tokens and cached events, and optionally revoke Takt at <a href="https://myaccount.google.com/permissions">Google Account Third-Party Connections</a>. To completely remove Takt and its local cache:</p>
+      <pre><code>rm -rf /Applications/Takt.app
+rm -rf ~/Library/Application\ Support/Takt</code></pre>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>Takt · MIT License · Copyright (c) 2026 Hassan Metwally</span>
+      <div class="footer-links">
+        <a href="privacy.html">Privacy Policy</a>
+        <a href="terms.html">Terms of Service</a>
+        <a href="support.html">Support</a>
+        <a href="https://github.com/Aetios2009/takt-calendar">GitHub</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

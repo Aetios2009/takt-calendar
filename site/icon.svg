@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="takt-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E1E20"/>
+      <stop offset="100%" stop-color="#111113"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="27" fill="url(#takt-bg)" stroke="rgba(255,255,255,0.14)" stroke-width="1.5"/>
+  <line x1="46" y1="30" x2="46" y2="98" stroke="#ECECEC" stroke-opacity="0.16" stroke-width="2"/>
+  <line x1="82" y1="30" x2="82" y2="98" stroke="#ECECEC" stroke-opacity="0.16" stroke-width="2"/>
+  <line x1="26" y1="54" x2="102" y2="54" stroke="#ECECEC" stroke-opacity="0.16" stroke-width="2"/>
+  <rect x="26" y="30" width="76" height="68" rx="11" fill="none" stroke="#ECECEC" stroke-width="5"/>
+  <line x1="48" y1="22" x2="48" y2="34" stroke="#ECECEC" stroke-width="5" stroke-linecap="round"/>
+  <line x1="80" y1="22" x2="80" y2="34" stroke="#ECECEC" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="46" cy="70" r="6" fill="#ECECEC"/>
+  <line x1="46" y1="70" x2="96" y2="70" stroke="#ECECEC" stroke-width="4.5" stroke-linecap="round"/>
+</svg>

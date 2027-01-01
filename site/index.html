@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Takt — Local-first native macOS calendar</title>
+  <meta name="description" content="A fast, local-first native macOS calendar built in Swift 6. Zero web runtime, zero telemetry, zero subscriptions.">
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="./">
+        <img src="icon.svg" alt="Takt">
+        <span>Takt</span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <a href="./" aria-current="page">Overview</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
+        <a href="support.html">Support</a>
+        <a href="https://github.com/Aetios2009/takt-calendar">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <img class="hero-icon" src="icon.svg" width="72" height="72" alt="Takt app icon">
+        <h1>Takt</h1>
+        <p class="hero-subtitle">A fast, local-first native macOS calendar built in Swift 6 — zero web runtime, zero telemetry, zero subscriptions.</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="https://github.com/Aetios2009/takt-calendar/releases/latest">Download for macOS (.dmg)</a>
+          <a class="btn btn-secondary" href="https://github.com/Aetios2009/takt-calendar">View Source on GitHub</a>
+        </div>
+        <div class="hero-meta">
+          <span>macOS 14 Sonoma or later</span>
+          <span>Apple Silicon (arm64)</span>
+          <span>MIT License</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="preview-section" aria-label="Application preview">
+      <div class="container">
+        <!-- Replace this schematic block with the captured v1.0.0 Takt Dark Retina screenshot once published -->
+        <div class="app-frame" role="img" aria-label="Schematic preview of Takt Dark week view layout">
+          <div class="app-topbar">
+            <div class="traffic-lights" aria-hidden="true"><span></span><span></span><span></span></div>
+            <div class="topbar-title">
+              <span>December</span>
+              <span class="year tabular">2026</span>
+              <span class="topbar-badge tabular">W53</span>
+            </div>
+            <div class="topbar-controls">
+              <span class="control-pill">Week</span>
+              <span class="control-pill">Today</span>
+            </div>
+          </div>
+          <div class="app-body">
+            <aside class="app-sidebar" aria-hidden="true">
+              <div>
+                <div class="mini-month-head">
+                  <span>December</span>
+                  <span class="tabular">2026</span>
+                </div>
+                <div class="mini-grid">
+                  <div class="dow">M</div><div class="dow">T</div><div class="dow">W</div><div class="dow">T</div><div class="dow">F</div><div class="dow">S</div><div class="dow">S</div>
+                  <div class="dim">30</div><div>1</div><div>2</div><div>3</div><div>4</div><div>5</div><div>6</div>
+                  <div>7</div><div>8</div><div>9</div><div>10</div><div>11</div><div>12</div><div>13</div>
+                  <div>14</div><div>15</div><div>16</div><div>17</div><div>18</div><div>19</div><div>20</div>
+                  <div>21</div><div>22</div><div>23</div><div>24</div><div>25</div><div>26</div><div>27</div>
+                  <div>28</div><div>29</div><div>30</div><div class="today">31</div><div class="dim">1</div><div class="dim">2</div><div class="dim">3</div>
+                </div>
+              </div>
+              <div>
+                <div class="cal-group-title">Google</div>
+                <div class="cal-item"><span class="cal-swatch" style="background: var(--ev-blue);"></span>Work</div>
+                <div class="cal-item"><span class="cal-swatch" style="background: var(--ev-purple);"></span>Team</div>
+                <div class="cal-item"><span class="cal-swatch" style="background: var(--ev-green);"></span>Deep Work</div>
+              </div>
+              <div>
+                <div class="cal-group-title">Local</div>
+                <div class="cal-item"><span class="cal-swatch" style="background: var(--ev-amber);"></span>Personal</div>
+              </div>
+            </aside>
+            <div class="app-canvas" aria-hidden="true">
+              <div class="day-headers">
+                <div>PST</div>
+                <div>Mon 28</div>
+                <div>Tue 29</div>
+                <div>Wed 30</div>
+                <div class="day-today">Thu <span>31</span></div>
+                <div>Fri 1</div>
+              </div>
+              <div class="time-grid">
+                <div class="time-gutter">
+                  <span>09:00</span>
+                  <span>10:00</span>
+                  <span>11:00</span>
+                  <span>12:00</span>
+                  <span>13:00</span>
+                </div>
+                <div class="day-col">
+                  <div class="ev ev-blue" style="top: 18px; height: 50px;"><strong>Weekly Sync</strong><span>09:15 – 10:00</span></div>
+                  <div class="ev ev-green" style="top: 144px; height: 78px;"><strong>Focus Block</strong><span>11:30 – 13:00</span></div>
+                </div>
+                <div class="day-col">
+                  <div class="ev ev-purple" style="top: 68px; height: 48px;"><strong>Design Review</strong><span>10:15 – 11:00</span></div>
+                </div>
+                <div class="day-col">
+                  <div class="ev ev-amber" style="top: 28px; height: 44px;"><strong>Errands</strong><span>09:30 – 10:15</span></div>
+                  <div class="ev ev-teal" style="top: 158px; height: 52px;"><strong>1:1 Check-in</strong><span>12:00 – 12:45</span></div>
+                </div>
+                <div class="day-col">
+                  <div class="ev ev-blue" style="top: 56px; height: 64px;"><strong>Release Prep</strong><span>10:00 – 11:15</span></div>
+                  <div class="ev ev-green" style="top: 170px; height: 62px;"><strong>Ship v1.0</strong><span>12:15 – 13:30</span></div>
+                </div>
+                <div class="day-col">
+                  <div class="ev ev-purple" style="top: 90px; height: 54px;"><strong>Planning</strong><span>10:45 – 11:45</span></div>
+                </div>
+                <div class="now-line"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="preview-caption">Takt Dark layout schematic — full Retina screenshot will be published with v1.0.0.</p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <h2 class="section-title">Installation</h2>
+        <div class="install-grid">
+          <div class="card">
+            <h3>Homebrew</h3>
+            <p>Install via the official tap with quarantine skipped for ad-hoc signed builds:</p>
+            <pre><code>brew tap Aetios2009/tap
+brew install --cask --no-quarantine takt</code></pre>
+          </div>
+          <div class="card">
+            <h3>Direct Download</h3>
+            <p>Download <code>Takt-*-macos.dmg</code> from <a href="https://github.com/Aetios2009/takt-calendar/releases">GitHub Releases</a>. Because Takt is ad-hoc signed ($0) rather than notarized by Apple, clear Gatekeeper once if prompted:</p>
+            <pre><code>xattr -cr /Applications/Takt.app</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <h2 class="section-title">Design Principles</h2>
+        <div class="features-grid">
+          <div class="feature-item">
+            <h3>Native Swift 6</h3>
+            <p>AppKit and SwiftUI time grid paired with a lightweight menu bar companion. No Electron, no embedded browser, no background daemon.</p>
+          </div>
+          <div class="feature-item">
+            <h3>Local-First Storage</h3>
+            <p>Events sync directly from Google Calendar into local SQLite. Credentials live strictly in the macOS login Keychain.</p>
+          </div>
+          <div class="feature-item">
+            <h3>Zero Telemetry</h3>
+            <p>No Takt accounts, no backend servers, no analytics, and no tracking. Bring your own Google OAuth client if you prefer zero shared credentials.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>Takt · MIT License · Copyright (c) 2026 Hassan Metwally</span>
+      <div class="footer-links">
+        <a href="privacy.html">Privacy Policy</a>
+        <a href="terms.html">Terms of Service</a>
+        <a href="support.html">Support</a>
+        <a href="https://github.com/Aetios2009/takt-calendar">GitHub</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
