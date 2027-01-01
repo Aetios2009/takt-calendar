@@ -70,6 +70,14 @@ let package = Package(
                 "CalendarCore",
                 "CalendarStorage"
             ]
+        ),
+        .testTarget(
+            name: "CalendarUITests",
+            dependencies: [
+                "CalendarUI",
+                "CalendarCore",
+                "CalendarStorage"
+            ]
         )
     ]
 )
