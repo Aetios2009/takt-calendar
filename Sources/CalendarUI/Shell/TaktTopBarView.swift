@@ -108,11 +108,12 @@ public struct TaktTopBarView: View {
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(theme.borderSubtle.color)
-                .frame(height: TaktMetrics.hairlineWidth())
+                .frame(height: TaktMetrics.hairlineWidth(scale: displayScale))
         }
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
 
     private var paneAnimation: Animation? {
         reduceMotion ? nil : .timingCurve(0.2, 0.0, 0.0, 1.0, duration: TaktMetrics.paneAnimationDuration)
@@ -120,26 +121,53 @@ public struct TaktTopBarView: View {
 
     private var dateHeader: some View {
         let header = Self.headerLabels(for: state.selectedDate)
+        let shortMonth = Self.shortMonthLabel(for: state.selectedDate)
         let weekNumber = Int(header.weekBadge.dropFirst()) ?? 1
-        return HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(header.month)
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(header.month)
+                    .font(TaktTypography.topBarMonthFont)
+                    .tracking(-0.4)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .lineLimit(1)
+
+                Text(header.year)
+                    .font(TaktTypography.topBarMonthFont)
+                    .tracking(-0.4)
+                    .foregroundStyle(theme.textPrimary.color.opacity(0.92))
+                    .lineLimit(1)
+
+                Text("Week \(weekNumber)")
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundStyle(theme.textMuted.color)
+                    .padding(.leading, 2)
+                    .lineLimit(1)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(shortMonth)
+                    .font(TaktTypography.topBarMonthFont)
+                    .tracking(-0.4)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .lineLimit(1)
+
+                Text(header.year)
+                    .font(TaktTypography.topBarMonthFont)
+                    .tracking(-0.4)
+                    .foregroundStyle(theme.textPrimary.color.opacity(0.92))
+                    .lineLimit(1)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+
+            Text(shortMonth)
                 .font(TaktTypography.topBarMonthFont)
                 .tracking(-0.4)
                 .foregroundStyle(theme.textPrimary.color)
                 .lineLimit(1)
-
-            Text(header.year)
-                .font(TaktTypography.topBarMonthFont)
-                .tracking(-0.4)
-                .foregroundStyle(theme.textPrimary.color.opacity(0.92))
-                .lineLimit(1)
-
-            Text("Week \(weekNumber)")
-                .font(.system(size: 12, weight: .medium).monospacedDigit())
-                .foregroundStyle(theme.textMuted.color)
-                .padding(.leading, 2)
-                .lineLimit(1)
+                .truncationMode(.tail)
         }
+        .layoutPriority(-1)
     }
 
     @ViewBuilder
@@ -193,10 +221,10 @@ public struct TaktTopBarView: View {
 
     private var viewSwitcherMenu: some View {
         Menu {
-            viewModeMenuItem(title: "Day", mode: .day, key: "d")
-            viewModeMenuItem(title: "Week", mode: .week, key: "w")
-            viewModeMenuItem(title: "Month", mode: .month, key: "m")
-            viewModeMenuItem(title: "Agenda", mode: .agenda, key: "a")
+            viewModeMenuItem(title: "Day", mode: .day)
+            viewModeMenuItem(title: "Week", mode: .week)
+            viewModeMenuItem(title: "Month", mode: .month)
+            viewModeMenuItem(title: "Agenda", mode: .agenda)
 
             Divider()
 
@@ -212,7 +240,6 @@ public struct TaktTopBarView: View {
                             Text("\(count) days")
                         }
                     }
-                    .keyboardShortcut(KeyEquivalent(Character("\(count)")), modifiers: [])
                 }
             }
         } label: {
@@ -237,7 +264,7 @@ public struct TaktTopBarView: View {
     }
 
     @ViewBuilder
-    private func viewModeMenuItem(title: String, mode: CalendarViewMode, key: KeyEquivalent) -> some View {
+    private func viewModeMenuItem(title: String, mode: CalendarViewMode) -> some View {
         Button {
             state.selectViewMode(mode)
         } label: {
@@ -247,7 +274,20 @@ public struct TaktTopBarView: View {
                 Text(title)
             }
         }
-        .keyboardShortcut(key, modifiers: [])
+    }
+
+    private nonisolated static func shortMonthLabel(
+        for date: Date,
+        calendar baseCalendar: Calendar = .current
+    ) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = baseCalendar
+        if let locale = baseCalendar.locale, !locale.identifier.isEmpty {
+            formatter.locale = locale
+        }
+        formatter.timeZone = baseCalendar.timeZone
+        formatter.dateFormat = "MMM"
+        return formatter.string(from: date)
     }
 
     /// Formats the Month, Year, and ISO week pill (`W53`) for a given date.
@@ -277,6 +317,7 @@ public struct TaktTopBarView: View {
 
 private struct TopBarIconButton: View {
     @Environment(\.taktTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let systemImage: String
     var symbolSize: CGFloat = 12.5
     let helpText: String
@@ -295,6 +336,7 @@ private struct TopBarIconButton: View {
         }
         .buttonStyle(.plain)
         .help(helpText)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
         .onHover { isHovered = $0 }
     }
 
@@ -308,6 +350,7 @@ private struct TopBarIconButton: View {
 
 private struct TopBarTextButton: View {
     @Environment(\.taktTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: String
     let helpText: String
     let action: () -> Void
@@ -325,6 +368,7 @@ private struct TopBarTextButton: View {
         }
         .buttonStyle(.plain)
         .help(helpText)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
         .onHover { isHovered = $0 }
     }
 }

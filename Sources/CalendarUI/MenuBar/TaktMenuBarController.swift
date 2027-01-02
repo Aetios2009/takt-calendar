@@ -224,12 +224,12 @@ public final class TaktMenuBarController: NSObject {
     private func ensurePopover(now: Date) -> NSPopover {
         if let popover { return popover }
         let host = NSHostingController(rootView: makePopoverView(now: now))
+        host.sizingOptions = .preferredContentSize
         hostingController = host
 
         let newPopover = NSPopover()
         newPopover.behavior = .transient
         newPopover.animates = true
-        newPopover.contentSize = NSSize(width: TaktMetrics.menuBarPopoverWidth, height: 320)
         newPopover.contentViewController = host
         popover = newPopover
         return newPopover

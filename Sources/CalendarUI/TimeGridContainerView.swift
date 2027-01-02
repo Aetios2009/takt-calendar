@@ -487,7 +487,10 @@ public final class TimeGridContainerView: NSView {
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
         scrollView.scrollerStyle = .overlay
-        scrollView.drawsBackground = false
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = TaktTheme.taktDark.bgCanvas.nsColor
+        scrollView.contentView.drawsBackground = true
+        scrollView.contentView.backgroundColor = TaktTheme.taktDark.bgCanvas.nsColor
         scrollView.automaticallyAdjustsContentInsets = false
         scrollView.contentInsets = NSEdgeInsetsZero
         scrollView.documentView = canvasView
@@ -552,7 +555,9 @@ public final class TimeGridContainerView: NSView {
         super.layout()
         let rawWidth = scrollView.contentSize.width
         let contentWidth = rawWidth.isFinite ? max(1, rawWidth) : 1
-        let contentHeight = canvasView.contentHeight
+        let rawViewportHeight = scrollView.contentSize.height
+        let viewportHeight = rawViewportHeight.isFinite ? max(0, rawViewportHeight) : 0
+        let contentHeight = max(canvasView.contentHeight, viewportHeight)
         if contentHeight.isFinite && contentHeight > 0
             && (abs(canvasView.frame.width - contentWidth) > 0.5 || abs(canvasView.frame.height - contentHeight) > 0.5) {
             canvasView.frame = NSRect(x: 0, y: 0, width: contentWidth, height: contentHeight)
@@ -723,6 +728,10 @@ public final class TimeGridContainerView: NSView {
         if layer?.backgroundColor != theme.bgCanvas.cgColor {
             layer?.backgroundColor = theme.bgCanvas.cgColor
         }
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = theme.bgCanvas.nsColor
+        scrollView.contentView.drawsBackground = true
+        scrollView.contentView.backgroundColor = theme.bgCanvas.nsColor
 
         timezoneHeaderView.theme = theme
         timezoneHeaderView.primaryTimeZone = primaryTimeZone
@@ -817,21 +826,30 @@ public final class TimeGridContainerView: NSView {
             gutterWidthConstraint?.constant = requiredGutter
         }
 
-        if didPerformInitialScroll,
-           previousHourHeight.isFinite,
-           previousHourHeight > 0,
-           hourHeight.isFinite,
-           hourHeight > 0,
-           abs(previousHourHeight - hourHeight) > 0.01,
-           viewportHeight > 10 {
+        let rawViewportHeight = viewportHeight.isFinite ? max(0, viewportHeight) : 0
+        let newContentHeight = max(canvasView.contentHeight, rawViewportHeight)
+        let hourHeightChanged = previousHourHeight.isFinite
+            && previousHourHeight > 0
+            && hourHeight.isFinite
+            && hourHeight > 0
+            && abs(previousHourHeight - hourHeight) > 0.01
+        let heightChanged = newContentHeight.isFinite
+            && newContentHeight > 0
+            && abs(canvasView.frame.height - newContentHeight) > 0.5
+
+        if didPerformInitialScroll && (hourHeightChanged || heightChanged) && rawViewportHeight > 10 {
             let contentWidth = scrollView.contentSize.width.isFinite ? max(1, scrollView.contentSize.width) : 1
-            let newContentHeight = canvasView.contentHeight
             if newContentHeight.isFinite && newContentHeight > 0 {
                 canvasView.frame = NSRect(x: 0, y: 0, width: contentWidth, height: newContentHeight)
-                let anchorHour = (previousScrollY + viewportHeight * 0.5) / previousHourHeight
-                let targetCenterY = anchorHour * hourHeight
-                let maxScrollY = max(0, newContentHeight - viewportHeight)
-                let newScrollY = min(maxScrollY, max(0, targetCenterY - viewportHeight * 0.5))
+                let maxScrollY = max(0, newContentHeight - rawViewportHeight)
+                let newScrollY: CGFloat
+                if hourHeightChanged {
+                    let anchorHour = (previousScrollY + rawViewportHeight * 0.5) / previousHourHeight
+                    let targetCenterY = anchorHour * hourHeight
+                    newScrollY = min(maxScrollY, max(0, targetCenterY - rawViewportHeight * 0.5))
+                } else {
+                    newScrollY = min(maxScrollY, max(0, previousScrollY))
+                }
                 scrollView.contentView.scroll(to: NSPoint(x: 0, y: newScrollY))
                 scrollView.reflectScrolledClipView(scrollView.contentView)
                 syncGutterScroll()

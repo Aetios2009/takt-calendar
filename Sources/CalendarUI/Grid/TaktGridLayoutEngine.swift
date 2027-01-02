@@ -49,10 +49,23 @@ public enum TaktGridLayoutEngine {
     /// Shorter deltas split 50/50 side-by-side so the earlier event's title remains legible.
     public static let minimumStaggerMinutes: Int = 15
 
+    /// Minimum vertical clearance (in points) between staggered 2-event start edges so the
+    /// earlier card's title stays readable above the cutout overlay.
+    public static let minimumStaggerVerticalClearance: CGFloat = 22
+
+    /// Returns the effective minimum start-time delta (in minutes) required before applying
+    /// Notion-style 2-event stagger at `hourHeight`.
+    public static func effectiveMinimumStaggerMinutes(forHourHeight hourHeight: CGFloat) -> Int {
+        guard hourHeight > 0 else { return minimumStaggerMinutes }
+        let minutesForClearance = Int(ceil((minimumStaggerVerticalClearance / hourHeight) * 60.0))
+        return max(minimumStaggerMinutes, minutesForClearance)
+    }
+
     /// Computes timed event frames using Notion Calendar's hybrid overlap strategy:
-    /// - 2 overlapping events started >= `minimumStaggerMinutes` apart:
+    /// - 2 overlapping events started >= `effectiveMinimumStaggerMinutes(forHourHeight:)` apart:
     ///   earlier spans full width, later indents ~24% left (`zIndex = 1`, cutout border).
-    /// - 2 close/simultaneous starts (< `minimumStaggerMinutes` delta) or 3+ concurrent clusters: greedy interval coloring with rightward column-span expansion.
+    /// - 2 close/simultaneous starts (vertical clearance < `minimumStaggerVerticalClearance`)
+    ///   or 3+ concurrent clusters: greedy interval coloring with rightward column-span expansion.
     public static func layoutDayEvents(
         _ events: [TaktGridEventItem],
         dayStart: Date,
@@ -139,9 +152,11 @@ public enum TaktGridLayoutEngine {
         var result: [TaktPlacedTimedEvent] = []
         result.reserveCapacity(slices.count)
 
+        let effectiveStaggerMinutes = effectiveMinimumStaggerMinutes(forHourHeight: hourHeight)
+
         for cluster in clusters {
-            if cluster.count == 2 && (cluster[1].startMinute - cluster[0].startMinute) >= minimumStaggerMinutes {
-                // Hybrid Notion stagger for 2 overlapping events with start delta >= minimumStaggerMinutes.
+            if cluster.count == 2 && (cluster[1].startMinute - cluster[0].startMinute) >= effectiveStaggerMinutes {
+                // Hybrid Notion stagger for 2 overlapping events with sufficient vertical clearance.
                 let earlier = cluster[0]
                 let later = cluster[1]
 
@@ -385,11 +400,12 @@ public enum TaktGridLayoutEngine {
 }
 
 /// Shared 12h/24h time & date formatting helpers for Grid, Month, and Agenda views.
-/// Caches `DateFormatter` instances per `(format, timeZoneID)` in a thread-safe bounded cache.
+/// Caches `DateFormatter` instances per `(format, timeZoneID, localeID)` in a thread-safe bounded cache.
 public enum TaktGridFormatting {
     private struct FormatterKey: Hashable, Sendable {
         let format: String
         let timeZoneID: String
+        let localeID: String
     }
 
     private final class FormatterCache: @unchecked Sendable {
@@ -397,8 +413,8 @@ public enum TaktGridFormatting {
         private var cache: [FormatterKey: DateFormatter] = [:]
         private let maxEntries = 64
 
-        func string(from date: Date, format: String, timeZone: TimeZone) -> String {
-            let key = FormatterKey(format: format, timeZoneID: timeZone.identifier)
+        func string(from date: Date, format: String, timeZone: TimeZone, locale: Locale) -> String {
+            let key = FormatterKey(format: format, timeZoneID: timeZone.identifier, localeID: locale.identifier)
             lock.lock()
             defer { lock.unlock() }
             if let existing = cache[key] {
@@ -408,7 +424,7 @@ public enum TaktGridFormatting {
                 cache.removeAll(keepingCapacity: true)
             }
             let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.locale = locale
             formatter.timeZone = timeZone
             formatter.dateFormat = format
             cache[key] = formatter
@@ -418,8 +434,13 @@ public enum TaktGridFormatting {
 
     private static let formatterCache = FormatterCache()
 
-    public static func formattedDate(_ date: Date, format: String, timeZone: TimeZone = .current) -> String {
-        formatterCache.string(from: date, format: format, timeZone: timeZone)
+    public static func formattedDate(
+        _ date: Date,
+        format: String,
+        timeZone: TimeZone = .current,
+        locale: Locale = .autoupdatingCurrent
+    ) -> String {
+        formatterCache.string(from: date, format: format, timeZone: timeZone, locale: locale)
     }
 
     public static func hourLabel(date: Date, use24HourTime: Bool, timeZone: TimeZone = .current) -> String {

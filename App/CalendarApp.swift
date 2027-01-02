@@ -130,6 +130,7 @@ struct TaktApp: App {
                 }
             )
         }
+        .windowResizability(.contentSize)
     }
 }
 

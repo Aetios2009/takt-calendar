@@ -6,6 +6,7 @@ import SwiftUI
 /// Contains only MVP surfaces: Mini-Month Navigator, Accounts & Calendars tree,
 /// and `+ Add calendar account` action.
 public struct TaktSidebarView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable private var state: CalendarAppState
     private let actionDelegate: any CalendarUIActionDelegate
     private let onShowShortcuts: (() -> Void)?
@@ -176,7 +177,7 @@ public struct TaktSidebarView: View {
         return VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 6) {
                 Button {
-                    withAnimation(.easeOut(duration: 0.14)) {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
                         if isCollapsed {
                             collapsedAccountIDs.remove(account.id)
                         } else {
@@ -317,6 +318,7 @@ public struct TaktSidebarView: View {
 
 private struct SidebarShortcutsButton: View {
     @Environment(\.taktTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let action: () -> Void
     @State private var isHovered = false
 
@@ -332,6 +334,7 @@ private struct SidebarShortcutsButton: View {
         }
         .buttonStyle(.plain)
         .help("Keyboard Shortcuts")
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
         .onHover { isHovered = $0 }
     }
 }
@@ -372,6 +375,7 @@ private struct AccountInitialsAvatar: View {
 
 private struct SidebarCalendarRowView: View {
     @Environment(\.taktTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let calendar: CalendarSource
     let swatchColor: Color
     let isVisible: Bool
@@ -405,12 +409,9 @@ private struct SidebarCalendarRowView: View {
                         .frame(width: 10, height: 10)
 
                     Text(calendar.title)
-                        .font(
-                            TaktTypography.sidebarCalendarRowFont
-                                .weight(isHovered ? .medium : .regular)
-                        )
+                        .font(TaktTypography.sidebarCalendarRowFont)
                         .tracking(-0.1)
-                        .foregroundStyle(theme.textPrimary.color)
+                        .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textSecondary.color)
                         .opacity(isVisible ? 1.0 : 0.45)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -432,12 +433,19 @@ private struct SidebarCalendarRowView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityAction(named: isIsolated ? "Show All Calendars" : "Show Only This Calendar", onIsolate)
+            .accessibilityAction(named: isVisible ? "Hide Calendar" : "Show Calendar", onToggleVisibility)
+            .accessibilityAction(named: "Export .ics…", onExportICS)
+            .accessibilityAction(named: "Copy Calendar ID", onCopyID)
+            .conditionalAccessibilityAction(isLocal, named: "Rename…", action: onRename)
+            .conditionalAccessibilityAction(isLocal, named: "Delete Calendar…", action: onDelete)
 
             // Native AppKit NSMenu right-click overlay
             RightClickNSMenuOverlay(buildMenu: buildContextMenu)
                 .allowsHitTesting(true)
         }
         .frame(height: 22)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
         .onHover { isHovered = $0 }
     }
 
@@ -504,6 +512,21 @@ private struct SidebarCalendarRowView: View {
         }
 
         return menu
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func conditionalAccessibilityAction(
+        _ condition: Bool,
+        named name: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        if condition {
+            self.accessibilityAction(named: name, action)
+        } else {
+            self
+        }
     }
 }
 

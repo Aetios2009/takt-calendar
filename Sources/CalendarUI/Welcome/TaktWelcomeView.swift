@@ -89,6 +89,13 @@ public struct TaktWelcomeView: View {
     private let onImportBYOClientJSON: ((URL) -> Void)?
     private let onSaveBYOClientCredentials: ((String, String) -> Void)?
 
+    private enum BYOField: Hashable {
+        case clientID
+        case clientSecret
+    }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var focusedBYOField: BYOField?
     @State private var isBYOExpanded = false
     @State private var byoClientID = ""
     @State private var byoClientSecret = ""
@@ -117,7 +124,7 @@ public struct TaktWelcomeView: View {
     }
 
     public var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
+        ScrollView(.vertical, showsIndicators: true) {
             VStack(spacing: 0) {
                 TaktAppMarkView(size: 56)
                     .padding(.top, 38)
@@ -259,8 +266,12 @@ public struct TaktWelcomeView: View {
     private var byoDisclosureSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
-                withAnimation(.easeOut(duration: TaktMetrics.popoverAnimationDuration)) {
+                if reduceMotion {
                     isBYOExpanded.toggle()
+                } else {
+                    withAnimation(.easeOut(duration: TaktMetrics.popoverAnimationDuration)) {
+                        isBYOExpanded.toggle()
+                    }
                 }
             } label: {
                 HStack(spacing: 5) {
@@ -302,18 +313,38 @@ public struct TaktWelcomeView: View {
                         .textFieldStyle(.plain)
                         .font(.system(size: 11.5).monospaced())
                         .foregroundStyle(theme.textPrimary.color)
+                        .focused($focusedBYOField, equals: .clientID)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
                         .background(theme.bgElevated.color)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .strokeBorder(
+                                    focusedBYOField == .clientID
+                                        ? theme.accentPrimary.color.opacity(0.75)
+                                        : theme.borderSubtle.color,
+                                    lineWidth: 1
+                                )
+                        )
                         .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
 
                     SecureField("Client Secret (Optional)", text: $byoClientSecret)
                         .textFieldStyle(.plain)
                         .font(.system(size: 11.5).monospaced())
                         .foregroundStyle(theme.textPrimary.color)
+                        .focused($focusedBYOField, equals: .clientSecret)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
                         .background(theme.bgElevated.color)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .strokeBorder(
+                                    focusedBYOField == .clientSecret
+                                        ? theme.accentPrimary.color.opacity(0.75)
+                                        : theme.borderSubtle.color,
+                                    lineWidth: 1
+                                )
+                        )
                         .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
 
                     HStack {

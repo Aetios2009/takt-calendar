@@ -164,24 +164,74 @@ public final class TimeGutterView: NSView {
         var entries: [HourTickEntry] = []
         entries.reserveCapacity(count)
 
+        var prevPrimaryDSTOffset: TimeInterval?
+        var prevPrimaryBaseLabel: String?
+        var prevSecondaryDSTOffset: TimeInterval?
+        var prevSecondaryBaseLabel: String?
+        var prevTickDate: Date?
+
         for hour in 0..<count {
             guard let tickDate = cal.date(byAdding: .hour, value: hour, to: dayStart) else {
                 entries.append(HourTickEntry(elapsedHours: CGFloat(hour), primaryLabel: "", secondaryLabel: nil))
                 continue
             }
             let elapsedHours = CGFloat(tickDate.timeIntervalSince(dayStart) / 3600.0)
-            let primary = Self.formattedHourLabel(
+            let priDST = primaryTimeZone.daylightSavingTimeOffset(for: tickDate)
+            let basePrimary = Self.formattedHourLabel(
                 date: tickDate,
                 use24HourTime: use24HourTime,
                 timeZone: primaryTimeZone
             )
-            let secondary = secondaryTimeZone.map { secTZ in
-                Self.formattedHourLabel(
+            var primary = basePrimary
+            let primaryDSTChanged = prevPrimaryDSTOffset.map { $0 != priDST } ?? false
+            let primaryCollides = basePrimary == prevPrimaryBaseLabel
+            if primaryDSTChanged || primaryCollides {
+                if !entries.isEmpty, let prevDate = prevTickDate, entries[entries.count - 1].primaryLabel == prevPrimaryBaseLabel,
+                   let prevAbbr = primaryTimeZone.abbreviation(for: prevDate), !prevAbbr.isEmpty {
+                    let prev = entries[entries.count - 1]
+                    entries[entries.count - 1] = HourTickEntry(
+                        elapsedHours: prev.elapsedHours,
+                        primaryLabel: "\(prev.primaryLabel) \(prevAbbr)",
+                        secondaryLabel: prev.secondaryLabel
+                    )
+                }
+                if let abbr = primaryTimeZone.abbreviation(for: tickDate), !abbr.isEmpty {
+                    primary = "\(basePrimary) \(abbr)"
+                }
+            }
+            prevPrimaryDSTOffset = priDST
+            prevPrimaryBaseLabel = basePrimary
+
+            let secondary = secondaryTimeZone.map { secTZ -> String in
+                let secDST = secTZ.daylightSavingTimeOffset(for: tickDate)
+                let baseSecondary = Self.formattedHourLabel(
                     date: tickDate,
                     use24HourTime: use24HourTime,
                     timeZone: secTZ
                 )
+                var label = baseSecondary
+                let secDSTChanged = prevSecondaryDSTOffset.map { $0 != secDST } ?? false
+                let secCollides = baseSecondary == prevSecondaryBaseLabel
+                if secDSTChanged || secCollides {
+                    if !entries.isEmpty, let prevDate = prevTickDate,
+                       entries[entries.count - 1].secondaryLabel == prevSecondaryBaseLabel,
+                       let prevAbbr = secTZ.abbreviation(for: prevDate), !prevAbbr.isEmpty {
+                        let prev = entries[entries.count - 1]
+                        entries[entries.count - 1] = HourTickEntry(
+                            elapsedHours: prev.elapsedHours,
+                            primaryLabel: prev.primaryLabel,
+                            secondaryLabel: "\(prev.secondaryLabel ?? "") \(prevAbbr)"
+                        )
+                    }
+                    if let abbr = secTZ.abbreviation(for: tickDate), !abbr.isEmpty {
+                        label = "\(baseSecondary) \(abbr)"
+                    }
+                }
+                prevSecondaryDSTOffset = secDST
+                prevSecondaryBaseLabel = baseSecondary
+                return label
             }
+            prevTickDate = tickDate
             entries.append(HourTickEntry(elapsedHours: elapsedHours, primaryLabel: primary, secondaryLabel: secondary))
         }
 

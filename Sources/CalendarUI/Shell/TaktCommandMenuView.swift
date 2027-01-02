@@ -56,17 +56,23 @@ struct TaktCommandMenuView: View {
         }
     }
 
-    private static let eventDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "E, MMM d"
-        return formatter
-    }()
-
-    private static let eventTimeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "h:mm a"
-        return formatter
-    }()
+    private static func formatOccurrenceSubtitle(_ occ: EventOccurrence) -> String {
+        let dateFormatter = DateFormatter()
+        dateFormatter.locale = .autoupdatingCurrent
+        dateFormatter.timeZone = .autoupdatingCurrent
+        dateFormatter.setLocalizedDateFormatFromTemplate("EMMMd")
+        let datePart = dateFormatter.string(from: occ.occurrenceStart)
+        if occ.masterEvent.isAllDay {
+            return "\(datePart) · All day"
+        }
+        let timeFormatter = DateFormatter()
+        timeFormatter.locale = .autoupdatingCurrent
+        timeFormatter.timeZone = .autoupdatingCurrent
+        timeFormatter.timeStyle = .short
+        timeFormatter.dateStyle = .none
+        let timePart = timeFormatter.string(from: occ.occurrenceStart)
+        return "\(datePart) · \(timePart)"
+    }
 
     let theme: TaktTheme
     let initialQuery: String
@@ -88,6 +94,8 @@ struct TaktCommandMenuView: View {
     let onOpenSettings: () -> Void
     let onSetEventColor: (String?) -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
     @State private var query: String
     @State private var selectedIndex: Int = 0
     @FocusState private var isSearchFocused: Bool
@@ -342,14 +350,7 @@ struct TaktCommandMenuView: View {
             }
 
         return sorted.prefix(8).map { occ in
-            let datePart = Self.eventDateFormatter.string(from: occ.occurrenceStart)
-            let subtitle: String
-            if occ.masterEvent.isAllDay {
-                subtitle = "\(datePart) · All day"
-            } else {
-                let timePart = Self.eventTimeFormatter.string(from: occ.occurrenceStart)
-                subtitle = "\(datePart) · \(timePart)"
-            }
+            let subtitle = Self.formatOccurrenceSubtitle(occ)
             let eventTitle = occ.masterEvent.title.isEmpty ? "Untitled Event" : occ.masterEvent.title
             let swatch = calendarColorProvider?(occ.masterEvent.id) ?? theme.accent.color
             return CommandItem(
@@ -426,7 +427,7 @@ struct TaktCommandMenuView: View {
 
                 Rectangle()
                     .fill(theme.borderSubtle.color)
-                    .frame(height: TaktMetrics.hairlineWidth())
+                    .frame(height: TaktMetrics.hairlineWidth(scale: displayScale))
 
                 if filteredItems.isEmpty {
                     Text("No matching commands")
@@ -442,7 +443,7 @@ struct TaktCommandMenuView: View {
                                     if section.group != groupedItems.first?.group {
                                         Rectangle()
                                             .fill(theme.borderSubtle.color)
-                                            .frame(height: TaktMetrics.hairlineWidth())
+                                            .frame(height: TaktMetrics.hairlineWidth(scale: displayScale))
                                             .padding(.horizontal, 10)
                                             .padding(.top, 6)
                                     }
@@ -459,6 +460,7 @@ struct TaktCommandMenuView: View {
                                     ForEach(section.items, id: \.item.id) { entry in
                                         commandRow(entry.item, isSelected: entry.index == selectedIndex)
                                             .id(entry.item.id)
+                                            .onHover { if $0 { selectedIndex = entry.index } }
                                             .onTapGesture {
                                                 selectedIndex = entry.index
                                                 execute(entry.item)
@@ -473,8 +475,12 @@ struct TaktCommandMenuView: View {
                         .onChange(of: selectedIndex) { _, newIndex in
                             let items = filteredItems
                             if items.indices.contains(newIndex) {
-                                withAnimation(.easeOut(duration: 0.08)) {
+                                if reduceMotion {
                                     proxy.scrollTo(items[newIndex].id, anchor: .center)
+                                } else {
+                                    withAnimation(.easeOut(duration: 0.08)) {
+                                        proxy.scrollTo(items[newIndex].id, anchor: .center)
+                                    }
                                 }
                             }
                         }
@@ -482,7 +488,7 @@ struct TaktCommandMenuView: View {
 
                     Rectangle()
                         .fill(theme.borderSubtle.color)
-                        .frame(height: TaktMetrics.hairlineWidth())
+                        .frame(height: TaktMetrics.hairlineWidth(scale: displayScale))
 
                     HStack(spacing: 12) {
                         footerHint(keys: "↑↓", label: "Navigate")
@@ -500,7 +506,7 @@ struct TaktCommandMenuView: View {
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(theme.borderSubtle.color, lineWidth: TaktMetrics.hairlineWidth())
+                    .stroke(theme.borderSubtle.color, lineWidth: TaktMetrics.hairlineWidth(scale: displayScale))
             )
             .shadow(color: Color.black.opacity(0.28), radius: 24, x: 0, y: 12)
             .padding(.top, 96)
@@ -609,7 +615,7 @@ struct TaktCommandMenuView: View {
     }
 
     private func execute(_ item: CommandItem) {
-        onDismiss()
         item.action()
+        onDismiss()
     }
 }

@@ -153,8 +153,14 @@ public enum MiniMonthGridBuilder {
         String(calendar.component(.year, from: displayedMonth))
     }
 
+    public static func startOfMonth(for date: Date, calendar: Calendar = .current) -> Date {
+        let comps = calendar.dateComponents([.year, .month], from: date)
+        return calendar.date(from: comps) ?? date
+    }
+
     public static func shiftMonth(_ date: Date, by delta: Int, calendar: Calendar = .current) -> Date {
-        calendar.date(byAdding: .month, value: delta, to: date) ?? date
+        let normalized = startOfMonth(for: date, calendar: calendar)
+        return calendar.date(byAdding: .month, value: delta, to: normalized) ?? normalized
     }
 
     public static func isSameMonth(_ lhs: Date, _ rhs: Date, calendar: Calendar = .current) -> Bool {
@@ -173,6 +179,7 @@ public enum MiniMonthGridBuilder {
 /// Compact sidebar mini-month navigator (`VISUAL_SPEC.md` §5.1).
 public struct MiniMonthView: View {
     @Environment(\.taktTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public let selectedDate: Date
     public let weekStartsOn: WeekdayStart
@@ -198,7 +205,7 @@ public struct MiniMonthView: View {
         self.visibleDateRange = visibleDateRange
         self.today = today
         self.onSelectDate = onSelectDate
-        self._displayedMonth = State(initialValue: selectedDate)
+        self._displayedMonth = State(initialValue: MiniMonthGridBuilder.startOfMonth(for: selectedDate))
     }
 
     private var gridCells: [MiniMonthDay] {
@@ -236,8 +243,8 @@ public struct MiniMonthView: View {
                 Spacer(minLength: 4)
 
                 HStack(spacing: 2) {
-                    MiniMonthChevronButton(systemImage: "arrow.uturn.backward", helpText: "Jump to Today") {
-                        displayedMonth = today
+                    MiniMonthChevronButton(systemImage: "dot.circle", helpText: "Jump to Today") {
+                        displayedMonth = MiniMonthGridBuilder.startOfMonth(for: today)
                         onSelectDate(today)
                     }
                     MiniMonthChevronButton(systemImage: "chevron.left", helpText: "Previous Month") {
@@ -248,7 +255,7 @@ public struct MiniMonthView: View {
                     }
                 }
                 .opacity(isHeaderHovered ? 1.0 : 0.45)
-                .animation(.easeOut(duration: 0.15), value: isHeaderHovered)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHeaderHovered)
             }
             .frame(height: 24)
             .contentShape(Rectangle())
@@ -291,7 +298,7 @@ public struct MiniMonthView: View {
                                 connectsTrailing: nextInRange
                             ) {
                                 if !cell.isInDisplayedMonth {
-                                    displayedMonth = cell.date
+                                    displayedMonth = MiniMonthGridBuilder.startOfMonth(for: cell.date)
                                 }
                                 onSelectDate(cell.date)
                             }
@@ -302,7 +309,7 @@ public struct MiniMonthView: View {
         }
         .onChange(of: selectedDate) { _, newDate in
             if !MiniMonthGridBuilder.isSameMonth(displayedMonth, newDate) {
-                displayedMonth = newDate
+                displayedMonth = MiniMonthGridBuilder.startOfMonth(for: newDate)
             }
         }
     }

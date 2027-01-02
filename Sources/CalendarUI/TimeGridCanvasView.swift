@@ -193,6 +193,9 @@ public final class TimeGridCanvasView: NSView {
     nonisolated(unsafe) private var resignKeyObserver: NSObjectProtocol?
 
     private static let eventCardCornerRadius: CGFloat = 6
+    private static func lineHeight(for font: NSFont) -> CGFloat {
+        ceil(font.ascender - font.descender)
+    }
     private static let wrappingStyle: NSParagraphStyle = {
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byWordWrapping
@@ -834,7 +837,7 @@ public final class TimeGridCanvasView: NSView {
     public override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         theme.bgCanvas.nsColor.setFill()
-        dirtyRect.fill()
+        bounds.fill()
         guard !days.isEmpty, !renderDays.isEmpty,
               bounds.width.isFinite, bounds.height.isFinite,
               dirtyRect.width.isFinite, dirtyRect.height.isFinite,
@@ -866,12 +869,19 @@ public final class TimeGridCanvasView: NSView {
                 dayDurationHours = 24
             }
             let dayBottomY = dayDurationHours * hourHeight
+            let dayColRect = NSRect(x: x, y: 0, width: colWidth, height: min(bounds.height, dayBottomY))
 
             offHoursColor.setFill()
             if TimeGridRenderCache.isWeekend(dayStart, calendar: cal) {
-                colRect.intersection(dirtyRect).fill()
+                dayColRect.intersection(dirtyRect).fill()
                 theme.textPrimary.withOpacity(0.02).nsColor.setFill()
-                colRect.intersection(dirtyRect).fill()
+                dayColRect.intersection(dirtyRect).fill()
+                if dayBottomY < bounds.height {
+                    offHoursColor.setFill()
+                    NSRect(x: x, y: dayBottomY, width: colWidth, height: bounds.height - dayBottomY)
+                        .intersection(dirtyRect)
+                        .fill()
+                }
             } else {
                 if clampedWorkStart > 0 {
                     let topH = min(dayBottomY, CGFloat(clampedWorkStart) * hourHeight)
@@ -887,7 +897,7 @@ public final class TimeGridCanvasView: NSView {
 
             if cal.isDate(dayStart, inSameDayAs: now) {
                 theme.accent.withOpacity(0.03).nsColor.setFill()
-                colRect.intersection(dirtyRect).fill()
+                dayColRect.intersection(dirtyRect).fill()
             }
         }
 
@@ -1010,17 +1020,22 @@ public final class TimeGridCanvasView: NSView {
             tokens.bar.nsColor.withAlphaComponent(0.85).setStroke()
             borderPath.stroke()
 
+            NSGraphicsContext.saveGraphicsState()
+            path.addClip()
             let contentX = rect.minX + TaktMetrics.eventAccentBarWidth + 8
             let availableWidth = max(0, rect.maxX - 6 - contentX)
             let displayTitle = draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? "New Event"
                 : draft.title
+            let titleLineHeight = Self.lineHeight(for: TaktTypography.eventTitleNSFont)
+            let timeLineHeight = Self.lineHeight(for: TaktTypography.eventTimeNSFont)
             (displayTitle as NSString).draw(
-                in: NSRect(x: contentX, y: rect.minY + 4, width: availableWidth, height: 15),
+                in: NSRect(x: contentX, y: rect.minY + 4, width: availableWidth, height: titleLineHeight),
                 withAttributes: titleAttrs
             )
 
-            if rect.height >= 34 {
+            let timeY = rect.minY + 4 + titleLineHeight + 1
+            if timeY + timeLineHeight <= rect.maxY - 3 {
                 let timeStr = Self.compactTimeRange(
                     start: draft.startDate,
                     end: draft.endDate,
@@ -1028,10 +1043,11 @@ public final class TimeGridCanvasView: NSView {
                     timeZone: primaryTimeZone
                 )
                 (timeStr as NSString).draw(
-                    in: NSRect(x: contentX, y: rect.minY + 20, width: availableWidth, height: 13),
+                    in: NSRect(x: contentX, y: timeY, width: availableWidth, height: timeLineHeight),
                     withAttributes: timeAttrs
                 )
             }
+            NSGraphicsContext.restoreGraphicsState()
         }
     }
 
@@ -1178,6 +1194,10 @@ public final class TimeGridCanvasView: NSView {
         var contentX = rect.minX + leftPadding
         var availableWidth = max(0, rect.maxX - rightPadding - contentX)
 
+        // Clip all text, glyphs, and badges strictly inside the rounded card path.
+        NSGraphicsContext.saveGraphicsState()
+        cardPath.addClip()
+
         // Leading special-type glyph (`headphones` for Focus Time, `nosign` for Out of Office).
         if presentation.showFocusGlyph || presentation.showOutOfOfficeGlyph {
             let symbolName = presentation.showFocusGlyph ? "headphones" : "nosign"
@@ -1208,7 +1228,7 @@ public final class TimeGridCanvasView: NSView {
 
             compactTitleAttrs[.foregroundColor] = titleColor
             compactTitleAttrs[.strikethroughStyle] = strikeRaw
-            let titleHeight: CGFloat = 14
+            let titleHeight = Self.lineHeight(for: TaktTypography.eventCompactTitleNSFont)
             let textY = rect.midY - titleHeight / 2
             (event.title as NSString).draw(
                 in: NSRect(x: contentX, y: textY, width: titleWidth, height: titleHeight),
@@ -1216,11 +1236,13 @@ public final class TimeGridCanvasView: NSView {
             )
 
             if showInlineTime {
+                let timeHeight = Self.lineHeight(for: TaktTypography.eventTimeNSFont)
+                let drawTimeHeight = max(timeSize.height, timeHeight)
                 let timeRect = NSRect(
                     x: rect.maxX - rightPadding - timeSize.width,
-                    y: rect.midY - timeSize.height / 2,
+                    y: rect.midY - drawTimeHeight / 2,
                     width: timeSize.width,
-                    height: timeSize.height
+                    height: drawTimeHeight
                 )
                 (startText as NSString).draw(in: timeRect, withAttributes: inlineTimeAttrs)
             }
@@ -1240,33 +1262,38 @@ public final class TimeGridCanvasView: NSView {
             let trailingWidth = showBadges ? rawTrailingWidth : 0
 
             let titleWidth = max(0, availableWidth - trailingWidth)
+            let titleLineHeight = Self.lineHeight(for: TaktTypography.eventTitleNSFont)
+            let timeLineHeight = Self.lineHeight(for: TaktTypography.eventTimeNSFont)
+            let topPad: CGFloat = 5
+            let bottomPad: CGFloat = 3
+            let lineGap: CGFloat = 1
             let titleDrawHeight: CGFloat
             if rect.height >= 42 {
                 wrappingTitleAttrs[.foregroundColor] = titleColor
                 wrappingTitleAttrs[.strikethroughStyle] = strikeRaw
-                let maxTitleHeight = max(15, rect.height - 23)
+                let maxTitleHeight = max(titleLineHeight, rect.height - topPad - bottomPad - timeLineHeight - lineGap)
                 let measured = (event.title as NSString).boundingRect(
                     with: NSSize(width: titleWidth, height: maxTitleHeight),
                     options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
                     attributes: wrappingTitleAttrs
                 )
-                titleDrawHeight = min(maxTitleHeight, max(15, ceil(measured.height)))
+                titleDrawHeight = min(maxTitleHeight, max(titleLineHeight, ceil(measured.height)))
                 (event.title as NSString).draw(
-                    with: NSRect(x: contentX, y: rect.minY + 5, width: titleWidth, height: titleDrawHeight),
+                    with: NSRect(x: contentX, y: rect.minY + topPad, width: titleWidth, height: titleDrawHeight),
                     options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
                     attributes: wrappingTitleAttrs
                 )
             } else {
                 titleAttrs[.foregroundColor] = titleColor
                 titleAttrs[.strikethroughStyle] = strikeRaw
-                titleDrawHeight = 15
+                titleDrawHeight = titleLineHeight
                 (event.title as NSString).draw(
-                    in: NSRect(x: contentX, y: rect.minY + 5, width: titleWidth, height: titleDrawHeight),
+                    in: NSRect(x: contentX, y: rect.minY + topPad, width: titleWidth, height: titleDrawHeight),
                     withAttributes: titleAttrs
                 )
             }
 
-            // Trailing micro-badges (`video.fill`, `lock.fill`, `arrow.triangle.2.circlepath`).
+            // Trailing micro-badges (`video.fill`, `lock.fill`, `repeat`).
             if showBadges {
                 var badgeX = rect.maxX - rightPadding - badgeSize
                 if presentation.showPrivateBadge {
@@ -1282,14 +1309,15 @@ public final class TimeGridCanvasView: NSView {
                     badgeX -= badgeSize + badgeGap
                 }
                 if presentation.showRecurringBadge {
-                    let recName = "arrow.triangle.2.circlepath"
+                    let recName = "repeat"
                     if let tinted = TimeGridRenderCache.tintedSymbol(name: recName, pointSize: badgeSize, color: metaColor) {
                         tinted.draw(in: NSRect(x: badgeX, y: rect.minY + 7, width: badgeSize, height: badgeSize))
                     }
                 }
             }
 
-            if rect.height >= 34 {
+            let timeY = rect.minY + topPad + titleDrawHeight + lineGap
+            if timeY + timeLineHeight <= rect.maxY - bottomPad {
                 let timeStr = Self.compactTimeRange(
                     start: event.startDate,
                     end: event.endDate,
@@ -1297,13 +1325,13 @@ public final class TimeGridCanvasView: NSView {
                     timeZone: primaryTimeZone
                 )
                 timeAttrs[.foregroundColor] = metaColor
-                let timeY = rect.height >= 42 ? (rect.minY + 5 + titleDrawHeight + 1) : (rect.minY + 21)
                 (timeStr as NSString).draw(
-                    in: NSRect(x: contentX, y: timeY, width: availableWidth, height: 13),
+                    in: NSRect(x: contentX, y: timeY, width: availableWidth, height: timeLineHeight),
                     withAttributes: timeAttrs
                 )
             }
         }
+        NSGraphicsContext.restoreGraphicsState()
     }
 
     private func drawDiagonalStripes(in rect: NSRect, color: NSColor, stripeWidth: CGFloat, pitch: CGFloat) {
@@ -1336,7 +1364,26 @@ public final class TimeGridCanvasView: NSView {
         let visibleCol = Int(floor(ratio))
         let renderIdx = visibleCol + bufferDayCount
         guard placedByRenderDay.indices.contains(renderIdx) else { return nil }
-        return TaktGridLayoutEngine.hitTest(at: canvasPoint, placedEvents: placedByRenderDay[renderIdx])
+        let placed = TaktGridLayoutEngine.hitTest(at: canvasPoint, placedEvents: placedByRenderDay[renderIdx])
+        guard let hit = placed else { return nil }
+        return (hit.event, effectiveHitZone(for: hit.event, zone: hit.zone))
+    }
+
+    private func effectiveHitZone(for placed: TaktPlacedTimedEvent, zone: EventHitZone) -> EventHitZone {
+        let geom = currentGeometry
+        switch zone {
+        case .topEdge:
+            let dayStart = geom.date(forDayIndex: placed.dayIndex, minuteOffset: 0)
+            return placed.event.startDate < dayStart ? .interior : .topEdge
+        case .bottomEdge:
+            let dayEnd = geom.date(
+                forDayIndex: placed.dayIndex,
+                minuteOffset: geom.dayDurationMinutes(forDayIndex: placed.dayIndex)
+            )
+            return placed.event.endDate > dayEnd ? .interior : .bottomEdge
+        case .interior:
+            return .interior
+        }
     }
 
     internal func hitTestEventForTesting(at point: NSPoint) -> (id: String, zone: EventHitZone)? {

@@ -14,6 +14,7 @@ struct TaktShortcutsOverlayView: View {
         let items: [ShortcutItem]
     }
 
+    @Environment(\.displayScale) private var displayScale
     let theme: TaktTheme
     let onDismiss: () -> Void
 
@@ -84,7 +85,7 @@ struct TaktShortcutsOverlayView: View {
 
                 Rectangle()
                     .fill(theme.borderSubtle.color)
-                    .frame(height: TaktMetrics.hairlineWidth())
+                    .frame(height: TaktMetrics.hairlineWidth(scale: displayScale))
 
                 HStack(alignment: .top, spacing: 24) {
                     columnView(sections: Self.leftSections)
@@ -92,7 +93,7 @@ struct TaktShortcutsOverlayView: View {
 
                     Rectangle()
                         .fill(theme.borderSubtle.color)
-                        .frame(width: TaktMetrics.hairlineWidth())
+                        .frame(width: TaktMetrics.hairlineWidth(scale: displayScale))
 
                     columnView(sections: Self.rightSections)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -106,7 +107,7 @@ struct TaktShortcutsOverlayView: View {
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(theme.borderSubtle.color, lineWidth: TaktMetrics.hairlineWidth())
+                    .stroke(theme.borderSubtle.color, lineWidth: TaktMetrics.hairlineWidth(scale: displayScale))
             )
             .shadow(color: Color.black.opacity(0.28), radius: 24, x: 0, y: 12)
         }
@@ -201,7 +202,7 @@ struct TaktShortcutsOverlayView: View {
             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .stroke(theme.borderSubtle.color, lineWidth: TaktMetrics.hairlineWidth())
+                    .stroke(theme.borderSubtle.color, lineWidth: TaktMetrics.hairlineWidth(scale: displayScale))
             )
     }
 }

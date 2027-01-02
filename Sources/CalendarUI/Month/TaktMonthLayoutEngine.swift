@@ -40,13 +40,24 @@ public enum TaktMonthLayoutEngine {
         max(1, Int(floor((rowHeight - 26.0) / 20.0)))
     }
 
-    /// Returns short weekday names ordered according to `weekStartsOn` (e.g. `Mon`…`Sun` or `Sun`…`Sat`).
+    /// Returns localized short weekday names ordered according to `weekStartsOn`.
     public static func weekdayHeaders(weekStartsOn: WeekdayStart) -> [String] {
+        let formatter = DateFormatter()
+        formatter.locale = .autoupdatingCurrent
+        let symbols = formatter.shortWeekdaySymbols ?? ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        guard symbols.count == 7 else {
+            switch weekStartsOn {
+            case .monday:
+                return ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+            case .sunday:
+                return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+            }
+        }
         switch weekStartsOn {
         case .monday:
-            return ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+            return Array(symbols[1...]) + [symbols[0]]
         case .sunday:
-            return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+            return symbols
         }
     }
 

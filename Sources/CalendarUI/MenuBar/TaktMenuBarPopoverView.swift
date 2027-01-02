@@ -107,11 +107,6 @@ public struct TaktMenuBarPopoverView: View {
                 currentTheme.bgSidebar.color.opacity(0.92)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(currentTheme.borderStrong.color, lineWidth: 1)
-        )
         .taktTheme(currentTheme)
         .preferredColorScheme(currentTheme.colorScheme)
     }

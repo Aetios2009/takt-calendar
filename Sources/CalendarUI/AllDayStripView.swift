@@ -391,6 +391,9 @@ public final class AllDayStripView: NSView {
                 let rect = overflowBadgeRect(forDay: dayIdx, colWidth: colWidth)
                 var attrs = overflowAttrs
                 if hoveredOverflowDay == dayIdx {
+                    let pillRect = rect.insetBy(dx: -3, dy: -1)
+                    theme.bgHover.nsColor.setFill()
+                    NSBezierPath(roundedRect: pillRect, xRadius: 4, yRadius: 4).fill()
                     attrs[.foregroundColor] = theme.textPrimary.nsColor
                 }
                 ("+\(count) more" as NSString).draw(in: rect, withAttributes: attrs)
@@ -509,6 +512,7 @@ public final class AllDayStripView: NSView {
         overflowPopover?.close()
         let popover = NSPopover()
         popover.behavior = .transient
+        popover.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
 
         let controller = AllDayOverflowViewController(
             items: items,
@@ -535,10 +539,126 @@ public final class AllDayStripView: NSView {
 }
 
 @MainActor
+private final class AllDayOverflowFlippedView: NSView {
+    var backgroundColor: NSColor
+
+    init(backgroundColor: NSColor) {
+        self.backgroundColor = backgroundColor
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        backgroundColor.setFill()
+        bounds.fill()
+    }
+}
+
+@MainActor
+private final class AllDayOverflowRowView: NSView {
+    private let theme: TaktTheme
+    private let onClick: () -> Void
+    private var isHovered = false
+    private var trackingArea: NSTrackingArea?
+
+    override var isFlipped: Bool { true }
+
+    init(item: TaktPlacedAllDayEvent, theme: TaktTheme, onClick: @escaping () -> Void) {
+        self.theme = theme
+        self.onClick = onClick
+        super.init(frame: .zero)
+
+        let dot = NSView()
+        dot.wantsLayer = true
+        dot.layer?.backgroundColor = item.event.color.cgColor
+        dot.layer?.cornerRadius = 3.5
+        dot.translatesAutoresizingMaskIntoConstraints = false
+
+        let label = NSTextField(labelWithString: item.event.title)
+        label.lineBreakMode = .byTruncatingTail
+        label.cell?.truncatesLastVisibleLine = true
+        label.maximumNumberOfLines = 1
+        label.translatesAutoresizingMaskIntoConstraints = false
+        let alpha: CGFloat = item.event.isDeclined ? CGFloat(TaktMetrics.declinedEventOpacity) : 1.0
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: TaktTypography.allDayPillNSFont,
+            .foregroundColor: theme.textPrimary.nsColor.withAlphaComponent(alpha),
+            .strikethroughStyle: item.event.isDeclined ? NSUnderlineStyle.single.rawValue : 0,
+            .paragraphStyle: TimeGridRenderCache.truncatingTailStyle
+        ]
+        label.attributedStringValue = NSAttributedString(string: item.event.title, attributes: attrs)
+
+        addSubview(dot)
+        addSubview(label)
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 24),
+            dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            dot.centerYAnchor.constraint(equalTo: centerYAnchor),
+            dot.widthAnchor.constraint(equalToConstant: 7),
+            dot.heightAnchor.constraint(equalToConstant: 7),
+            label.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 7),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        NSCursor.pointingHand.set()
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        NSCursor.arrow.set()
+        needsDisplay = true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onClick()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        if isHovered {
+            theme.bgHover.nsColor.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill()
+        }
+    }
+}
+
+@MainActor
 private final class AllDayOverflowViewController: NSViewController {
     private let items: [TaktPlacedAllDayEvent]
     private let theme: TaktTheme
     private let onSelect: (TaktGridEventItem) -> Void
+    private var scrollView: NSScrollView?
 
     init(
         items: [TaktPlacedAllDayEvent],
@@ -557,67 +677,71 @@ private final class AllDayOverflowViewController: NSViewController {
 
     override func loadView() {
         let rowHeight: CGFloat = 24
+        let spacing: CGFloat = 2
         let width: CGFloat = 220
         let padding: CGFloat = 8
+        let maxHeight: CGFloat = 260
+
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 2
-        stack.edgeInsets = NSEdgeInsets(top: padding, left: padding, bottom: padding, right: padding)
+        stack.spacing = spacing
+        stack.translatesAutoresizingMaskIntoConstraints = false
 
-        for (index, item) in items.enumerated() {
-            let button = NSButton(title: "", target: self, action: #selector(handleRowClick(_:)))
-            button.tag = index
-            button.isBordered = false
-            button.alignment = .left
-            button.lineBreakMode = .byTruncatingTail
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: TaktTypography.allDayPillNSFont,
-                .foregroundColor: theme.textPrimary.nsColor.withAlphaComponent(
-                    item.event.isDeclined ? CGFloat(TaktMetrics.declinedEventOpacity) : 1.0
-                ),
-                .strikethroughStyle: item.event.isDeclined ? NSUnderlineStyle.single.rawValue : 0
-            ]
-            button.attributedTitle = NSAttributedString(string: item.event.title, attributes: attrs)
-
-            let dot = NSView(frame: NSRect(x: 0, y: 0, width: 7, height: 7))
-            dot.wantsLayer = true
-            dot.layer?.backgroundColor = item.event.color.cgColor
-            dot.layer?.cornerRadius = 3.5
-            dot.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                dot.widthAnchor.constraint(equalToConstant: 7),
-                dot.heightAnchor.constraint(equalToConstant: 7)
-            ])
-
-            let row = NSStackView(views: [dot, button])
-            row.orientation = .horizontal
-            row.alignment = .centerY
-            row.spacing = 6
+        for item in items {
+            let row = AllDayOverflowRowView(item: item, theme: theme) { [weak self] in
+                self?.onSelect(item.event)
+            }
             row.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                row.widthAnchor.constraint(equalToConstant: width - padding * 2),
-                row.heightAnchor.constraint(equalToConstant: rowHeight)
-            ])
             stack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
 
-        let contentHeight = CGFloat(items.count) * (rowHeight + 2) + padding * 2
-        preferredContentSize = NSSize(width: width, height: min(260, contentHeight))
-        if contentHeight > 260 {
-            let scroll = NSScrollView(frame: NSRect(origin: .zero, size: preferredContentSize))
+        let contentHeight = CGFloat(items.count) * rowHeight
+            + CGFloat(max(0, items.count - 1)) * spacing
+            + padding * 2
+        let docView = AllDayOverflowFlippedView(backgroundColor: theme.bgElevated.nsColor)
+        docView.translatesAutoresizingMaskIntoConstraints = false
+        docView.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: docView.topAnchor, constant: padding),
+            stack.leadingAnchor.constraint(equalTo: docView.leadingAnchor, constant: padding),
+            stack.trailingAnchor.constraint(equalTo: docView.trailingAnchor, constant: -padding),
+            stack.bottomAnchor.constraint(equalTo: docView.bottomAnchor, constant: -padding)
+        ])
+
+        let targetSize = NSSize(width: width, height: min(maxHeight, contentHeight))
+        preferredContentSize = targetSize
+
+        if contentHeight > maxHeight {
+            let scroll = NSScrollView(frame: NSRect(origin: .zero, size: targetSize))
             scroll.hasVerticalScroller = true
-            scroll.drawsBackground = false
-            stack.frame = NSRect(x: 0, y: 0, width: width, height: contentHeight)
-            scroll.documentView = stack
+            scroll.hasHorizontalScroller = false
+            scroll.scrollerStyle = .overlay
+            scroll.drawsBackground = true
+            scroll.backgroundColor = theme.bgElevated.nsColor
+            scroll.contentView.drawsBackground = true
+            scroll.contentView.backgroundColor = theme.bgElevated.nsColor
+            scroll.documentView = docView
+            NSLayoutConstraint.activate([
+                docView.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+                docView.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+                docView.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
+                docView.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor)
+            ])
+            scrollView = scroll
             view = scroll
         } else {
-            view = stack
+            docView.frame = NSRect(origin: .zero, size: targetSize)
+            view = docView
         }
     }
 
-    @objc private func handleRowClick(_ sender: NSButton) {
-        guard items.indices.contains(sender.tag) else { return }
-        onSelect(items[sender.tag].event)
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        if let scroll = scrollView {
+            scroll.contentView.scroll(to: .zero)
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
     }
 }

@@ -11,6 +11,7 @@ public struct TaktMainShellView<Canvas: View>: View {
     private let centerCanvas: () -> Canvas
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
     @State private var isCommandMenuVisible = false
     @State private var isShortcutsHelpVisible = false
     @State private var commandMenuInitialQuery = ""
@@ -101,6 +102,7 @@ public struct TaktMainShellView<Canvas: View>: View {
 
                 if !state.conflicts.isEmpty {
                     conflictResolutionStrip
+                        .transition(reduceMotion ? .identity : .move(edge: .top).combined(with: .opacity))
                 }
 
                 ZStack(alignment: .topTrailing) {
@@ -197,7 +199,7 @@ public struct TaktMainShellView<Canvas: View>: View {
     private var verticalHairline: some View {
         Rectangle()
             .fill(theme.borderSubtle.color)
-            .frame(width: TaktMetrics.hairlineWidth())
+            .frame(width: TaktMetrics.hairlineWidth(scale: displayScale))
             .frame(maxHeight: .infinity)
     }
 
@@ -244,6 +246,7 @@ public struct TaktMainShellView<Canvas: View>: View {
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(theme.textPrimary.color)
                 .lineLimit(1)
+                .truncationMode(.tail)
 
                 Spacer(minLength: 8)
 
@@ -257,6 +260,7 @@ public struct TaktMainShellView<Canvas: View>: View {
                 .frame(height: 22)
                 .background(theme.bgElevated.color)
                 .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .fixedSize(horizontal: true, vertical: false)
 
                 Button("Dismiss") {
                     actionDelegate.dismissConflict(conflictID: conflict.id)
@@ -268,6 +272,7 @@ public struct TaktMainShellView<Canvas: View>: View {
                 .frame(height: 22)
                 .background(theme.bgHover.color)
                 .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .fixedSize(horizontal: true, vertical: false)
             }
             .padding(.horizontal, 14)
             .frame(height: 32)
@@ -275,7 +280,7 @@ public struct TaktMainShellView<Canvas: View>: View {
             .overlay(alignment: .bottom) {
                 Rectangle()
                     .fill(theme.borderSubtle.color)
-                    .frame(height: TaktMetrics.hairlineWidth())
+                    .frame(height: TaktMetrics.hairlineWidth(scale: displayScale))
             }
         }
     }
@@ -309,6 +314,9 @@ public struct TaktMainShellView<Canvas: View>: View {
     private func dismissCommandMenu() {
         isCommandMenuVisible = false
         commandMenuInitialQuery = ""
+        if !state.editorPresentation.isFloating && state.activeDraft == nil {
+            onRequestFocusGrid?()
+        }
     }
 
     private func applyRSVP(_ status: AttendeeResponseStatus) -> Bool {
@@ -362,6 +370,44 @@ public struct TaktMainShellView<Canvas: View>: View {
     private func handleKeyEvent(_ keyEvent: TaktKeyEvent) -> Bool {
         let isTextFocused = TaktKeyboardMonitorView.Coordinator.isFirstResponderTextInput(in: NSApp?.keyWindow)
         let lower = keyEvent.key.lowercased()
+
+        if isShortcutsHelpVisible || isCommandMenuVisible {
+            lastEKeyTimestamp = nil
+            guard let action = TaktKeyboardRouter.resolve(
+                event: keyEvent,
+                isTextInputFocused: isTextFocused,
+                isInspectorVisible: state.isInspectorVisible,
+                hasSelectedEvent: state.selectedEventID != nil
+            ) else {
+                return false
+            }
+            switch action {
+            case .escape:
+                if isShortcutsHelpVisible {
+                    isShortcutsHelpVisible = false
+                } else {
+                    dismissCommandMenu()
+                }
+                return true
+            case .openCommandMenu:
+                guard keyEvent.command && lower == "k" else { return false }
+                isShortcutsHelpVisible = false
+                if isCommandMenuVisible {
+                    dismissCommandMenu()
+                } else {
+                    openCommandMenu()
+                }
+                return true
+            case .toggleShortcutsHelp:
+                if isCommandMenuVisible {
+                    dismissCommandMenu()
+                }
+                isShortcutsHelpVisible.toggle()
+                return true
+            default:
+                return false
+            }
+        }
 
         // Chord shortcut: `E` then `C` (within ~1.0s) opens Command Menu filtered to "color".
         if !isTextFocused,

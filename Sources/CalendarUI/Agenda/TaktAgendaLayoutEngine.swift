@@ -80,7 +80,12 @@ public enum TaktAgendaLayoutEngine {
                 continue
             }
 
-            let dayKey = TaktGridFormatting.formattedDate(dayStart, format: "yyyy-MM-dd", timeZone: calendar.timeZone)
+            let dayKey = TaktGridFormatting.formattedDate(
+                dayStart,
+                format: "yyyy-MM-dd",
+                timeZone: calendar.timeZone,
+                locale: Locale(identifier: "en_US_POSIX")
+            )
             let primaryLabel: String?
             let dateLabel: String
             if isToday {

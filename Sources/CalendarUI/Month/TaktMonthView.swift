@@ -12,9 +12,11 @@ public struct TaktMonthView: View {
     public let primaryTimeZone: TimeZone
     public let attendeesByEventID: [UUID: [EventAttendee]]
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var overflowPopoverDate: Date?
     @State private var hoveredEventID: String?
     @State private var hoveredDay: Date?
+    @State private var hoveredOverflowDay: Date?
     @State private var selectedOccurrenceID: String?
 
     public init(
@@ -163,10 +165,12 @@ public struct TaktMonthView: View {
                     .frame(width: colWidth, height: rowHeight)
                     .contentShape(Rectangle())
                     .onHover { hovering in
-                        if hovering {
-                            hoveredDay = day
-                        } else if hoveredDay.map({ calendar.isDate($0, inSameDayAs: day) }) == true {
-                            hoveredDay = nil
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+                            if hovering {
+                                hoveredDay = day
+                            } else if hoveredDay.map({ calendar.isDate($0, inSameDayAs: day) }) == true {
+                                hoveredDay = nil
+                            }
                         }
                     }
                     .onTapGesture(count: 2) {
@@ -310,6 +314,9 @@ public struct TaktMonthView: View {
                 Rectangle()
                     .fill(item.isOutOfOffice ? tokens.outOfOfficeBar.color : tokens.bar.color)
                     .frame(width: TaktMetrics.eventAccentBarWidth)
+            } else if !segment.clipsStart && item.isDeclined {
+                Color.clear
+                    .frame(width: TaktMetrics.eventAccentBarWidth)
             }
 
             if item.isFocusTime {
@@ -317,11 +324,13 @@ public struct TaktMonthView: View {
                     .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(tokens.textMeta.color)
                     .padding(.leading, 4)
+                    .accessibilityHidden(true)
             } else if item.isOutOfOffice {
                 Image(systemName: "nosign")
                     .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(theme.textMuted.color)
                     .padding(.leading, 4)
+                    .accessibilityHidden(true)
             }
 
             Text(item.title)
@@ -355,7 +364,9 @@ public struct TaktMonthView: View {
         .opacity(opacity)
         .contentShape(shape)
         .onHover { hovering in
-            hoveredEventID = hovering ? item.id : (hoveredEventID == item.id ? nil : hoveredEventID)
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+                hoveredEventID = hovering ? item.id : (hoveredEventID == item.id ? nil : hoveredEventID)
+            }
         }
         .onTapGesture {
             selectedOccurrenceID = item.id
@@ -417,7 +428,9 @@ public struct TaktMonthView: View {
         .opacity(opacity)
         .contentShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
         .onHover { hovering in
-            hoveredEventID = hovering ? item.id : (hoveredEventID == item.id ? nil : hoveredEventID)
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+                hoveredEventID = hovering ? item.id : (hoveredEventID == item.id ? nil : hoveredEventID)
+            }
         }
         .onTapGesture {
             selectedOccurrenceID = item.id
@@ -434,6 +447,7 @@ public struct TaktMonthView: View {
         allEvents: [TaktGridEventItem],
         now: Date
     ) -> some View {
+        let isHovered = hoveredOverflowDay.map { calendar.isDate($0, inSameDayAs: day) } ?? false
         let isPresented = Binding<Bool>(
             get: { overflowPopoverDate.map { calendar.isDate($0, inSameDayAs: day) } ?? false },
             set: { presented in
@@ -448,13 +462,23 @@ public struct TaktMonthView: View {
                 .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
                 .foregroundStyle(theme.textSecondary.color)
                 .padding(.horizontal, 5)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(Color.clear)
+                        .fill(isHovered ? theme.bgHover.color : Color.clear)
                 )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+                if hovering {
+                    hoveredOverflowDay = day
+                } else if hoveredOverflowDay.map({ calendar.isDate($0, inSameDayAs: day) }) == true {
+                    hoveredOverflowDay = nil
+                }
+            }
+        }
         .popover(isPresented: isPresented, arrowEdge: .bottom) {
             dayOverflowPopover(day: day, events: allEvents, now: now)
         }
@@ -553,64 +577,112 @@ public struct TaktMonthView: View {
     private func eventContextMenu(for item: TaktGridEventItem) -> some View {
         if let meetingURL = item.meetingURL {
             if item.status != .cancelled {
-                Button("Join Meeting") {
+                Button {
                     actionDelegate?.openMeetingURL(meetingURL)
+                } label: {
+                    Label("Join Meeting", systemImage: "video.fill")
                 }
             }
-            Button("Copy Meeting Link") {
+            Button {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(meetingURL.absoluteString, forType: .string)
+            } label: {
+                Label("Copy Meeting Link", systemImage: "doc.on.doc")
             }
             Divider()
         } else if let htmlLink = item.htmlLink {
-            Button("Copy Event Link") {
+            Button {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(htmlLink.absoluteString, forType: .string)
+            } label: {
+                Label("Copy Event Link", systemImage: "link")
             }
             Divider()
         }
 
         if item.isSelfAttendee && !item.isReadOnly && item.status != .cancelled {
-            Menu("RSVP") {
-                Button("Yes") { actionDelegate?.updateEventRSVP(eventID: item.masterEventID, status: .accepted) }
-                Button("Maybe") { actionDelegate?.updateEventRSVP(eventID: item.masterEventID, status: .tentative) }
-                Button("No") { actionDelegate?.updateEventRSVP(eventID: item.masterEventID, status: .declined) }
+            Menu {
+                rsvpMenuItem("Yes", status: .accepted, item: item)
+                rsvpMenuItem("Maybe", status: .tentative, item: item)
+                rsvpMenuItem("No", status: .declined, item: item)
+            } label: {
+                Label("RSVP", systemImage: "envelope")
             }
         }
 
-        Button("Duplicate") {
+        Button {
             actionDelegate?.duplicateEvent(eventID: item.masterEventID, startDate: nil, endDate: nil)
+        } label: {
+            Label("Duplicate", systemImage: "plus.square.on.square")
         }
 
         let targets = state.calendars.filter { !$0.isReadOnly && !$0.accessRole.isReadOnly && $0.id != item.calendarID }
         if !targets.isEmpty {
-            Menu(item.isReadOnly ? "Copy to Calendar" : "Move to Calendar") {
+            Menu {
                 ForEach(targets) { cal in
                     Button(cal.title) {
                         actionDelegate?.moveEventToCalendar(eventID: item.masterEventID, targetCalendarID: cal.id)
                     }
                 }
+            } label: {
+                Label(item.isReadOnly ? "Copy to Calendar" : "Move to Calendar", systemImage: "calendar")
             }
         }
 
         if item.isWritableGoogleEvent && !item.isReadOnly && item.status != .cancelled {
-            Menu("Color") {
-                ForEach(TaktColorSlot.allCases) { slot in
-                    Button(slot.displayName) {
-                        actionDelegate?.setEventColor(eventID: item.masterEventID, colorID: slot.googleEventColorID)
+            let trimmedColorID = item.colorID?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let isDefaultColor = trimmedColorID == nil || trimmedColorID?.isEmpty == true
+            Menu {
+                Button {
+                    actionDelegate?.setEventColor(eventID: item.masterEventID, colorID: nil)
+                } label: {
+                    if isDefaultColor {
+                        Label("Calendar default", systemImage: "checkmark")
+                    } else {
+                        Text("Calendar default")
                     }
                 }
+                Divider()
+                ForEach(TaktColorSlot.allCases) { slot in
+                    Button {
+                        actionDelegate?.setEventColor(eventID: item.masterEventID, colorID: slot.googleEventColorID)
+                    } label: {
+                        if trimmedColorID == slot.googleEventColorID {
+                            Label(slot.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(slot.displayName)
+                        }
+                    }
+                }
+            } label: {
+                Label("Color", systemImage: "paintpalette")
             }
         }
 
-        Button("Export .ics…") {
+        Button {
             actionDelegate?.exportEventICS(eventID: item.masterEventID)
+        } label: {
+            Label("Export .ics…", systemImage: "square.and.arrow.up")
         }
 
         if !item.isReadOnly {
             Divider()
-            Button(item.isSelfAttendee && !item.isOrganizer ? "Decline & Remove" : "Delete", role: .destructive) {
+            Button(role: .destructive) {
                 actionDelegate?.deleteEvent(eventID: item.masterEventID, recurrenceScope: .this, sendUpdates: .none)
+            } label: {
+                Label(item.isSelfAttendee && !item.isOrganizer ? "Decline & Remove" : "Delete", systemImage: "trash")
+            }
+        }
+    }
+
+    private func rsvpMenuItem(_ title: String, status: AttendeeResponseStatus, item: TaktGridEventItem) -> some View {
+        Button {
+            actionDelegate?.updateEventRSVP(eventID: item.masterEventID, status: status)
+        } label: {
+            if item.responseStatus == status {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
             }
         }
     }

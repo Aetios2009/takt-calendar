@@ -27,6 +27,24 @@ struct AccountsSettingsTab: View {
         return state.calendars.filter { localAccountIDs.contains($0.accountID) }
     }
 
+    private var exportableCalendars: [CalendarSource] {
+        localCalendars.isEmpty ? state.calendars : localCalendars
+    }
+
+    private var isOffline: Bool {
+        !state.isOnline || state.syncStatus == .offline
+    }
+
+    // `TaktSettingsView` does not expose a separate boolean for BYO config yet;
+    // keep the Clear button scoped to an explicit custom client status label.
+    private var isCustomOAuthClientConfigured: Bool {
+        guard let label = oauthClientSourceLabel?
+            .trimmingCharacters(in: .whitespacesAndNewlines) else {
+            return false
+        }
+        return label.localizedCaseInsensitiveCompare("Status: Custom OAuth client configured") == .orderedSame
+    }
+
     private var hasCustomOAuthClient: Bool {
         googleAccounts.contains { account in
             guard let id = account.oauthClientID else { return false }
@@ -44,6 +62,8 @@ struct AccountsSettingsTab: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
         }
+        .scrollContentBackground(.hidden)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(theme.bgCanvas.color)
         .alert(
             "Sign out of Google account?",
@@ -84,6 +104,29 @@ struct AccountsSettingsTab: View {
 
     private var googleAccountsSection: some View {
         SettingsSectionCard(title: "Google Accounts") {
+            if isOffline {
+                HStack(spacing: 6) {
+                    Image(systemName: "wifi.slash")
+                        .font(.system(size: 10.5))
+                    Text(
+                        state.pendingMutationCount > 0
+                            ? "Offline · \(state.pendingMutationCount) pending change(s)"
+                            : "Offline — changes will sync when reconnected"
+                    )
+                    .font(.system(size: 11))
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(theme.textMuted.color)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(theme.bgCanvas.color)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(theme.borderSubtle.color, lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+
             if googleAccounts.isEmpty {
                 Text("No Google accounts connected.")
                     .font(.system(size: 12.5))
@@ -231,9 +274,23 @@ struct AccountsSettingsTab: View {
                 }
                 .foregroundStyle(theme.rsvpTentative.color)
             } else if summary.isSyncing {
-                Text("Syncing…")
-                    .font(.system(size: 11))
-                    .foregroundStyle(theme.textMuted.color)
+                HStack(spacing: 5) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.65)
+                        .frame(width: 11, height: 11)
+                    Text("Syncing…")
+                        .font(.system(size: 11))
+                }
+                .foregroundStyle(theme.textMuted.color)
+            } else if isOffline {
+                HStack(spacing: 4) {
+                    Image(systemName: "wifi.slash")
+                        .font(.system(size: 9.5))
+                    Text("Offline")
+                        .font(.system(size: 11))
+                }
+                .foregroundStyle(theme.textMuted.color)
             } else if let error = summary.lastErrorSummary, !error.isEmpty {
                 Text(error)
                     .font(.system(size: 11))
@@ -266,18 +323,18 @@ struct AccountsSettingsTab: View {
                 .font(.system(size: 12, weight: .medium))
                 .controlSize(.small)
 
-                if localCalendars.count <= 1 {
+                if exportableCalendars.count <= 1 {
                     Button("Export .ics…") {
-                        if let first = localCalendars.first ?? state.calendars.first {
-                            actionDelegate?.exportCalendarICS(calendarID: first.id)
+                        if let only = exportableCalendars.first {
+                            actionDelegate?.exportCalendarICS(calendarID: only.id)
                         }
                     }
                     .font(.system(size: 12, weight: .medium))
                     .controlSize(.small)
-                    .disabled(localCalendars.isEmpty && state.calendars.isEmpty)
+                    .disabled(exportableCalendars.isEmpty)
                 } else {
                     Menu("Export .ics…") {
-                        ForEach(localCalendars) { calendar in
+                        ForEach(exportableCalendars) { calendar in
                             Button(calendar.title) {
                                 actionDelegate?.exportCalendarICS(calendarID: calendar.id)
                             }
@@ -351,7 +408,7 @@ struct AccountsSettingsTab: View {
                         Spacer()
 
                         if let onResetBYOClient,
-                           oauthClientSourceLabel?.contains("Custom") == true {
+                           isCustomOAuthClientConfigured {
                             Button("Clear") {
                                 onResetBYOClient()
                             }

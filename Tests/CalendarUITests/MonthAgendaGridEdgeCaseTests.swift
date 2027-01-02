@@ -229,13 +229,31 @@ final class MonthAgendaGridEdgeCaseTests: XCTestCase {
         XCTAssertTrue(placedClose.allSatisfy { $0.totalColumns == 2 })
         XCTAssertFalse(placedClose[0].frame.intersects(placedClose[1].frame))
 
-        // 15-min delta -> meets minimumStaggerMinutes and uses Notion-style stagger.
-        let stagger15 = [
+        // 15-min delta at 52 pt/hr (13 pt vertical offset < 22 pt clearance) splits 50/50 for readability.
+        let tight15 = [
+            TaktGridEventItem(id: "t1", title: "First", startDate: date(2026, 12, 31, 9, 0), endDate: date(2026, 12, 31, 10, 0)),
+            TaktGridEventItem(id: "t2", title: "Second", startDate: date(2026, 12, 31, 9, 15), endDate: date(2026, 12, 31, 10, 15))
+        ]
+        let placedTight15 = TaktGridLayoutEngine.layoutDayEvents(
+            tight15,
+            dayStart: dayStart,
+            dayEnd: dayEnd,
+            dayIndex: 0,
+            dayOriginX: 0,
+            dayWidth: 204,
+            hourHeight: 52
+        )
+        XCTAssertEqual(placedTight15.count, 2)
+        XCTAssertTrue(placedTight15.allSatisfy { !$0.isStaggeredOverlay })
+        XCTAssertTrue(placedTight15.allSatisfy { $0.totalColumns == 2 })
+
+        // 30-min delta at 52 pt/hr (26 pt >= 22 pt clearance) uses Notion-style stagger.
+        let stagger30 = [
             TaktGridEventItem(id: "s1", title: "First", startDate: date(2026, 12, 31, 9, 0), endDate: date(2026, 12, 31, 10, 0)),
-            TaktGridEventItem(id: "s2", title: "Second", startDate: date(2026, 12, 31, 9, 15), endDate: date(2026, 12, 31, 10, 15))
+            TaktGridEventItem(id: "s2", title: "Second", startDate: date(2026, 12, 31, 9, 30), endDate: date(2026, 12, 31, 10, 30))
         ]
         let placedStagger = TaktGridLayoutEngine.layoutDayEvents(
-            stagger15,
+            stagger30,
             dayStart: dayStart,
             dayEnd: dayEnd,
             dayIndex: 0,

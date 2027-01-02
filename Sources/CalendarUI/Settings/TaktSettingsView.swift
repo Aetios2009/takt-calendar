@@ -160,10 +160,48 @@ public struct TaktSettingsView: View {
                 }
                 .tag(SettingsTab.shortcuts)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .frame(width: TaktMetrics.settingsWidth, height: TaktMetrics.settingsHeight)
         .background(currentTheme.bgCanvas.color)
+        .background(SettingsWindowAppearanceConfigurator(theme: currentTheme))
         .taktTheme(currentTheme)
         .preferredColorScheme(currentTheme.colorScheme)
+    }
+}
+
+private struct SettingsWindowAppearanceConfigurator: NSViewRepresentable {
+    let theme: TaktTheme
+
+    func makeNSView(context: Context) -> WindowObserverView {
+        let view = WindowObserverView()
+        view.theme = theme
+        return view
+    }
+
+    func updateNSView(_ nsView: WindowObserverView, context: Context) {
+        nsView.theme = theme
+        nsView.applyAppearance()
+    }
+
+    final class WindowObserverView: NSView {
+        var theme: TaktTheme = .taktDark
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            applyAppearance()
+        }
+
+        func applyAppearance() {
+            guard let window else { return }
+            let targetAppearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+            if window.appearance != targetAppearance {
+                window.appearance = targetAppearance
+            }
+            let targetColor = theme.bgCanvas.nsColor
+            if window.backgroundColor != targetColor {
+                window.backgroundColor = targetColor
+            }
+        }
     }
 }
 

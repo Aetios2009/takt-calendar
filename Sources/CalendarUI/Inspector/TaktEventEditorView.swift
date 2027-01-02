@@ -341,6 +341,7 @@ public struct TaktEventEditorView: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 36)
+        .background(theme.bgSidebar.color)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(theme.borderSubtle.color)
@@ -433,7 +434,7 @@ public struct TaktEventEditorView: View {
         let calColor = activeCalendar.map { state.color(for: $0).color } ?? theme.eventPalette.blue.color
         let selectedID = draft.wrappedValue.colorID?.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        return HStack(spacing: 6) {
+        return HStack(spacing: 4) {
             colorSwatchDot(
                 color: calColor,
                 isSelected: selectedID == nil || selectedID?.isEmpty == true,
@@ -483,6 +484,8 @@ public struct TaktEventEditorView: View {
         }
         .buttonStyle(.plain)
         .help(helpText)
+        .accessibilityLabel(helpText)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     // MARK: - 1. Title
@@ -596,6 +599,8 @@ public struct TaktEventEditorView: View {
                     .datePickerStyle(.graphical)
                     .padding(10)
                     .background(theme.bgSidebar.color)
+                    .taktTheme(theme)
+                    .preferredColorScheme(theme.colorScheme)
                 }
 
                 Spacer(minLength: 0)
@@ -614,7 +619,8 @@ public struct TaktEventEditorView: View {
                         minutesFromMidnight: startMinutesBinding,
                         uses24Hour: state.effectiveUses24HourTime,
                         isEndTime: false,
-                        isDisabled: isReadOnly
+                        isDisabled: isReadOnly,
+                        timeZone: tz
                     )
                     Text("→")
                         .font(.system(size: 11))
@@ -624,7 +630,8 @@ public struct TaktEventEditorView: View {
                         uses24Hour: state.effectiveUses24HourTime,
                         isEndTime: true,
                         referenceStartMinutes: startMinutes,
-                        isDisabled: isReadOnly
+                        isDisabled: isReadOnly,
+                        timeZone: tz
                     )
                 }
 
@@ -746,6 +753,8 @@ public struct TaktEventEditorView: View {
                                 isShowingCustomRRULE = false
                             }
                         )
+                        .taktTheme(theme)
+                        .preferredColorScheme(theme.colorScheme)
                     }
                 }
                 Spacer(minLength: 0)
@@ -769,25 +778,33 @@ public struct TaktEventEditorView: View {
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
-                    ForEach(identifiers.prefix(60), id: \.self) { tzID in
-                        Button {
-                            draft.wrappedValue.timeZoneID = tzID
-                            isShowingTimeZonePicker = false
-                        } label: {
-                            HStack {
-                                Text(tzID)
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(
-                                        tzID == draft.wrappedValue.timeZoneID
-                                            ? theme.accent.color
-                                            : theme.textPrimary.color
-                                    )
-                                Spacer()
+                    if identifiers.isEmpty {
+                        Text("No matching time zones")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.textMuted.color)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.vertical, 20)
+                    } else {
+                        ForEach(identifiers, id: \.self) { tzID in
+                            Button {
+                                draft.wrappedValue.timeZoneID = tzID
+                                isShowingTimeZonePicker = false
+                            } label: {
+                                HStack {
+                                    Text(tzID)
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(
+                                            tzID == draft.wrappedValue.timeZoneID
+                                                ? theme.accent.color
+                                                : theme.textPrimary.color
+                                        )
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 6)
+                                .frame(height: 22)
                             }
-                            .padding(.horizontal, 6)
-                            .frame(height: 22)
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -795,6 +812,8 @@ public struct TaktEventEditorView: View {
         .padding(8)
         .frame(width: 240, height: 240)
         .background(theme.bgSidebar.color)
+        .taktTheme(theme)
+        .preferredColorScheme(theme.colorScheme)
     }
 
     // MARK: - 3. Conferencing / Video Link
@@ -1047,6 +1066,7 @@ public struct TaktEventEditorView: View {
                             .foregroundStyle(theme.textMuted.color)
                             .padding(.top, 2)
                             .padding(.leading, 4)
+                            .allowsHitTesting(false)
                     }
                     TextEditor(text: draft.notes)
                         .font(TaktTypography.inspectorFieldFont)
@@ -1306,6 +1326,7 @@ public struct TaktEventEditorView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
+        .background(theme.bgSidebar.color)
         .overlay(alignment: .top) {
             Rectangle()
                 .fill(theme.borderSubtle.color)
@@ -1619,7 +1640,14 @@ public struct TaktEventEditorView: View {
 
     private func addGuest(to draft: Binding<EventDraft>) {
         let trimmed = newGuestEmail.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.contains("@"), trimmed.contains(".") else { return }
+        guard !trimmed.isEmpty else { return }
+        guard trimmed.contains("@"), trimmed.contains(".") else {
+            validationMessage = "Enter a valid email address"
+            return
+        }
+        if validationMessage == "Enter a valid email address" {
+            validationMessage = nil
+        }
         let eventID = draft.wrappedValue.existingEventID ?? draft.wrappedValue.id
         if !draft.wrappedValue.attendees.contains(where: { $0.email.lowercased() == trimmed.lowercased() }) {
             draft.wrappedValue.attendees.append(EventAttendee(eventID: eventID, email: trimmed))
@@ -1767,6 +1795,12 @@ private struct CustomRRULEBuilderView: View {
         )
     }
 
+    private var accentForeground: Color {
+        theme.accent.contrastRatio(with: .white) >= 3.2
+            ? TaktColor.white.color
+            : theme.todayText.color
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Custom repeat")
@@ -1807,9 +1841,9 @@ private struct CustomRRULEBuilderView: View {
                         } label: {
                             Text(String(day.rawValue.prefix(1)))
                                 .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(isSelected ? theme.todayText.color : theme.textSecondary.color)
+                                .foregroundStyle(isSelected ? accentForeground : theme.textSecondary.color)
                                 .frame(width: 28, height: 24)
-                                .background(isSelected ? theme.todayPill.color : theme.bgElevated.color)
+                                .background(isSelected ? theme.accent.color : theme.bgElevated.color)
                                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                         }
                         .buttonStyle(.plain)
@@ -1846,16 +1880,18 @@ private struct CustomRRULEBuilderView: View {
                     .foregroundStyle(theme.textSecondary.color)
                     .padding(.horizontal, 10)
                     .frame(height: 24)
+                    .keyboardShortcut(.cancelAction)
                 Button("Apply") {
                     onApply(builtRule.rruleString)
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(theme.todayText.color)
+                .foregroundStyle(accentForeground)
                 .padding(.horizontal, 12)
                 .frame(height: 24)
-                .background(theme.todayPill.color)
+                .background(theme.accent.color)
                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .keyboardShortcut(.defaultAction)
             }
         }
         .padding(12)

@@ -246,6 +246,7 @@ public struct TimeComboBox: View {
     public let referenceStartMinutes: Int?
     public let baseStartDate: Date?
     public let isDisabled: Bool
+    public let timeZone: TimeZone?
 
     @State private var textValue = ""
     @State private var isShowingDropdown = false
@@ -258,7 +259,8 @@ public struct TimeComboBox: View {
         isEndTime: Bool = false,
         referenceStartMinutes: Int? = nil,
         isDisabled: Bool = false,
-        baseStartDate: Date? = nil
+        baseStartDate: Date? = nil,
+        timeZone: TimeZone? = nil
     ) {
         self._minutesFromMidnight = minutesFromMidnight
         self.uses24Hour = uses24Hour
@@ -266,6 +268,7 @@ public struct TimeComboBox: View {
         self.referenceStartMinutes = referenceStartMinutes
         self.baseStartDate = baseStartDate
         self.isDisabled = isDisabled
+        self.timeZone = timeZone
     }
 
     public var body: some View {
@@ -297,6 +300,8 @@ public struct TimeComboBox: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Choose time")
+                .help("Choose time")
                 .popover(isPresented: $isShowingDropdown, arrowEdge: .bottom) {
                     slotPickerList
                 }
@@ -328,49 +333,62 @@ public struct TimeComboBox: View {
     }
 
     private var slotPickerList: some View {
-        let slots = TaktTimeParser.quarterHourSlots()
+        let allSlots = TaktTimeParser.quarterHourSlots()
+        let slots: [Int] = if isEndTime, let ref = referenceStartMinutes {
+            allSlots.filter { $0 > ref }
+        } else {
+            allSlots
+        }
         return ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 1) {
-                    ForEach(slots, id: \.self) { slot in
-                        if isEndTime, let ref = referenceStartMinutes, slot <= ref {
-                            EmptyView()
-                        } else {
-                            let isSelected = abs(slot - minutesFromMidnight) < 15
-                            Button {
-                                minutesFromMidnight = slot
-                                syncDisplayText()
-                                isShowingDropdown = false
-                            } label: {
-                                HStack(spacing: 8) {
-                                    Text(TaktTimeParser.format(minutesFromMidnight: slot, uses24Hour: uses24Hour))
-                                        .font(.system(size: 12, weight: isSelected ? .semibold : .regular).monospacedDigit())
-                                        .foregroundStyle(isSelected ? theme.accent.color : theme.textPrimary.color)
-                                    if isEndTime, let ref = referenceStartMinutes {
-                                        Text(TaktTimeParser.formatDuration(minutes: slot - ref))
-                                            .font(.system(size: 10.5).monospacedDigit())
-                                            .foregroundStyle(theme.textMuted.color)
+            Group {
+                if slots.isEmpty {
+                    Text("No later times today")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.textMuted.color)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(10)
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 1) {
+                            ForEach(slots, id: \.self) { slot in
+                                let isSelected = abs(slot - minutesFromMidnight) < 15
+                                Button {
+                                    minutesFromMidnight = slot
+                                    syncDisplayText()
+                                    isShowingDropdown = false
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Text(TaktTimeParser.format(minutesFromMidnight: slot, uses24Hour: uses24Hour))
+                                            .font(.system(size: 12, weight: isSelected ? .semibold : .regular).monospacedDigit())
+                                            .foregroundStyle(isSelected ? theme.accent.color : theme.textPrimary.color)
+                                        if isEndTime, let ref = referenceStartMinutes {
+                                            Text(TaktTimeParser.formatDuration(minutes: slot - ref))
+                                                .font(.system(size: 10.5).monospacedDigit())
+                                                .foregroundStyle(theme.textMuted.color)
+                                        }
+                                        Spacer()
                                     }
-                                    Spacer()
+                                    .padding(.horizontal, 8)
+                                    .frame(height: 24)
+                                    .background(isSelected ? theme.bgSelection.color : .clear)
+                                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                                 }
-                                .padding(.horizontal, 8)
-                                .frame(height: 24)
-                                .background(isSelected ? theme.bgSelection.color : .clear)
-                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                .buttonStyle(.plain)
+                                .id(slot)
                             }
-                            .buttonStyle(.plain)
-                            .id(slot)
                         }
+                        .padding(6)
+                    }
+                    .onAppear {
+                        let target = (minutesFromMidnight / 15) * 15
+                        proxy.scrollTo(target, anchor: .center)
                     }
                 }
-                .padding(6)
             }
-            .frame(width: isEndTime ? 156 : 108, height: 220)
+            .frame(width: isEndTime ? 156 : 108, height: slots.isEmpty ? 64 : 220)
             .background(theme.bgSidebar.color)
-            .onAppear {
-                let target = (minutesFromMidnight / 15) * 15
-                proxy.scrollTo(target, anchor: .center)
-            }
+            .taktTheme(theme)
+            .preferredColorScheme(theme.colorScheme)
         }
     }
 
@@ -382,7 +400,9 @@ public struct TimeComboBox: View {
         if let durationMinutes = EventEditorLogic.parseDurationMinutes(textValue) {
             if let baseStartDate {
                 let resolvedDate = baseStartDate.addingTimeInterval(TimeInterval(durationMinutes * 60))
-                let comps = Calendar.current.dateComponents([.hour, .minute], from: resolvedDate)
+                var calendar = Calendar.current
+                calendar.timeZone = timeZone ?? .current
+                let comps = calendar.dateComponents([.hour, .minute], from: resolvedDate)
                 minutesFromMidnight = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
                 syncDisplayText()
                 return

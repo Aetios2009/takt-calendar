@@ -31,30 +31,34 @@ struct ShortcutsSettingsTab: View {
 
     private let eventAndAppShortcuts: [ShortcutItem] = [
         ShortcutItem(["C", "⌘N"], separator: "/", "New event"),
+        ShortcutItem(["⌘K"], "Command menu"),
         ShortcutItem(["Return"], "Edit selected"),
         ShortcutItem(["Space"], "Quick-Look popover"),
         ShortcutItem(["Delete"], "Delete selected"),
         ShortcutItem(["Esc"], "Dismiss / Cancel"),
         ShortcutItem(["⌘R"], "Sync now"),
+        ShortcutItem(["?"], "Shortcuts help"),
         ShortcutItem(["⌘,"], "Settings")
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 14) {
-                shortcutColumn(title: "Navigation", items: navigationShortcuts)
-                shortcutColumn(title: "Events & App", items: eventAndAppShortcuts)
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top, spacing: 14) {
+                    shortcutColumn(title: "Navigation", items: navigationShortcuts)
+                    shortcutColumn(title: "Events & App", items: eventAndAppShortcuts)
+                }
+
+                Text("Custom shortcut editing, inline search (Cmd+F), and Go to Date (Cmd+G) are planned for a future release.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.textMuted.color)
+                    .padding(.horizontal, 2)
             }
-
-            Text("Custom shortcut editing, inline search (Cmd+F), and Go to Date (Cmd+G) are planned for a future release.")
-                .font(.system(size: 11.5))
-                .foregroundStyle(theme.textMuted.color)
-                .padding(.horizontal, 2)
-
-            Spacer(minLength: 0)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 16)
+        .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(theme.bgCanvas.color)
     }

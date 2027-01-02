@@ -29,6 +29,8 @@ struct GeneralSettingsTab: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
         }
+        .scrollContentBackground(.hidden)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(theme.bgCanvas.color)
         .onAppear(perform: refreshLoginStatus)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -441,6 +443,7 @@ private struct ThemeSwatchCard: View {
     let onSelect: () -> Void
 
     @Environment(\.taktTheme) private var activeTheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     private var previewTheme: TaktTheme {
@@ -459,6 +462,7 @@ private struct ThemeSwatchCard: View {
                                 isSelected ? activeTheme.accentPrimary.color : (isHovered ? activeTheme.borderStrong.color : activeTheme.borderSubtle.color),
                                 lineWidth: isSelected ? 1.5 : 1
                             )
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)

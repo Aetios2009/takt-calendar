@@ -2,6 +2,13 @@ import AppKit
 import CalendarCore
 import SwiftUI
 
+private struct TodayHeaderFramePreferenceKey: PreferenceKey {
+    static let defaultValue: CGRect? = nil
+    static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) {
+        value = nextValue() ?? value
+    }
+}
+
 /// Clean chronological Agenda / List view (`VISUAL_SPEC.md` §7.3) with sticky day headers,
 /// `Today` / `Tomorrow` / formatted dates, colored vertical bar, time or `All-day` badge,
 /// `Day N of M` multi-day badges, location/video pill, declined treatment, and empty state.
@@ -11,6 +18,7 @@ public struct TaktAgendaView: View {
     public let primaryTimeZone: TimeZone
     public let attendeesByEventID: [UUID: [EventAttendee]]
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveredRowID: String?
     @State private var isScrolledAwayFromToday = false
     @State private var selectedOccurrenceID: String?
@@ -51,83 +59,109 @@ public struct TaktAgendaView: View {
         let hasTodaySection = sections.contains(where: \.isToday)
         let allEmpty = sections.allSatisfy { $0.rows.isEmpty }
 
-        ScrollViewReader { proxy in
-            ZStack(alignment: .top) {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                        // Top anchor for Jump to Today tracking.
-                        Color.clear
-                            .frame(height: 1)
-                            .id("agenda-top")
+        GeometryReader { viewportProxy in
+            let viewportHeight = viewportProxy.size.height
 
-                        if sections.isEmpty || (allEmpty && !hasTodaySection) {
-                            overallEmptyState
-                                .frame(maxWidth: .infinity)
-                                .padding(.top, 64)
-                        } else {
-                            ForEach(sections) { section in
-                                Section {
-                                    if section.rows.isEmpty {
-                                        emptyTodayRow
-                                    } else {
-                                        VStack(spacing: 2) {
-                                            ForEach(section.rows) { row in
-                                                agendaRow(row)
+            ScrollViewReader { proxy in
+                ZStack(alignment: .top) {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                            // Top anchor for Jump to Today tracking.
+                            Color.clear
+                                .frame(height: 1)
+                                .id("agenda-top")
+
+                            if sections.isEmpty || (allEmpty && !hasTodaySection) {
+                                overallEmptyState
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.top, 64)
+                            } else {
+                                ForEach(sections) { section in
+                                    Section {
+                                        if section.rows.isEmpty {
+                                            emptyTodayRow
+                                        } else {
+                                            VStack(spacing: 2) {
+                                                ForEach(section.rows) { row in
+                                                    agendaRow(row)
+                                                }
                                             }
+                                            .padding(.vertical, 6)
                                         }
-                                        .padding(.vertical, 6)
+                                    } header: {
+                                        sectionHeader(section)
+                                            .background {
+                                                if section.isToday {
+                                                    GeometryReader { geo in
+                                                        Color.clear.preference(
+                                                            key: TodayHeaderFramePreferenceKey.self,
+                                                            value: geo.frame(in: .named("agenda-scroll"))
+                                                        )
+                                                    }
+                                                }
+                                            }
                                     }
-                                } header: {
-                                    sectionHeader(section)
+                                    .id(section.isToday ? "agenda-today" : section.dayKey)
                                 }
-                                .id(section.isToday ? "agenda-today" : section.dayKey)
                             }
                         }
+                        .frame(maxWidth: TaktMetrics.agendaMaxWidth, alignment: .leading)
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 16)
+                        .frame(maxWidth: .infinity)
                     }
-                    .frame(maxWidth: TaktMetrics.agendaMaxWidth, alignment: .leading)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 16)
-                    .frame(maxWidth: .infinity)
-                }
+                    .coordinateSpace(name: "agenda-scroll")
+                    .onPreferenceChange(TodayHeaderFramePreferenceKey.self) { todayFrame in
+                        let offScreen: Bool
+                        if let todayFrame {
+                            offScreen = todayFrame.maxY <= 4 || todayFrame.minY >= viewportHeight
+                        } else {
+                            offScreen = !hasTodaySection
+                        }
+                        if isScrolledAwayFromToday != offScreen {
+                            isScrolledAwayFromToday = offScreen
+                        }
+                    }
 
-                // Minimal top strip with right-aligned Jump to Today pill when away from Today.
-                if isScrolledAwayFromToday || !hasTodaySection {
-                    HStack {
-                        Spacer()
-                        Button {
-                            state.jumpToToday(now: today, calendar: calendar)
-                            withAnimation(
-                                NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                                    ? nil
-                                    : .easeOut(duration: TaktMetrics.paneAnimationDuration)
-                            ) {
-                                proxy.scrollTo("agenda-today", anchor: .top)
+                    // Minimal top strip with right-aligned Jump to Today pill when away from Today.
+                    if isScrolledAwayFromToday || !hasTodaySection {
+                        HStack {
+                            Spacer()
+                            Button {
+                                state.jumpToToday(now: today, calendar: calendar)
+                                withAnimation(
+                                    reduceMotion
+                                        ? nil
+                                        : .easeOut(duration: TaktMetrics.paneAnimationDuration)
+                                ) {
+                                    proxy.scrollTo("agenda-today", anchor: .top)
+                                }
+                                isScrolledAwayFromToday = false
+                            } label: {
+                                Text("Jump to Today")
+                                    .font(TaktTypography.topBarControlFont)
+                                    .foregroundStyle(theme.textPrimary.color)
+                                    .padding(.horizontal, 10)
+                                    .frame(height: 24)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous)
+                                            .fill(theme.bgElevated.color)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous)
+                                            .strokeBorder(theme.borderSubtle.color, lineWidth: TaktMetrics.hairlineWidth())
+                                    )
                             }
-                            isScrolledAwayFromToday = false
-                        } label: {
-                            Text("Jump to Today")
-                                .font(TaktTypography.topBarControlFont)
-                                .foregroundStyle(theme.textPrimary.color)
-                                .padding(.horizontal, 10)
-                                .frame(height: 24)
-                                .background(
-                                    RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous)
-                                        .fill(theme.bgElevated.color)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous)
-                                        .strokeBorder(theme.borderSubtle.color, lineWidth: TaktMetrics.hairlineWidth())
-                                )
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
+                        .padding(.horizontal, 24)
+                        .padding(.top, 8)
+                        .frame(height: 32)
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.top, 8)
-                    .frame(height: 32)
                 }
-            }
-            .onChange(of: state.selectedDate) { _, newValue in
-                isScrolledAwayFromToday = !calendar.isDate(newValue, inSameDayAs: today)
+                .onChange(of: state.selectedDate) { _, newValue in
+                    isScrolledAwayFromToday = !calendar.isDate(newValue, inSameDayAs: today)
+                }
             }
         }
         .background(theme.bgCanvas.color)
@@ -222,10 +256,12 @@ public struct TaktAgendaView: View {
                         Image(systemName: "headphones")
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(theme.textMuted.color)
+                            .accessibilityHidden(true)
                     } else if item.isOutOfOffice {
                         Image(systemName: "nosign")
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(theme.textMuted.color)
+                            .accessibilityHidden(true)
                     }
 
                     Text(item.title)
@@ -251,6 +287,7 @@ public struct TaktAgendaView: View {
                         Image(systemName: "lock.fill")
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(theme.textMuted.color)
+                            .accessibilityHidden(true)
                     }
 
                     Spacer(minLength: 0)
@@ -265,6 +302,7 @@ public struct TaktAgendaView: View {
                                 HStack(spacing: 3) {
                                     Image(systemName: "video.fill")
                                         .font(.system(size: 9.5, weight: .medium))
+                                        .accessibilityHidden(true)
                                     Text(videoProviderLabel(for: meetingURL))
                                         .font(.system(size: 11.5, weight: .medium))
                                 }
@@ -319,7 +357,9 @@ public struct TaktAgendaView: View {
         .opacity(opacity)
         .contentShape(RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous))
         .onHover { hovering in
-            hoveredRowID = hovering ? row.id : (hoveredRowID == row.id ? nil : hoveredRowID)
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+                hoveredRowID = hovering ? row.id : (hoveredRowID == row.id ? nil : hoveredRowID)
+            }
         }
         .onTapGesture {
             selectedOccurrenceID = item.id
@@ -345,6 +385,7 @@ public struct TaktAgendaView: View {
             Image(systemName: "calendar")
                 .font(.system(size: 28, weight: .regular))
                 .foregroundStyle(theme.textMuted.color)
+                .accessibilityHidden(true)
             Text("No upcoming events")
                 .font(TaktTypography.agendaDayHeaderFont)
                 .foregroundStyle(theme.textSecondary.color)
@@ -375,64 +416,112 @@ public struct TaktAgendaView: View {
     private func eventContextMenu(for item: TaktGridEventItem) -> some View {
         if let meetingURL = item.meetingURL {
             if item.status != .cancelled {
-                Button("Join Meeting") {
+                Button {
                     actionDelegate?.openMeetingURL(meetingURL)
+                } label: {
+                    Label("Join Meeting", systemImage: "video.fill")
                 }
             }
-            Button("Copy Meeting Link") {
+            Button {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(meetingURL.absoluteString, forType: .string)
+            } label: {
+                Label("Copy Meeting Link", systemImage: "doc.on.doc")
             }
             Divider()
         } else if let htmlLink = item.htmlLink {
-            Button("Copy Event Link") {
+            Button {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(htmlLink.absoluteString, forType: .string)
+            } label: {
+                Label("Copy Event Link", systemImage: "link")
             }
             Divider()
         }
 
         if item.isSelfAttendee && !item.isReadOnly && item.status != .cancelled {
-            Menu("RSVP") {
-                Button("Yes") { actionDelegate?.updateEventRSVP(eventID: item.masterEventID, status: .accepted) }
-                Button("Maybe") { actionDelegate?.updateEventRSVP(eventID: item.masterEventID, status: .tentative) }
-                Button("No") { actionDelegate?.updateEventRSVP(eventID: item.masterEventID, status: .declined) }
+            Menu {
+                rsvpMenuItem("Yes", status: .accepted, item: item)
+                rsvpMenuItem("Maybe", status: .tentative, item: item)
+                rsvpMenuItem("No", status: .declined, item: item)
+            } label: {
+                Label("RSVP", systemImage: "envelope")
             }
         }
 
-        Button("Duplicate") {
+        Button {
             actionDelegate?.duplicateEvent(eventID: item.masterEventID, startDate: nil, endDate: nil)
+        } label: {
+            Label("Duplicate", systemImage: "plus.square.on.square")
         }
 
         let targets = state.calendars.filter { !$0.isReadOnly && !$0.accessRole.isReadOnly && $0.id != item.calendarID }
         if !targets.isEmpty {
-            Menu(item.isReadOnly ? "Copy to Calendar" : "Move to Calendar") {
+            Menu {
                 ForEach(targets) { cal in
                     Button(cal.title) {
                         actionDelegate?.moveEventToCalendar(eventID: item.masterEventID, targetCalendarID: cal.id)
                     }
                 }
+            } label: {
+                Label(item.isReadOnly ? "Copy to Calendar" : "Move to Calendar", systemImage: "calendar")
             }
         }
 
         if item.isWritableGoogleEvent && !item.isReadOnly && item.status != .cancelled {
-            Menu("Color") {
-                ForEach(TaktColorSlot.allCases) { slot in
-                    Button(slot.displayName) {
-                        actionDelegate?.setEventColor(eventID: item.masterEventID, colorID: slot.googleEventColorID)
+            let trimmedColorID = item.colorID?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let isDefaultColor = trimmedColorID == nil || trimmedColorID?.isEmpty == true
+            Menu {
+                Button {
+                    actionDelegate?.setEventColor(eventID: item.masterEventID, colorID: nil)
+                } label: {
+                    if isDefaultColor {
+                        Label("Calendar default", systemImage: "checkmark")
+                    } else {
+                        Text("Calendar default")
                     }
                 }
+                Divider()
+                ForEach(TaktColorSlot.allCases) { slot in
+                    Button {
+                        actionDelegate?.setEventColor(eventID: item.masterEventID, colorID: slot.googleEventColorID)
+                    } label: {
+                        if trimmedColorID == slot.googleEventColorID {
+                            Label(slot.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(slot.displayName)
+                        }
+                    }
+                }
+            } label: {
+                Label("Color", systemImage: "paintpalette")
             }
         }
 
-        Button("Export .ics…") {
+        Button {
             actionDelegate?.exportEventICS(eventID: item.masterEventID)
+        } label: {
+            Label("Export .ics…", systemImage: "square.and.arrow.up")
         }
 
         if !item.isReadOnly {
             Divider()
-            Button(item.isSelfAttendee && !item.isOrganizer ? "Decline & Remove" : "Delete", role: .destructive) {
+            Button(role: .destructive) {
                 actionDelegate?.deleteEvent(eventID: item.masterEventID, recurrenceScope: .this, sendUpdates: .none)
+            } label: {
+                Label(item.isSelfAttendee && !item.isOrganizer ? "Decline & Remove" : "Delete", systemImage: "trash")
+            }
+        }
+    }
+
+    private func rsvpMenuItem(_ title: String, status: AttendeeResponseStatus, item: TaktGridEventItem) -> some View {
+        Button {
+            actionDelegate?.updateEventRSVP(eventID: item.masterEventID, status: status)
+        } label: {
+            if item.responseStatus == status {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
             }
         }
     }
