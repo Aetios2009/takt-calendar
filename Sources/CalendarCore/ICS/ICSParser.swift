@@ -625,7 +625,8 @@ public enum ICSParser {
                 let withDays = duration.days != 0
                     ? TimezoneMath.addingDays(duration.days, to: startDate, in: timeZoneID)
                     : startDate
-                endDate = withDays.addingTimeInterval(TimeInterval(duration.seconds))
+                let candidateEnd = withDays.addingTimeInterval(TimeInterval(duration.seconds))
+                endDate = candidateEnd.timeIntervalSince1970.isFinite && candidateEnd >= startDate ? candidateEnd : startDate
             }
         } else {
             endDate = isAllDay ? TimezoneMath.addingDays(1, to: startDate, in: timeZoneID) : startDate
@@ -683,7 +684,13 @@ public enum ICSParser {
                 continue
             }
             // Standard reminder triggers are negative (before start) or zero
-            let minutesBefore = max(0, Int((-Double(totalSeconds) / 60.0).rounded()))
+            let rawMinutes = (-Double(totalSeconds) / 60.0).rounded()
+            let minutesBefore: Int
+            if rawMinutes.isFinite {
+                minutesBefore = max(0, Int(min(Double(Int.max / 2), max(0, rawMinutes))))
+            } else {
+                minutesBefore = 0
+            }
             let method = (alarm.action == "EMAIL") ? "email" : "popup"
             reminders.append(ICSReminder(method: method, minutes: minutesBefore))
         }
@@ -711,7 +718,12 @@ public enum ICSParser {
         // Use explicit URL if present, otherwise extract meeting URL from location/notes
         let meetingURL = rawURL ?? MeetingLinkExtractor.extractURL(location: location, notes: descriptionText)
 
-        let title = (summary?.isEmpty == false) ? summary! : "(No title)"
+        let title: String
+        if let summary, !summary.isEmpty {
+            title = summary
+        } else {
+            title = "(No title)"
+        }
 
         let event = Event(
             id: eventID,

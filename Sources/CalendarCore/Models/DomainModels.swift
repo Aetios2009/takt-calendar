@@ -283,7 +283,15 @@ public struct RecentAttendee: Identifiable, Hashable, Codable, Sendable {
 
 public struct EventOccurrence: Identifiable, Hashable, Sendable {
     public var id: String {
-        "\(masterEvent.id.uuidString)-\(Int64(occurrenceStart.timeIntervalSince1970))"
+        let epoch = occurrenceStart.timeIntervalSince1970
+        let safeSeconds: Int64
+        if epoch.isFinite {
+            let clamped = max(Double(Int64.min / 2), min(Double(Int64.max / 2), epoch))
+            safeSeconds = Int64(clamped)
+        } else {
+            safeSeconds = 0
+        }
+        return "\(masterEvent.id.uuidString)-\(safeSeconds)"
     }
 
     public let masterEvent: Event

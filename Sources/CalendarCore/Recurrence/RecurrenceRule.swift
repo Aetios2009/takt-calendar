@@ -113,8 +113,12 @@ public struct RecurrenceRule: Hashable, Codable, Sendable {
     ) {
         self.frequency = frequency
         self.interval = max(1, interval)
-        self.count = count
-        self.until = until
+        self.count = count.map { max(0, $0) }
+        if let until, until.timeIntervalSince1970.isFinite {
+            self.until = until
+        } else {
+            self.until = nil
+        }
         self.untilIsDateOnly = untilIsDateOnly
         self.byDay = byDay
         self.byMonthDay = byMonthDay
@@ -335,8 +339,9 @@ public struct RecurrenceRule: Hashable, Codable, Sendable {
     }
 
     private static func formatUntilDate(_ date: Date) -> String {
+        let safeDate = date.timeIntervalSince1970.isFinite ? date : Date(timeIntervalSince1970: 0)
         let cal = TimezoneMath.calendar(for: "UTC")
-        let c = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        let c = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: safeDate)
         return String(
             format: "%04d%02d%02dT%02d%02d%02dZ",
             c.year ?? 1970, c.month ?? 1, c.day ?? 1,
@@ -345,8 +350,9 @@ public struct RecurrenceRule: Hashable, Codable, Sendable {
     }
 
     private static func formatUntilDateOnly(_ date: Date, timeZoneID: String) -> String {
+        let safeDate = date.timeIntervalSince1970.isFinite ? date : Date(timeIntervalSince1970: 0)
         let cal = TimezoneMath.calendar(for: timeZoneID)
-        let c = cal.dateComponents([.year, .month, .day], from: date)
+        let c = cal.dateComponents([.year, .month, .day], from: safeDate)
         return String(format: "%04d%02d%02d", c.year ?? 1970, c.month ?? 1, c.day ?? 1)
     }
 }

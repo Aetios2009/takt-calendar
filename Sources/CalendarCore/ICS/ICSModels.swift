@@ -55,7 +55,7 @@ public enum EventRemindersCodec {
     public static func decode(from json: String?) -> [ICSReminder] {
         guard let json, let data = json.data(using: .utf8) else { return [] }
         if let array = try? JSONDecoder().decode([ICSReminder].self, from: data) {
-            return array
+            return array.map { ICSReminder(method: $0.method, minutes: $0.minutes) }
         }
         if let wrapped = try? JSONDecoder().decode(GoogleLikeEnvelope.self, from: data),
            let overrides = wrapped.overrides {

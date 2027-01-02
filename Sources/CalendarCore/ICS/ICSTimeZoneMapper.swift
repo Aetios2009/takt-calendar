@@ -212,8 +212,9 @@ enum ICSTimeZoneMapper {
 
     /// Formats a UTC offset in seconds as RFC 5545 `+HHMM` / `-HHMM`.
     static func formatUTCOffset(_ seconds: Int) -> String {
-        let sign = seconds < 0 ? "-" : "+"
-        let total = abs(seconds) / 60
+        let clamped = max(-86_399, min(86_399, seconds))
+        let sign = clamped < 0 ? "-" : "+"
+        let total = (clamped < 0 ? -clamped : clamped) / 60
         let hours = total / 60
         let minutes = total % 60
         return String(format: "%@%02d%02d", sign, hours, minutes)

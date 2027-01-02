@@ -99,7 +99,12 @@ public enum ICSExporter {
         dtStamp: String
     ) -> [String] {
         var lines: [String] = ["BEGIN:VEVENT"]
-        let uid = (event.iCalUID?.isEmpty == false) ? event.iCalUID! : "\(event.id.uuidString)@takt.local"
+        let uid: String
+        if let existing = event.iCalUID, !existing.isEmpty {
+            uid = existing
+        } else {
+            uid = "\(event.id.uuidString)@takt.local"
+        }
         lines.append("UID:\(escapeText(uid))")
         lines.append("DTSTAMP:\(dtStamp)")
 
@@ -218,13 +223,15 @@ public enum ICSExporter {
 
     private static func vTimeZoneLines(for tzID: String, events: [Event]) -> [String] {
         guard let tz = TimeZone(identifier: tzID) else { return [] }
-        let refDate = events.first(where: { !$0.isAllDay && $0.timeZoneID == tzID })?.startDate ?? Date()
+        let rawRefDate = events.first(where: { !$0.isAllDay && $0.timeZoneID == tzID })?.startDate ?? Date()
+        let refDate = rawRefDate.timeIntervalSince1970.isFinite ? rawRefDate : Date(timeIntervalSince1970: 0)
 
         var gmtCal = Calendar(identifier: .gregorian)
         gmtCal.timeZone = .gmt
         let refYear = gmtCal.component(.year, from: refDate)
         let yearStart = gmtCal.date(from: DateComponents(year: refYear, month: 1, day: 1)) ?? refDate
-        let yearEnd = gmtCal.date(from: DateComponents(year: refYear + 1, month: 1, day: 1)) ?? refDate.addingTimeInterval(366 * 86_400)
+        let nextYear = refYear < Int.max ? refYear + 1 : refYear
+        let yearEnd = gmtCal.date(from: DateComponents(year: nextYear, month: 1, day: 1)) ?? refDate.addingTimeInterval(366 * 86_400)
 
         var standardBlock: [String]?
         var daylightBlock: [String]?
@@ -382,8 +389,9 @@ public enum ICSExporter {
     }
 
     private static func formatUTCDateTime(_ date: Date) -> String {
+        let safeDate = date.timeIntervalSince1970.isFinite ? date : Date(timeIntervalSince1970: 0)
         let cal = TimezoneMath.calendar(for: "UTC")
-        let c = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        let c = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: safeDate)
         return String(
             format: "%04d%02d%02dT%02d%02d%02dZ",
             c.year ?? 1970, c.month ?? 1, c.day ?? 1,
@@ -392,8 +400,9 @@ public enum ICSExporter {
     }
 
     private static func formatLocalDateTime(_ date: Date, timeZoneID: String) -> String {
+        let safeDate = date.timeIntervalSince1970.isFinite ? date : Date(timeIntervalSince1970: 0)
         let cal = TimezoneMath.calendar(for: timeZoneID)
-        let c = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        let c = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: safeDate)
         return String(
             format: "%04d%02d%02dT%02d%02d%02d",
             c.year ?? 1970, c.month ?? 1, c.day ?? 1,
@@ -402,9 +411,10 @@ public enum ICSExporter {
     }
 
     private static func formatDateOnly(_ date: Date, timeZoneID: String) -> String {
+        let safeDate = date.timeIntervalSince1970.isFinite ? date : Date(timeIntervalSince1970: 0)
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: timeZoneID) ?? .current
-        let c = cal.dateComponents([.year, .month, .day], from: date)
+        let c = cal.dateComponents([.year, .month, .day], from: safeDate)
         return String(format: "%04d%02d%02d", c.year ?? 1970, c.month ?? 1, c.day ?? 1)
     }
 

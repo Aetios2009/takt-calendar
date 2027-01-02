@@ -66,7 +66,15 @@ public struct DebugEventItem: Identifiable, Sendable, Equatable {
         isDetachedOverride: Bool = false
     ) {
         if let occurrenceStart {
-            self.id = "\(event.id.uuidString)@\(Int64(occurrenceStart.timeIntervalSince1970))"
+            let epoch = occurrenceStart.timeIntervalSince1970
+            let safeSeconds: Int64
+            if epoch.isFinite {
+                let clamped = max(Double(Int64.min / 2), min(Double(Int64.max / 2), epoch))
+                safeSeconds = Int64(clamped)
+            } else {
+                safeSeconds = 0
+            }
+            self.id = "\(event.id.uuidString)@\(safeSeconds)"
         } else {
             self.id = event.id.uuidString
         }
@@ -222,7 +230,8 @@ public final class EventStore: Sendable {
     }
 
     public func fetchAllEvents(limit: Int = 500) async throws -> [Event] {
-        try await databaseManager.dbWriter.read { db in
+        guard limit > 0 else { return [] }
+        return try await databaseManager.dbWriter.read { db in
             try EventRecord
                 .order(Column("start_timestamp").asc)
                 .limit(limit)
@@ -568,6 +577,7 @@ public final class EventStore: Sendable {
     // MARK: - FTS5 Search
 
     public func searchEvents(query: String, limit: Int = 50) async throws -> [Event] {
+        guard limit > 0 else { return [] }
         let ftsQuery = Self.makeFTS5Query(from: query)
         guard !ftsQuery.isEmpty else { return [] }
 
@@ -718,6 +728,20 @@ public final class EventStore: Sendable {
                 )
             }
 
+            if deleteNonDirtyBeforeCommit {
+                try db.execute(
+                    sql: """
+                        UPDATE events
+                        SET recurring_master_id = NULL
+                        WHERE calendar_id = ?
+                          AND is_dirty = 1
+                          AND recurring_master_id IS NOT NULL
+                          AND recurring_master_id NOT IN (SELECT id FROM events)
+                    """,
+                    arguments: [calendar.id.uuidString]
+                )
+            }
+
             try calendarRecord.save(db)
         }
     }
@@ -807,7 +831,9 @@ public final class EventStore: Sendable {
     }
 
     public func searchRecentAttendees(prefix: String, limit: Int = 10) async throws -> [RecentAttendee] {
-        let pattern = "%\(prefix.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())%"
+        guard limit > 0 else { return [] }
+        let sanitized = prefix.replacingOccurrences(of: "\0", with: "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let pattern = "%\(sanitized)%"
         return try await databaseManager.dbWriter.read { db in
             try RecentAttendeeRecord
                 .fetchAll(
@@ -914,6 +940,9 @@ public final class EventStore: Sendable {
     ) throws -> [EventOccurrence] {
         let startEpoch = window.start.timeIntervalSince1970
         let endEpoch = window.end.timeIntervalSince1970
+        guard startEpoch.isFinite, endEpoch.isFinite else {
+            return []
+        }
 
         if let calendarIDs, calendarIDs.isEmpty {
             return []
@@ -1020,11 +1049,16 @@ public final class EventStore: Sendable {
     }
 
     static func makeFTS5Query(from raw: String) -> String {
-        let tokens = raw
+        let cleaned = raw.unicodeScalars.filter { $0.value != 0 && ($0.value >= 0x20 || $0 == "\t" || $0 == "\n" || $0 == "\r") }
+        let tokens = String(String.UnicodeScalarView(cleaned))
             .split(whereSeparator: \.isWhitespace)
-            .map { token -> String in
-                let escaped = String(token).replacingOccurrences(of: "\"", with: "\"\"")
-                return "\"\(escaped)\"*"
+            .compactMap { token -> String? in
+                let stripped = String(token).replacingOccurrences(of: "\"", with: "")
+                guard !stripped.isEmpty,
+                      stripped.unicodeScalars.contains(where: { CharacterSet.alphanumerics.contains($0) }) else {
+                    return nil
+                }
+                return "\"\(stripped)\"*"
             }
         return tokens.joined(separator: " ")
     }

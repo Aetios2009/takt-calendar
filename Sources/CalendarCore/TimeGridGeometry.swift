@@ -49,10 +49,14 @@ public struct TimeGridGeometry: Sendable {
     public func dayDurationMinutes(forDayIndex index: Int) -> Int {
         guard days.indices.contains(index) else { return 1440 }
         let dayStart = days[index]
-        guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else {
+        guard dayStart.timeIntervalSince1970.isFinite,
+              let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart),
+              dayEnd.timeIntervalSince1970.isFinite else {
             return 1440
         }
-        return max(60, Int(round(dayEnd.timeIntervalSince(dayStart) / 60.0)))
+        let rawMinutes = dayEnd.timeIntervalSince(dayStart) / 60.0
+        guard rawMinutes.isFinite else { return 1440 }
+        return max(60, Int(min(Double(Int.max / 4), max(0, round(rawMinutes)))))
     }
 
     /// Converts a vertical canvas coordinate into a snapped minute offset from start of day.
@@ -66,6 +70,7 @@ public struct TimeGridGeometry: Sendable {
             return y == .infinity ? maxMinutes : 0
         }
         let rawMinutes = (Double(y) / Double(hourHeight)) * 60.0
+        guard rawMinutes.isFinite else { return 0 }
         if rawMinutes <= 0 { return 0 }
         if rawMinutes >= Double(maxMinutes) { return maxMinutes }
         let step = Double(snap.rawValue)
@@ -81,11 +86,13 @@ public struct TimeGridGeometry: Sendable {
 
     /// Returns the Y coordinate for `date` within `dayIndex`, or `nil` if out of bounds.
     public func yPosition(forDate date: Date, dayIndex: Int) -> CGFloat? {
-        guard days.indices.contains(dayIndex) else { return nil }
+        guard days.indices.contains(dayIndex), date.timeIntervalSince1970.isFinite else { return nil }
         let dayStart = days[dayIndex]
-        guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { return nil }
+        guard dayStart.timeIntervalSince1970.isFinite,
+              let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { return nil }
         guard date >= dayStart && date <= dayEnd else { return nil }
         let minutes = date.timeIntervalSince(dayStart) / 60.0
+        guard minutes.isFinite else { return nil }
         return CGFloat(minutes / 60.0) * hourHeight
     }
 
@@ -95,7 +102,8 @@ public struct TimeGridGeometry: Sendable {
         placedEventsByDay: [[PlacedTimedEvent]],
         edgeThreshold: CGFloat = 6.0
     ) -> TimeGridHitResult {
-        guard !days.isEmpty else { return .none }
+        guard !days.isEmpty, point.x.isFinite, point.y.isFinite else { return .none }
+        let safeThreshold = edgeThreshold.isFinite ? max(0, edgeThreshold) : 0
         let col = dayIndex(forX: point.x)
         guard placedEventsByDay.indices.contains(col) else { return .none }
 
@@ -103,10 +111,10 @@ public struct TimeGridGeometry: Sendable {
         for placed in dayEvents.reversed() where placed.frame.contains(point) {
             let canResize = !placed.event.isReadOnly && placed.frame.height >= 16
             if canResize {
-                if point.y - placed.frame.minY <= edgeThreshold {
+                if point.y - placed.frame.minY <= safeThreshold {
                     return .event(placed, zone: .topEdge)
                 }
-                if placed.frame.maxY - point.y <= edgeThreshold {
+                if placed.frame.maxY - point.y <= safeThreshold {
                     return .event(placed, zone: .bottomEdge)
                 }
             }

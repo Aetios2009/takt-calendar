@@ -33,7 +33,7 @@ struct AccountRecord: Codable, FetchableRecord, PersistableRecord, Sendable {
         self.avatarURL = model.avatarURL?.absoluteString
         self.oauthClientID = model.oauthClientID
         self.isEnabled = model.isEnabled
-        self.createdAt = model.createdAt.timeIntervalSince1970
+        self.createdAt = model.createdAt.timeIntervalSince1970.isFinite ? model.createdAt.timeIntervalSince1970 : 0
     }
 
     func toDomain() -> Account? {
@@ -47,7 +47,7 @@ struct AccountRecord: Codable, FetchableRecord, PersistableRecord, Sendable {
             displayName: displayName,
             emailOrHandle: emailOrHandle,
             isEnabled: isEnabled,
-            createdAt: Date(timeIntervalSince1970: createdAt),
+            createdAt: Date(timeIntervalSince1970: createdAt.isFinite ? createdAt : 0),
             avatarURL: avatarURL.flatMap(URL.init(string:)),
             oauthClientID: oauthClientID
         )
@@ -200,15 +200,17 @@ struct EventRecord: Codable, FetchableRecord, PersistableRecord, Sendable {
         self.notes = model.notes
         self.location = model.location
         self.meetingURL = model.meetingURL?.absoluteString
-        self.startTimestamp = model.startDate.timeIntervalSince1970
-        self.endTimestamp = model.endDate.timeIntervalSince1970
+        self.startTimestamp = model.startDate.timeIntervalSince1970.isFinite ? model.startDate.timeIntervalSince1970 : 0
+        self.endTimestamp = model.endDate.timeIntervalSince1970.isFinite ? model.endDate.timeIntervalSince1970 : self.startTimestamp
         self.timezoneID = model.timeZoneID
         self.isAllDay = model.isAllDay
         self.rrule = model.rrule
-        if let end = model.recurrenceEndDate {
+        if let end = model.recurrenceEndDate, end.timeIntervalSince1970.isFinite {
             self.recurrenceEndTimestamp = end.timeIntervalSince1970
-        } else if model.rrule != nil {
-            self.recurrenceEndTimestamp = RecurrenceEngine.computeRecurrenceEnd(master: model)?.timeIntervalSince1970
+        } else if model.rrule != nil,
+                  let computed = RecurrenceEngine.computeRecurrenceEnd(master: model),
+                  computed.timeIntervalSince1970.isFinite {
+            self.recurrenceEndTimestamp = computed.timeIntervalSince1970
         } else {
             self.recurrenceEndTimestamp = nil
         }
@@ -221,7 +223,11 @@ struct EventRecord: Codable, FetchableRecord, PersistableRecord, Sendable {
             self.exdatesJSON = nil
         }
         self.recurringMasterID = model.recurringMasterID?.uuidString
-        self.recurrenceID = model.recurrenceID?.timeIntervalSince1970
+        if let recID = model.recurrenceID, recID.timeIntervalSince1970.isFinite {
+            self.recurrenceID = recID.timeIntervalSince1970
+        } else {
+            self.recurrenceID = nil
+        }
         self.status = model.status.rawValue
         self.eventType = model.eventType.rawValue
         self.organizerEmail = model.organizerEmail
@@ -236,13 +242,15 @@ struct EventRecord: Codable, FetchableRecord, PersistableRecord, Sendable {
         self.conferenceJSON = model.conferenceJSON
         self.remindersJSON = model.remindersJSON
         self.etag = model.eTag
-        self.updatedAt = model.updatedAt.timeIntervalSince1970
+        self.updatedAt = model.updatedAt.timeIntervalSince1970.isFinite ? model.updatedAt.timeIntervalSince1970 : 0
         self.isDirty = model.isDirty
     }
 
     func toDomain() -> Event? {
         guard let uuid = UUID(uuidString: id),
-              let calUUID = UUID(uuidString: calendarID) else {
+              let calUUID = UUID(uuidString: calendarID),
+              startTimestamp.isFinite,
+              endTimestamp.isFinite else {
             return nil
         }
         let exdates: [Date]
@@ -268,15 +276,15 @@ struct EventRecord: Codable, FetchableRecord, PersistableRecord, Sendable {
             timeZoneID: timezoneID,
             isAllDay: isAllDay,
             rrule: rrule,
-            recurrenceEndDate: recurrenceEndTimestamp.map { Date(timeIntervalSince1970: $0) },
+            recurrenceEndDate: recurrenceEndTimestamp.flatMap { $0.isFinite ? Date(timeIntervalSince1970: $0) : nil },
             exdates: exdates,
             recurringMasterID: recurringMasterID.flatMap(UUID.init(uuidString:)),
             status: EventStatus(rawValue: status) ?? .confirmed,
             eventType: EventType(rawValue: eventType) ?? .default,
             eTag: etag,
-            updatedAt: Date(timeIntervalSince1970: updatedAt),
+            updatedAt: Date(timeIntervalSince1970: updatedAt.isFinite ? updatedAt : 0),
             isDirty: isDirty,
-            recurrenceID: recurrenceID.map { Date(timeIntervalSince1970: $0) },
+            recurrenceID: recurrenceID.flatMap { $0.isFinite ? Date(timeIntervalSince1970: $0) : nil },
             organizerEmail: organizerEmail,
             organizerName: organizerName,
             isOrganizer: isOrganizer,
@@ -361,7 +369,7 @@ struct RecentAttendeeRecord: Codable, FetchableRecord, PersistableRecord, Sendab
     init(from model: RecentAttendee) {
         self.email = model.email
         self.displayName = model.displayName
-        self.lastSeenAt = model.lastSeenAt.timeIntervalSince1970
+        self.lastSeenAt = model.lastSeenAt.timeIntervalSince1970.isFinite ? model.lastSeenAt.timeIntervalSince1970 : 0
         self.useCount = model.useCount
     }
 
@@ -369,7 +377,7 @@ struct RecentAttendeeRecord: Codable, FetchableRecord, PersistableRecord, Sendab
         RecentAttendee(
             email: email,
             displayName: displayName,
-            lastSeenAt: Date(timeIntervalSince1970: lastSeenAt),
+            lastSeenAt: Date(timeIntervalSince1970: lastSeenAt.isFinite ? lastSeenAt : 0),
             useCount: useCount
         )
     }
@@ -406,7 +414,7 @@ struct PendingMutationRecord: Codable, FetchableRecord, PersistableRecord, Senda
         self.operation = model.operation.rawValue
         self.payloadJSON = model.payloadJSON
         self.retryCount = model.retryCount
-        self.createdAt = model.createdAt.timeIntervalSince1970
+        self.createdAt = model.createdAt.timeIntervalSince1970.isFinite ? model.createdAt.timeIntervalSince1970 : 0
     }
 
     func toDomain() -> PendingMutation? {
@@ -423,7 +431,7 @@ struct PendingMutationRecord: Codable, FetchableRecord, PersistableRecord, Senda
             operation: op,
             payloadJSON: payloadJSON,
             retryCount: retryCount,
-            createdAt: Date(timeIntervalSince1970: createdAt)
+            createdAt: Date(timeIntervalSince1970: createdAt.isFinite ? createdAt : 0)
         )
     }
 }

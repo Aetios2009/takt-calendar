@@ -24,12 +24,23 @@ public enum OverlapLayoutEngine {
         horizontalPadding: CGFloat = 4,
         minTileHeight: CGFloat = 18
     ) -> [PlacedTimedEvent] {
-        let dayDurationMinutes = max(1, Int(round(dayEnd.timeIntervalSince(dayStart) / 60.0)))
+        guard dayStart.timeIntervalSince1970.isFinite,
+              dayEnd.timeIntervalSince1970.isFinite else {
+            return []
+        }
+        let rawDayMinutes = dayEnd.timeIntervalSince(dayStart) / 60.0
+        guard rawDayMinutes.isFinite else { return [] }
+        let dayDurationMinutes = max(1, Int(min(Double(Int.max / 4), max(0, round(rawDayMinutes)))))
+        let safeMinVisualMinutes = max(0, minVisualMinutes)
 
         var slices: [TimedSlice] = []
         slices.reserveCapacity(events.count)
 
         for event in events where !event.isAllDay {
+            guard event.startDate.timeIntervalSince1970.isFinite,
+                  event.endDate.timeIntervalSince1970.isFinite else {
+                continue
+            }
             let clampedStart = max(event.startDate, dayStart)
             let clampedEnd = min(event.endDate, dayEnd)
             guard clampedStart < dayEnd else { continue }
@@ -38,10 +49,14 @@ public enum OverlapLayoutEngine {
                 continue
             }
 
-            let startMin = max(0, min(dayDurationMinutes - 1, Int(floor(clampedStart.timeIntervalSince(dayStart) / 60.0))))
-            let rawEndMin = Int(ceil(clampedEnd.timeIntervalSince(dayStart) / 60.0))
-            let endMin = max(startMin, min(dayDurationMinutes, rawEndMin))
-            let effectiveEnd = min(dayDurationMinutes, max(endMin, startMin + minVisualMinutes))
+            let rawStartMinutes = clampedStart.timeIntervalSince(dayStart) / 60.0
+            let rawEndMinutes = clampedEnd.timeIntervalSince(dayStart) / 60.0
+            guard rawStartMinutes.isFinite, rawEndMinutes.isFinite else { continue }
+            let clampedRawStart = min(Double(dayDurationMinutes - 1), max(0, floor(rawStartMinutes)))
+            let startMin = Int(clampedRawStart)
+            let clampedRawEnd = min(Double(dayDurationMinutes), max(Double(startMin), ceil(rawEndMinutes)))
+            let endMin = Int(clampedRawEnd)
+            let effectiveEnd = min(dayDurationMinutes, max(endMin, startMin + safeMinVisualMinutes))
 
             slices.append(
                 TimedSlice(
@@ -91,8 +106,15 @@ public enum OverlapLayoutEngine {
         var result: [PlacedTimedEvent] = []
         result.reserveCapacity(slices.count)
 
-        let usableWidth = max(1, dayWidth - horizontalPadding)
-        let baseOriginX = dayOriginX + horizontalPadding / 2
+        let safeDayOriginX = dayOriginX.isFinite ? dayOriginX : 0
+        let safeDayWidth = dayWidth.isFinite ? max(1, dayWidth) : 1
+        let safeHourHeight = hourHeight.isFinite ? max(0, hourHeight) : 0
+        let safeInnerGutter = innerGutter.isFinite ? max(0, innerGutter) : 0
+        let safeHorizontalPadding = horizontalPadding.isFinite ? max(0, horizontalPadding) : 0
+        let safeMinTileHeight = minTileHeight.isFinite ? max(0, minTileHeight) : 0
+
+        let usableWidth = max(1, safeDayWidth - safeHorizontalPadding)
+        let baseOriginX = safeDayOriginX + safeHorizontalPadding / 2
 
         for cluster in clusters {
             var columnEnds: [Int] = []
@@ -106,11 +128,14 @@ public enum OverlapLayoutEngine {
                     columnEnds[col] = slice.effectiveEndMinute
                     break
                 }
-                if chosenColumn == nil {
-                    chosenColumn = columnEnds.count
+                let finalColumn: Int
+                if let existing = chosenColumn {
+                    finalColumn = existing
+                } else {
+                    finalColumn = columnEnds.count
                     columnEnds.append(slice.effectiveEndMinute)
                 }
-                assignedColumns.append(chosenColumn!)
+                assignedColumns.append(finalColumn)
             }
 
             let totalColumns = max(1, columnEnds.count)
@@ -118,11 +143,11 @@ public enum OverlapLayoutEngine {
 
             for (idx, slice) in cluster.enumerated() {
                 let colIndex = assignedColumns[idx]
-                let x = baseOriginX + CGFloat(colIndex) * colWidth + innerGutter / 2
-                let width = max(4, colWidth - innerGutter)
-                let y = (CGFloat(slice.startMinute) / 60.0) * hourHeight
-                let rawHeight = (CGFloat(max(1, slice.endMinute - slice.startMinute)) / 60.0) * hourHeight
-                let height = max(minTileHeight, rawHeight)
+                let x = baseOriginX + CGFloat(colIndex) * colWidth + safeInnerGutter / 2
+                let width = max(4, colWidth - safeInnerGutter)
+                let y = (CGFloat(slice.startMinute) / 60.0) * safeHourHeight
+                let rawHeight = (CGFloat(max(1, slice.endMinute - slice.startMinute)) / 60.0) * safeHourHeight
+                let height = max(safeMinTileHeight, rawHeight)
 
                 result.append(
                     PlacedTimedEvent(
@@ -158,11 +183,17 @@ public enum OverlapLayoutEngine {
 
         var slices: [AllDaySlice] = []
         for event in events where event.isAllDay {
+            guard event.startDate.timeIntervalSince1970.isFinite,
+                  event.endDate.timeIntervalSince1970.isFinite,
+                  event.endDate > event.startDate else {
+                continue
+            }
             var startIdx: Int?
             var endIdx = 0
 
             for (idx, dayStart) in days.enumerated() {
-                guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { continue }
+                guard dayStart.timeIntervalSince1970.isFinite,
+                      let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { continue }
                 if event.startDate < dayEnd && event.endDate > dayStart {
                     if startIdx == nil {
                         startIdx = idx
@@ -207,8 +238,11 @@ public enum OverlapLayoutEngine {
                 rowEnds[row] = slice.endDay
                 break
             }
-            if chosenRow == nil {
-                chosenRow = rowEnds.count
+            let finalRow: Int
+            if let existing = chosenRow {
+                finalRow = existing
+            } else {
+                finalRow = rowEnds.count
                 rowEnds.append(slice.endDay)
             }
             placed.append(
@@ -216,7 +250,7 @@ public enum OverlapLayoutEngine {
                     event: slice.event,
                     startDayIndex: slice.startDay,
                     endDayIndex: slice.endDay,
-                    rowIndex: chosenRow!
+                    rowIndex: finalRow
                 )
             )
         }
