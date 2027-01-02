@@ -15,6 +15,8 @@ public struct TaktMainShellView<Canvas: View>: View {
     @State private var isCommandMenuVisible = false
     @State private var isShortcutsHelpVisible = false
     @State private var commandMenuInitialQuery = ""
+    @State private var recentCommandIDs: [String] = []
+    @State private var originalThemePreset: ThemePreset?
     @State private var lastEKeyTimestamp: Date?
     @State private var copiedEventID: UUID?
     @State private var lastUndoAction: (() -> Void)?
@@ -34,11 +36,15 @@ public struct TaktMainShellView<Canvas: View>: View {
     private var theme: TaktTheme { state.resolvedTheme }
 
     private var paneAnimation: Animation? {
-        reduceMotion ? nil : .timingCurve(0.2, 0.0, 0.0, 1.0, duration: TaktMetrics.paneAnimationDuration)
+        reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.88)
     }
 
     private var popoverAnimation: Animation? {
-        reduceMotion ? nil : .easeOut(duration: TaktMetrics.popoverAnimationDuration)
+        reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.86)
+    }
+
+    private var modalTransition: AnyTransition {
+        reduceMotion ? .identity : .scale(scale: 0.97).combined(with: .opacity)
     }
 
     public var body: some View {
@@ -47,7 +53,7 @@ public struct TaktMainShellView<Canvas: View>: View {
 
             if isCommandMenuVisible {
                 commandMenuOverlay
-                    .transition(.opacity)
+                    .transition(modalTransition)
             }
 
             if isShortcutsHelpVisible {
@@ -55,7 +61,7 @@ public struct TaktMainShellView<Canvas: View>: View {
                     theme: theme,
                     onDismiss: { isShortcutsHelpVisible = false }
                 )
-                .transition(.opacity)
+                .transition(modalTransition)
             }
         }
         .frame(minWidth: TaktMetrics.mainMinWidth, minHeight: TaktMetrics.mainMinHeight)
@@ -144,12 +150,19 @@ public struct TaktMainShellView<Canvas: View>: View {
         let selectedEvent = state.selectedEventID.flatMap { eventID in
             state.occurrences.first(where: { $0.masterEvent.id == eventID })?.masterEvent
         }
+        let selectedLink = selectedEvent?.meetingURL
 
         return TaktCommandMenuView(
             theme: theme,
             initialQuery: commandMenuInitialQuery,
             hasSelectedEvent: state.selectedEventID != nil,
             selectedEventTitle: selectedEvent?.title,
+            selectedEventLink: selectedLink,
+            selectedEventMeetingURL: selectedEvent?.meetingURL,
+            calendars: state.calendars,
+            visibleCalendarIDs: state.visibleCalendarIDs,
+            currentThemePreset: originalThemePreset ?? state.preferences.themePreset,
+            recentItemIDs: recentCommandIDs,
             occurrences: state.occurrences,
             calendarColorProvider: { eventID in
                 if let event = state.occurrences.first(where: { $0.masterEvent.id == eventID })?.masterEvent {
@@ -165,6 +178,88 @@ public struct TaktMainShellView<Canvas: View>: View {
                 state.recomputeVisibleDateRange()
                 state.selectedOccurrenceID = occ.id
                 state.presentEvent(id: occ.masterEvent.id)
+            },
+            onJumpToOccurrence: { occ in
+                state.selectedDate = occ.occurrenceStart
+                state.recomputeVisibleDateRange()
+                state.selectedOccurrenceID = occ.id
+                state.selectedEventID = occ.masterEvent.id
+            },
+            onJoinMeeting: { url in
+                actionDelegate.openMeetingURL(url)
+            },
+            onToggleCalendar: { calendarID in
+                let currentlyVisible = state.visibleCalendarIDs.contains(calendarID)
+                state.setCalendarVisibility(id: calendarID, isVisible: !currentlyVisible)
+                actionDelegate.setCalendarVisibility(calendarID: calendarID, isVisible: !currentlyVisible)
+            },
+            onPreviewTheme: { preset in
+                if let preset {
+                    if originalThemePreset == nil {
+                        originalThemePreset = state.preferences.themePreset
+                    }
+                    state.preferences.themePreset = preset
+                } else if let original = originalThemePreset {
+                    state.preferences.themePreset = original
+                    originalThemePreset = nil
+                }
+            },
+            onSelectTheme: { preset in
+                originalThemePreset = nil
+                var updated = state.preferences
+                updated.themePreset = preset
+                if preset.isDark {
+                    updated.lastDarkThemePreset = preset
+                }
+                state.preferences = updated
+                actionDelegate.updatePreferences(updated)
+            },
+            onRecordRecent: { itemID in
+                recentCommandIDs.removeAll { $0 == itemID }
+                recentCommandIDs.insert(itemID, at: 0)
+                if recentCommandIDs.count > 4 {
+                    recentCommandIDs = Array(recentCommandIDs.prefix(4))
+                }
+            },
+            onDuplicateSelectedEvent: {
+                guard let eventID = state.selectedEventID else { return }
+                if let occurrence = state.occurrences.first(where: { $0.masterEvent.id == eventID }) {
+                    actionDelegate.duplicateEvent(
+                        eventID: eventID,
+                        startDate: occurrence.occurrenceStart.addingTimeInterval(3600),
+                        endDate: occurrence.occurrenceEnd.addingTimeInterval(3600)
+                    )
+                } else {
+                    actionDelegate.duplicateEvent(eventID: eventID, startDate: nil, endDate: nil)
+                }
+            },
+            onCopySelectedEventLink: {
+                guard let link = selectedLink else { return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(link.absoluteString, forType: .string)
+            },
+            onDeleteSelectedEvent: {
+                guard let eventID = state.selectedEventID,
+                      let occurrence = state.occurrences.first(where: { $0.masterEvent.id == eventID }) else {
+                    return
+                }
+                let calendar = state.calendar(forID: occurrence.masterEvent.calendarID)
+                guard occurrence.masterEvent.status != .cancelled,
+                      !EventEditorLogic.isReadOnly(calendar: calendar, event: occurrence.masterEvent) else {
+                    return
+                }
+                let isRecurring = occurrence.masterEvent.rrule != nil || occurrence.masterEvent.recurringMasterID != nil
+                if isRecurring {
+                    state.presentEvent(id: eventID, quickLook: false)
+                } else {
+                    actionDelegate.deleteEvent(
+                        eventID: eventID,
+                        recurrenceScope: .all,
+                        sendUpdates: state.preferences.defaultSendUpdates
+                    )
+                    state.selectedEventID = nil
+                    state.dismissEditor()
+                }
             },
             onDismiss: dismissCommandMenu,
             onJumpToToday: { state.jumpToToday() },
@@ -198,7 +293,7 @@ public struct TaktMainShellView<Canvas: View>: View {
 
     private var verticalHairline: some View {
         Rectangle()
-            .fill(theme.borderSubtle.color)
+            .fill(theme.borderSubtle.color.opacity(0.65))
             .frame(width: TaktMetrics.hairlineWidth(scale: displayScale))
             .frame(maxHeight: .infinity)
     }
@@ -274,14 +369,18 @@ public struct TaktMainShellView<Canvas: View>: View {
                 .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                 .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(.horizontal, 14)
-            .frame(height: 32)
-            .background(theme.rsvpTentative.withOpacity(0.10).color)
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(theme.borderSubtle.color)
-                    .frame(height: TaktMetrics.hairlineWidth(scale: displayScale))
-            }
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .background(theme.bgElevated.color)
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(theme.rsvpTentative.withOpacity(0.32).color, lineWidth: TaktMetrics.hairlineWidth(scale: displayScale))
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .shadow(color: Color.black.opacity(0.14), radius: 8, x: 0, y: 3)
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 4)
         }
     }
 
@@ -312,6 +411,10 @@ public struct TaktMainShellView<Canvas: View>: View {
     }
 
     private func dismissCommandMenu() {
+        if let original = originalThemePreset {
+            state.preferences.themePreset = original
+            originalThemePreset = nil
+        }
         isCommandMenuVisible = false
         commandMenuInitialQuery = ""
         if !state.editorPresentation.isFloating && state.activeDraft == nil {

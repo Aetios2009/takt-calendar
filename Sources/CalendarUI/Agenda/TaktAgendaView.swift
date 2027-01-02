@@ -9,9 +9,15 @@ private struct TodayHeaderFramePreferenceKey: PreferenceKey {
     }
 }
 
-/// Clean chronological Agenda / List view (`VISUAL_SPEC.md` §7.3) with sticky day headers,
-/// `Today` / `Tomorrow` / formatted dates, colored vertical bar, time or `All-day` badge,
-/// `Day N of M` multi-day badges, location/video pill, declined treatment, and empty state.
+private enum JumpDirection {
+    case up
+    case down
+}
+
+/// Clean chronological Agenda / List view (`VISUAL_SPEC.md` §7.3) with sticky editorial day headers,
+/// `Today` / `Tomorrow` / formatted dates, colored vertical bar, time or grouped `All-day` pills,
+/// live red `"Now · HH:mm"` divider, collapsible earlier-today toggle, filter chips, free-time gap pills,
+/// hover `Join` & header actions, `Day N of M` multi-day badges, and richer empty state.
 public struct TaktAgendaView: View {
     public let state: CalendarAppState
     public let actionDelegate: (any CalendarUIActionDelegate)?
@@ -20,8 +26,13 @@ public struct TaktAgendaView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveredRowID: String?
+    @State private var hoveredSectionID: String?
+    @State private var copiedSectionID: String?
     @State private var isScrolledAwayFromToday = false
+    @State private var todayJumpDirection: JumpDirection = .down
     @State private var selectedOccurrenceID: String?
+    @State private var activeFilter: AgendaFilterChip = .all
+    @State private var showEarlierToday = false
 
     public init(
         state: CalendarAppState,
@@ -46,154 +57,487 @@ public struct TaktAgendaView: View {
 
     public var body: some View {
         let today = Date()
-        let gridItems = state.visibleOccurrences.map {
-            TaktGridEventItem.from(occurrence: $0, state: state, attendeesByEventID: attendeesByEventID)
-        }
+        let gridItems = state.visibleOccurrences
+            .map { TaktGridEventItem.from(occurrence: $0, state: state, attendeesByEventID: attendeesByEventID) }
+            .filter { activeFilter.matches($0) }
+        let includeDeclined = activeFilter == .declined ? true : state.preferences.showDeclinedEvents
         let sections = TaktAgendaLayoutEngine.buildSections(
             events: gridItems,
             in: state.visibleDateRange,
             today: today,
-            showDeclinedEvents: state.preferences.showDeclinedEvents,
+            showDeclinedEvents: includeDeclined,
             calendar: calendar
         )
         let hasTodaySection = sections.contains(where: \.isToday)
         let allEmpty = sections.allSatisfy { $0.rows.isEmpty }
+        let showJumpPill = isScrolledAwayFromToday || !hasTodaySection
 
-        GeometryReader { viewportProxy in
-            let viewportHeight = viewportProxy.size.height
+        VStack(spacing: 0) {
+            filterChipBar
 
-            ScrollViewReader { proxy in
-                ZStack(alignment: .top) {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                            // Top anchor for Jump to Today tracking.
-                            Color.clear
-                                .frame(height: 1)
-                                .id("agenda-top")
+            GeometryReader { viewportProxy in
+                let viewportHeight = viewportProxy.size.height
 
-                            if sections.isEmpty || (allEmpty && !hasTodaySection) {
-                                overallEmptyState
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.top, 64)
-                            } else {
-                                ForEach(sections) { section in
-                                    Section {
-                                        if section.rows.isEmpty {
-                                            emptyTodayRow
-                                        } else {
-                                            VStack(spacing: 2) {
-                                                ForEach(section.rows) { row in
-                                                    agendaRow(row)
-                                                }
-                                            }
-                                            .padding(.vertical, 6)
-                                        }
-                                    } header: {
-                                        sectionHeader(section)
-                                            .background {
-                                                if section.isToday {
-                                                    GeometryReader { geo in
-                                                        Color.clear.preference(
-                                                            key: TodayHeaderFramePreferenceKey.self,
-                                                            value: geo.frame(in: .named("agenda-scroll"))
-                                                        )
+                ScrollViewReader { proxy in
+                    ZStack(alignment: .top) {
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                                Color.clear
+                                    .frame(height: 1)
+                                    .id("agenda-top")
+
+                                if sections.isEmpty || (allEmpty && !hasTodaySection) {
+                                    overallEmptyState
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.top, 56)
+                                } else {
+                                    ForEach(sections) { section in
+                                        Section {
+                                            sectionBody(section, now: today)
+                                        } header: {
+                                            sectionHeader(section)
+                                                .background {
+                                                    if section.isToday {
+                                                        GeometryReader { geo in
+                                                            Color.clear.preference(
+                                                                key: TodayHeaderFramePreferenceKey.self,
+                                                                value: geo.frame(in: .named("agenda-scroll"))
+                                                            )
+                                                        }
                                                     }
                                                 }
-                                            }
+                                        }
+                                        .id(section.isToday ? "agenda-today" : section.dayKey)
                                     }
-                                    .id(section.isToday ? "agenda-today" : section.dayKey)
+                                }
+                            }
+                            .frame(maxWidth: TaktMetrics.agendaMaxWidth, alignment: .leading)
+                            .padding(.horizontal, 24)
+                            .padding(.vertical, 16)
+                            .frame(maxWidth: .infinity)
+                        }
+                        .coordinateSpace(name: "agenda-scroll")
+                        .onPreferenceChange(TodayHeaderFramePreferenceKey.self) { todayFrame in
+                            let offScreen: Bool
+                            let direction: JumpDirection
+                            if let todayFrame {
+                                if todayFrame.maxY <= 4 {
+                                    offScreen = true
+                                    direction = .up
+                                } else if todayFrame.minY >= viewportHeight {
+                                    offScreen = true
+                                    direction = .down
+                                } else {
+                                    offScreen = false
+                                    direction = todayJumpDirection
+                                }
+                            } else {
+                                offScreen = !hasTodaySection
+                                direction = state.selectedDate > today ? .up : .down
+                            }
+                            if isScrolledAwayFromToday != offScreen || todayJumpDirection != direction {
+                                withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8)) {
+                                    isScrolledAwayFromToday = offScreen
+                                    todayJumpDirection = direction
                                 }
                             }
                         }
-                        .frame(maxWidth: TaktMetrics.agendaMaxWidth, alignment: .leading)
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 16)
-                        .frame(maxWidth: .infinity)
-                    }
-                    .coordinateSpace(name: "agenda-scroll")
-                    .onPreferenceChange(TodayHeaderFramePreferenceKey.self) { todayFrame in
-                        let offScreen: Bool
-                        if let todayFrame {
-                            offScreen = todayFrame.maxY <= 4 || todayFrame.minY >= viewportHeight
-                        } else {
-                            offScreen = !hasTodaySection
-                        }
-                        if isScrolledAwayFromToday != offScreen {
-                            isScrolledAwayFromToday = offScreen
-                        }
-                    }
 
-                    // Minimal top strip with right-aligned Jump to Today pill when away from Today.
-                    if isScrolledAwayFromToday || !hasTodaySection {
-                        HStack {
-                            Spacer()
-                            Button {
-                                state.jumpToToday(now: today, calendar: calendar)
-                                withAnimation(
-                                    reduceMotion
-                                        ? nil
-                                        : .easeOut(duration: TaktMetrics.paneAnimationDuration)
-                                ) {
-                                    proxy.scrollTo("agenda-today", anchor: .top)
-                                }
-                                isScrolledAwayFromToday = false
-                            } label: {
-                                Text("Jump to Today")
-                                    .font(TaktTypography.topBarControlFont)
-                                    .foregroundStyle(theme.textPrimary.color)
-                                    .padding(.horizontal, 10)
-                                    .frame(height: 24)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous)
-                                            .fill(theme.bgElevated.color)
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous)
-                                            .strokeBorder(theme.borderSubtle.color, lineWidth: TaktMetrics.hairlineWidth())
-                                    )
+                        if showJumpPill {
+                            HStack {
+                                Spacer()
+                                jumpToTodayPill(today: today, proxy: proxy)
                             }
-                            .buttonStyle(.plain)
+                            .padding(.horizontal, 24)
+                            .padding(.top, 10)
+                            .transition(
+                                reduceMotion
+                                    ? .opacity
+                                    : .move(edge: .top).combined(with: .opacity)
+                            )
                         }
-                        .padding(.horizontal, 24)
-                        .padding(.top, 8)
-                        .frame(height: 32)
                     }
-                }
-                .onChange(of: state.selectedDate) { _, newValue in
-                    isScrolledAwayFromToday = !calendar.isDate(newValue, inSameDayAs: today)
+                    .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: showJumpPill)
+                    .onChange(of: state.selectedDate) { _, newValue in
+                        let away = !calendar.isDate(newValue, inSameDayAs: today)
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8)) {
+                            isScrolledAwayFromToday = away
+                            todayJumpDirection = newValue > today ? .up : .down
+                        }
+                    }
                 }
             }
         }
         .background(theme.bgCanvas.color)
     }
 
-    // MARK: - Section Header
+    // MARK: - Filter Bar & Jump Pill
 
-    private func sectionHeader(_ section: AgendaDaySection) -> some View {
+    private var filterChipBar: some View {
         HStack(spacing: 6) {
-            if let primary = section.primaryLabel {
-                Text(primary)
-                    .font(TaktTypography.agendaDayHeaderFont)
-                    .foregroundStyle(section.isToday ? theme.accentPrimary.color : theme.textPrimary.color)
-
-                Text(section.formattedDateLabel)
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(theme.textMuted.color)
-            } else {
-                Text(section.formattedDateLabel)
-                    .font(TaktTypography.agendaDayHeaderFont)
-                    .foregroundStyle(theme.textPrimary.color)
+            ForEach(AgendaFilterChip.allCases) { chip in
+                let isSelected = activeFilter == chip
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                        activeFilter = chip
+                    }
+                } label: {
+                    Text(chip.rawValue)
+                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? theme.accentPrimary.color : theme.textSecondary.color)
+                        .padding(.horizontal, 10)
+                        .frame(height: 24)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isSelected ? theme.accentPrimary.withOpacity(0.14).color : theme.bgElevated.withOpacity(0.75).color)
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(
+                                    isSelected ? theme.accentPrimary.withOpacity(0.35).color : theme.borderSubtle.withOpacity(0.7).color,
+                                    lineWidth: TaktMetrics.hairlineWidth()
+                                )
+                        )
+                }
+                .buttonStyle(.plain)
             }
-
             Spacer(minLength: 0)
         }
-        .frame(height: TaktMetrics.agendaHeaderHeight)
+        .frame(maxWidth: TaktMetrics.agendaMaxWidth, alignment: .leading)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
         .background(theme.bgCanvas.color)
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(theme.borderSubtle.color)
+                .fill(theme.borderSubtle.withOpacity(0.55).color)
                 .frame(height: TaktMetrics.hairlineWidth())
         }
+    }
+
+    private func jumpToTodayPill(today: Date, proxy: ScrollViewProxy) -> some View {
+        Button {
+            state.jumpToToday(now: today, calendar: calendar)
+            withAnimation(
+                reduceMotion ? nil : .easeOut(duration: TaktMetrics.paneAnimationDuration)
+            ) {
+                proxy.scrollTo("agenda-today", anchor: .top)
+            }
+            isScrolledAwayFromToday = false
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: todayJumpDirection == .up ? "arrow.up" : "arrow.down")
+                    .font(.system(size: 10, weight: .semibold))
+                Text("Jump to Today")
+                    .font(TaktTypography.topBarControlFont)
+            }
+            .foregroundStyle(theme.textPrimary.color)
+            .padding(.horizontal, 12)
+            .frame(height: 26)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(.ultraThinMaterial)
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(theme.borderSubtle.withOpacity(0.9).color, lineWidth: TaktMetrics.hairlineWidth())
+            )
+            .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Section Header & Body
+
+    private func sectionHeader(_ section: AgendaDaySection) -> some View {
+        let dayNum = TaktGridFormatting.formattedDate(section.date, format: "d", timeZone: primaryTimeZone)
+        let weekday = TaktGridFormatting.formattedDate(section.date, format: "EEEE", timeZone: primaryTimeZone)
+        let monthYear = TaktGridFormatting.formattedDate(section.date, format: "MMMM yyyy", timeZone: primaryTimeZone)
+        let isHovered = hoveredSectionID == section.dayKey
+        let isCopied = copiedSectionID == section.dayKey
+
+        return HStack(spacing: 10) {
+            Text(dayNum)
+                .font(.system(size: 22, weight: .bold).monospacedDigit())
+                .foregroundStyle(section.isToday ? theme.accentPrimary.color : theme.textPrimary.color)
+                .frame(minWidth: 28, alignment: .leading)
+
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 5) {
+                    if let primary = section.primaryLabel {
+                        Text(primary.uppercased())
+                            .font(.system(size: 10.5, weight: .bold))
+                            .tracking(0.4)
+                            .foregroundStyle(section.isToday ? theme.accentPrimary.color : theme.textSecondary.color)
+                        Text("·")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(theme.textMuted.color)
+                    }
+                    Text(weekday)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(theme.textPrimary.color)
+                }
+                Text(monthYear)
+                    .font(.system(size: 10.5, weight: .regular))
+                    .foregroundStyle(theme.textMuted.color)
+            }
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 4) {
+                Button {
+                    let md = TaktAgendaLayoutEngine.markdownSummary(
+                        for: section,
+                        use24HourTime: state.effectiveUses24HourTime,
+                        timeZone: primaryTimeZone
+                    )
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(md, forType: .string)
+                    copiedSectionID = section.dayKey
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(1.5))
+                        if copiedSectionID == section.dayKey {
+                            copiedSectionID = nil
+                        }
+                    }
+                } label: {
+                    Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(isCopied ? theme.accentPrimary.color : theme.textMuted.color)
+                        .frame(width: 24, height: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(theme.bgHover.withOpacity(isHovered || isCopied ? 0.8 : 0).color)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("Copy day agenda as Markdown")
+
+                Button {
+                    createNewDraft(for: section.date)
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(theme.textMuted.color)
+                        .frame(width: 24, height: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(theme.bgHover.withOpacity(isHovered ? 0.8 : 0).color)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("New event on this day")
+            }
+            .opacity(isHovered || isCopied ? 1 : 0)
+            .allowsHitTesting(isHovered || isCopied)
+        }
+        .padding(.vertical, 6)
+        .frame(minHeight: TaktMetrics.agendaHeaderHeight + 6)
+        .background {
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Rectangle().fill(theme.bgCanvas.withOpacity(0.76).color)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(theme.borderSubtle.withOpacity(0.7).color)
+                .frame(height: TaktMetrics.hairlineWidth())
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                hoveredSectionID = hovering ? section.dayKey : (hoveredSectionID == section.dayKey ? nil : hoveredSectionID)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func sectionBody(_ section: AgendaDaySection, now: Date) -> some View {
+        if section.rows.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                if section.isToday {
+                    nowDivider(now: now)
+                }
+                emptyTodayRow
+            }
+            .padding(.vertical, 6)
+        } else {
+            let allDayRows = section.rows.filter(\.event.isAllDay)
+            let timedRows = section.rows.filter { !$0.event.isAllDay }
+            let gapsByPrev = TaktAgendaLayoutEngine.freeGapsByPrecedingRowID(in: timedRows)
+
+            VStack(alignment: .leading, spacing: 4) {
+                if !allDayRows.isEmpty {
+                    allDayBannerStrip(allDayRows)
+                }
+
+                if section.isToday {
+                    let earlierRows = timedRows.filter(\.isPast)
+                    let upcomingRows = timedRows.filter { !$0.isPast }
+
+                    if !earlierRows.isEmpty {
+                        Button {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                                showEarlierToday.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: showEarlierToday ? "chevron.down" : "chevron.right")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                Text("\(earlierRows.count) earlier today")
+                                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                            }
+                            .foregroundStyle(theme.textMuted.color)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        if showEarlierToday {
+                            ForEach(earlierRows) { row in
+                                agendaRow(row, now: now)
+                                if let gap = gapsByPrev[row.id] {
+                                    freeGapPill(gap)
+                                }
+                            }
+                        }
+                    }
+
+                    nowDivider(now: now)
+
+                    ForEach(upcomingRows) { row in
+                        agendaRow(row, now: now)
+                        if let gap = gapsByPrev[row.id] {
+                            freeGapPill(gap)
+                        }
+                    }
+                } else {
+                    ForEach(timedRows) { row in
+                        agendaRow(row, now: now)
+                        if let gap = gapsByPrev[row.id] {
+                            freeGapPill(gap)
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 6)
+        }
+    }
+
+    private func allDayBannerStrip(_ rows: [AgendaEventRow]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(rows) { row in
+                    let item = row.event
+                    let tokens = theme.eventCardTokens(forBaseColor: item.color)
+                    let isSelected = isEventSelected(item)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(item.isDeclined ? theme.borderSubtle.color : item.color.color)
+                            .frame(width: 6, height: 6)
+                        Text(item.title)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .strikethrough(item.isDeclined)
+                            .foregroundStyle(item.isOutOfOffice ? theme.textSecondary.color : tokens.textTitle.color)
+                            .lineLimit(1)
+                        if let badge = row.multiDayBadge {
+                            Text(badge)
+                                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                                .foregroundStyle(theme.textMuted.color)
+                        }
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isSelected ? tokens.fillSelected.color : tokens.fillDefault.color)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(
+                                isSelected ? tokens.borderSelected.color : tokens.borderDefault.color,
+                                lineWidth: TaktMetrics.hairlineWidth()
+                            )
+                    )
+                    .opacity(item.isDeclined ? TaktMetrics.declinedEventOpacity : 1.0)
+                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .onTapGesture {
+                        selectedOccurrenceID = item.id
+                        state.presentEvent(id: item.masterEventID)
+                    }
+                    .contextMenu {
+                        eventContextMenu(for: item)
+                    }
+                }
+            }
+            .padding(.horizontal, 4)
+            .padding(.bottom, 2)
+        }
+    }
+
+    private func nowDivider(now: Date) -> some View {
+        let timeStr = TaktGridFormatting.formattedDate(
+            now,
+            format: state.effectiveUses24HourTime ? "HH:mm" : "h:mm a",
+            timeZone: primaryTimeZone
+        )
+        let red = theme.todayPill.color
+
+        return HStack(spacing: 6) {
+            Text("Now · \(timeStr)")
+                .font(.system(size: 10, weight: .bold).monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Capsule(style: .continuous).fill(red))
+
+            Circle()
+                .fill(red)
+                .frame(width: 5, height: 5)
+
+            Rectangle()
+                .fill(red.opacity(0.85))
+                .frame(height: 1)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+    }
+
+    private func freeGapPill(_ gap: AgendaFreeGap) -> some View {
+        HStack(spacing: 8) {
+            Rectangle()
+                .fill(theme.borderSubtle.withOpacity(0.45).color)
+                .frame(width: 104, height: 0.5)
+
+            Button {
+                createNewDraft(startDate: gap.start, endDate: gap.end)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text(gap.formattedLabel)
+                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                }
+                .foregroundStyle(theme.textMuted.color)
+                .padding(.horizontal, 8)
+                .frame(height: 19)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(theme.bgElevated.withOpacity(0.6).color)
+                )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(theme.borderSubtle.withOpacity(0.65).color, lineWidth: TaktMetrics.hairlineWidth())
+                )
+            }
+            .buttonStyle(.plain)
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 1)
     }
 
     // MARK: - Event Row
@@ -210,11 +554,15 @@ public struct TaktAgendaView: View {
         return true
     }
 
-    private func agendaRow(_ row: AgendaEventRow) -> some View {
+    private func agendaRow(_ row: AgendaEventRow, now: Date) -> some View {
         let item = row.event
         let tokens = theme.eventCardTokens(forBaseColor: item.color)
         let isSelected = isEventSelected(item)
         let isHovered = hoveredRowID == row.id
+        let isLiveOrSoon = item.status != .cancelled
+            && item.startDate <= now.addingTimeInterval(15 * 60)
+            && item.endDate > now
+        let showJoinCTA = item.meetingURL != nil && item.status != .cancelled && (isHovered || isLiveOrSoon)
         let opacity: Double = item.isDeclined
             ? TaktMetrics.declinedEventOpacity
             : (row.isPast ? TaktMetrics.pastEventOpacity : 1.0)
@@ -336,6 +684,29 @@ public struct TaktAgendaView: View {
                     }
                 }
             }
+
+            if showJoinCTA, let meetingURL = item.meetingURL {
+                Button {
+                    actionDelegate?.openMeetingURL(meetingURL)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "video.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("Join")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .foregroundStyle(isLiveOrSoon ? .white : theme.accentPrimary.color)
+                    .padding(.horizontal, 10)
+                    .frame(height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isLiveOrSoon ? theme.accentPrimary.color : theme.accentPrimary.withOpacity(0.14).color)
+                    )
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 8)
+                .transition(.opacity)
+            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
@@ -381,18 +752,102 @@ public struct TaktAgendaView: View {
     }
 
     private var overallEmptyState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "calendar")
-                .font(.system(size: 28, weight: .regular))
-                .foregroundStyle(theme.textMuted.color)
-                .accessibilityHidden(true)
-            Text("No upcoming events")
+        VStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(theme.accentPrimary.withOpacity(0.10).color)
+                    .frame(width: 52, height: 52)
+                Image(systemName: activeFilter == .all ? "calendar" : "line.3.horizontal.decrease.circle")
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(theme.accentPrimary.color)
+                    .accessibilityHidden(true)
+            }
+
+            Text(activeFilter == .all ? "No upcoming events" : "No matching events")
                 .font(TaktTypography.agendaDayHeaderFont)
-                .foregroundStyle(theme.textSecondary.color)
-            Text("Events in the selected calendars will appear here chronologically.")
-                .font(TaktTypography.inspectorFieldFont)
-                .foregroundStyle(theme.textMuted.color)
+                .foregroundStyle(theme.textPrimary.color)
+
+            Text(
+                activeFilter == .all
+                    ? "Your schedule is clear. Create an event to get started."
+                    : "Try switching filters or creating a new event."
+            )
+            .font(TaktTypography.inspectorFieldFont)
+            .foregroundStyle(theme.textMuted.color)
+            .multilineTextAlignment(.center)
+
+            Button {
+                if activeFilter != .all {
+                    activeFilter = .all
+                } else {
+                    createNewDraft(for: state.selectedDate)
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: activeFilter == .all ? "plus" : "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(activeFilter == .all ? "New Event" : "Clear Filter")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .frame(height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous)
+                        .fill(theme.accentPrimary.color)
+                )
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 2)
         }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 26)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(theme.bgElevated.withOpacity(0.65).color)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(theme.borderSubtle.withOpacity(0.7).color, lineWidth: TaktMetrics.hairlineWidth())
+        )
+    }
+
+    private func createNewDraft(for day: Date) {
+        guard let draft = EventEditorLogic.makeNewDraft(
+            selectedDate: day,
+            calendars: state.calendars,
+            accounts: state.accounts,
+            visibleCalendarIDs: state.visibleCalendarIDs,
+            defaultDurationMinutes: state.preferences.defaultEventDurationMinutes,
+            defaultReminderMinutes: state.preferences.defaultReminderMinutes,
+            calendar: calendar
+        ) else {
+            return
+        }
+        state.selectedDate = day
+        state.activeDraft = draft
+        state.editorPresentation = state.isInspectorVisible ? .inspector(eventID: nil) : .popover(eventID: nil)
+    }
+
+    private func createNewDraft(startDate: Date, endDate: Date) {
+        guard let targetCalendar = CalendarAppState.preferredNewEventCalendar(
+            calendars: state.calendars,
+            accounts: state.accounts,
+            visibleCalendarIDs: state.visibleCalendarIDs
+        ) else {
+            return
+        }
+        state.selectedDate = startDate
+        state.activeDraft = EventDraft(
+            calendarID: targetCalendar.id,
+            title: "",
+            startDate: startDate,
+            endDate: max(startDate.addingTimeInterval(15 * 60), endDate),
+            timeZoneID: calendar.timeZone.identifier,
+            isAllDay: false,
+            reminderMinutes: state.preferences.defaultReminderMinutes
+        )
+        state.editorPresentation = state.isInspectorVisible ? .inspector(eventID: nil) : .popover(eventID: nil)
     }
 
     // MARK: - Helpers

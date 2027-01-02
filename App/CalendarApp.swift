@@ -107,11 +107,13 @@ struct TaktApp: App {
             TaktCommands(controller: controller)
         }
 
+        #if DEBUG
         Window("Takt 0.5 — Ugly MVP Diagnostics", id: "ugly-mvp") {
             UglyMVPView()
                 .frame(minWidth: 960, minHeight: 640)
         }
         .defaultSize(width: 1100, height: 720)
+        #endif
 
         Settings {
             TaktSettingsView(
@@ -294,6 +296,7 @@ private struct TaktCommands: Commands {
             .keyboardShortcut("i", modifiers: [.command, .option])
         }
 
+        #if DEBUG
         CommandMenu("Debug") {
             Button("Open Ugly MVP Diagnostics Window") {
                 openWindow(id: "ugly-mvp")
@@ -302,5 +305,6 @@ private struct TaktCommands: Commands {
                 controller.exportRedactedDebugLogs()
             }
         }
+        #endif
     }
 }

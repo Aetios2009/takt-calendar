@@ -292,9 +292,9 @@ final class MonthAgendaGridEdgeCaseTests: XCTestCase {
         let byID = Dictionary(uniqueKeysWithValues: placed.map { ($0.event.id, $0) })
         XCTAssertEqual(byID["A"]?.totalColumns, 3)
         XCTAssertEqual(byID["E"]?.columnIndex, 1)
-        // E spans columns 1 and 2 (2 * 100 - 2 gutter = 198pt, vs 98pt single column).
-        XCTAssertEqual(byID["E"]!.frame.width, 198, accuracy: 0.5)
-        XCTAssertEqual(byID["A"]!.frame.width, 98, accuracy: 0.5)
+        // E spans columns 1 and 2 with 3pt horizontal padding and 1.5pt inner gutter.
+        XCTAssertEqual(byID["E"]!.frame.width, 199.17, accuracy: 0.5)
+        XCTAssertEqual(byID["A"]!.frame.width, 98.83, accuracy: 0.5)
 
         // Verify zero pairwise frame overlap.
         for i in 0..<placed.count {

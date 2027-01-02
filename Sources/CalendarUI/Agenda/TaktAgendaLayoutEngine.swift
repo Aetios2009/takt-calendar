@@ -25,8 +25,116 @@ public struct AgendaDaySection: Identifiable, Equatable, Sendable {
     public let rows: [AgendaEventRow]
 }
 
+/// A free-time gap (> 30 min) between non-overlapping timed events in an Agenda day section.
+public struct AgendaFreeGap: Identifiable, Equatable, Sendable {
+    public var id: String { "gap-\(Int(start.timeIntervalSince1970))-\(Int(end.timeIntervalSince1970))" }
+    public let start: Date
+    public let end: Date
+
+    public var durationMinutes: Int {
+        max(0, Int(round(end.timeIntervalSince(start) / 60.0)))
+    }
+
+    public var formattedLabel: String {
+        let hours = durationMinutes / 60
+        let mins = durationMinutes % 60
+        if hours > 0 && mins > 0 {
+            return "\(hours)h \(mins)m free"
+        } else if hours > 0 {
+            return "\(hours)h free"
+        }
+        return "\(mins)m free"
+    }
+}
+
+/// Pure filter options for the Agenda inline filter bar.
+public enum AgendaFilterChip: String, CaseIterable, Identifiable, Sendable {
+    case all = "All"
+    case meetings = "Meetings"
+    case allDay = "All-day"
+    case declined = "Declined"
+
+    public var id: String { rawValue }
+
+    public func matches(_ event: TaktGridEventItem) -> Bool {
+        switch self {
+        case .all:
+            return true
+        case .meetings:
+            return event.meetingURL != nil
+        case .allDay:
+            return event.isAllDay
+        case .declined:
+            return event.isDeclined
+        }
+    }
+}
+
 /// Pure chronological grouping engine for Agenda View.
 public enum TaktAgendaLayoutEngine {
+    /// Returns a formatted Markdown agenda summary for a day section.
+    public static func markdownSummary(
+        for section: AgendaDaySection,
+        use24HourTime: Bool,
+        timeZone: TimeZone
+    ) -> String {
+        let headerTitle: String
+        if let primary = section.primaryLabel {
+            headerTitle = "\(primary) — \(section.formattedDateLabel)"
+        } else {
+            headerTitle = section.formattedDateLabel
+        }
+        var lines = ["## \(headerTitle)"]
+        if section.rows.isEmpty {
+            lines.append("- No events")
+            return lines.joined(separator: "\n")
+        }
+        for row in section.rows {
+            let item = row.event
+            let timeText = item.isAllDay
+                ? "All-day"
+                : TaktGridFormatting.timeRange(
+                    start: item.startDate,
+                    end: item.endDate,
+                    use24HourTime: use24HourTime,
+                    timeZone: timeZone
+                )
+            var line = "- **\(timeText)** · \(item.title)"
+            if let badge = row.multiDayBadge {
+                line += " (\(badge))"
+            }
+            if let meetingURL = item.meetingURL {
+                line += " — [Join](\(meetingURL.absoluteString))"
+            }
+            lines.append(line)
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Computes free-time gap (> 30 min) keyed by the preceding row's `id` within ordered timed rows.
+    public static func freeGapsByPrecedingRowID(
+        in timedRows: [AgendaEventRow],
+        minimumGapMinutes: Int = 30
+    ) -> [String: AgendaFreeGap] {
+        guard timedRows.count >= 2 else { return [:] }
+        var gaps: [String: AgendaFreeGap] = [:]
+        var latestEnd = timedRows[0].event.endDate
+        for index in 1..<timedRows.count {
+            let prev = timedRows[index - 1]
+            let next = timedRows[index]
+            if next.event.startDate > latestEnd {
+                let gapMinutes = next.event.startDate.timeIntervalSince(latestEnd) / 60.0
+                if gapMinutes > Double(minimumGapMinutes) {
+                    gaps[prev.id] = AgendaFreeGap(start: latestEnd, end: next.event.startDate)
+                }
+            }
+            if next.event.endDate > latestEnd {
+                latestEnd = next.event.endDate
+            }
+        }
+        return gaps
+    }
+
     /// Groups visible events into chronological day sections across `[range.start, range.end)`.
     /// - Empty future days are skipped so the list stays dense.
     /// - `Today` always renders at the top (showing `"No events"` when empty).

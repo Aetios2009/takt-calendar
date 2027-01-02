@@ -39,6 +39,7 @@ public struct TaktEventEditorView: View {
     @State private var isShowingDeleteConfirm = false
 
     @FocusState private var isTitleFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
         state: CalendarAppState,
@@ -115,7 +116,7 @@ public struct TaktEventEditorView: View {
                 topActionRow(draft: draftBinding)
 
                 ScrollView(.vertical, showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 11) {
                         // 1. Event Title
                         titleSection(draft: draftBinding)
 
@@ -163,8 +164,14 @@ public struct TaktEventEditorView: View {
                         metadataSection(draft: draftBinding)
                     }
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, 12)
+                    .id(currentDraft.existingEventID?.uuidString ?? currentDraft.id.uuidString)
+                    .transition(.opacity)
                 }
+                .animation(
+                    reduceMotion ? nil : .easeInOut(duration: 0.16),
+                    value: currentDraft.existingEventID?.uuidString ?? currentDraft.id.uuidString
+                )
 
                 if let validationMessage {
                     HStack(spacing: 6) {
@@ -380,10 +387,12 @@ public struct TaktEventEditorView: View {
             } else {
                 Menu {
                     ForEach(writableCalendars) { candidate in
+                        let candidateColor = state.color(for: candidate).color
                         Button {
                             draft.wrappedValue.calendarID = candidate.id
                         } label: {
-                            HStack {
+                            HStack(spacing: 6) {
+                                Image(nsImage: Self.calendarSwatchImage(color: NSColor(candidateColor)))
                                 Text(candidate.title)
                                 if candidate.id == draft.wrappedValue.calendarID {
                                     Image(systemName: "checkmark")
@@ -464,6 +473,17 @@ public struct TaktEventEditorView: View {
         .padding(.vertical, 2)
     }
 
+    private static func calendarSwatchImage(color: NSColor) -> NSImage {
+        let size = NSSize(width: 10, height: 10)
+        let image = NSImage(size: size, flipped: false) { rect in
+            color.setFill()
+            NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 2.5, yRadius: 2.5).fill()
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+
     private func colorSwatchDot(
         color: Color,
         isSelected: Bool,
@@ -481,6 +501,11 @@ public struct TaktEventEditorView: View {
                             .strokeBorder(theme.textPrimary.color.opacity(0.85), lineWidth: 1.5)
                     }
                 }
+                .scaleEffect(isSelected ? 1.15 : 1.0)
+                .animation(
+                    reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.72),
+                    value: isSelected
+                )
         }
         .buttonStyle(.plain)
         .help(helpText)
@@ -633,6 +658,30 @@ public struct TaktEventEditorView: View {
                         isDisabled: isReadOnly,
                         timeZone: tz
                     )
+                }
+
+                if tz.secondsFromGMT(for: draft.wrappedValue.startDate)
+                    != TimeZone.current.secondsFromGMT(for: draft.wrappedValue.startDate) {
+                    let localTZ = TimeZone.current
+                    let timeFmt = state.effectiveUses24HourTime ? "HH:mm" : "h:mm a"
+                    let localStart = TaktGridFormatting.formattedDate(
+                        draft.wrappedValue.startDate,
+                        format: timeFmt,
+                        timeZone: localTZ
+                    )
+                    let localEnd = TaktGridFormatting.formattedDate(
+                        draft.wrappedValue.endDate,
+                        format: timeFmt,
+                        timeZone: localTZ
+                    )
+                    let abbr = localTZ.abbreviation(for: draft.wrappedValue.startDate) ?? ""
+                    HStack(spacing: 4) {
+                        Spacer().frame(width: 14)
+                        Text("\(localStart) → \(localEnd) \(abbr) (your time)")
+                            .font(.system(size: 10.5).monospacedDigit())
+                            .foregroundStyle(theme.textMuted.color)
+                            .lineLimit(1)
+                    }
                 }
 
                 if isShowingDurationChips && !isReadOnly {
@@ -834,7 +883,7 @@ public struct TaktEventEditorView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "video.fill")
                             .font(.system(size: 11))
-                        Text("Join Meeting")
+                        Text(EventEditorLogic.meetingJoinLabel(for: url))
                             .font(.system(size: 12.5, weight: .medium))
                     }
                     .foregroundStyle(primaryCTAForeground)
@@ -945,38 +994,14 @@ public struct TaktEventEditorView: View {
             if !draft.wrappedValue.attendees.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach(draft.wrappedValue.attendees) { attendee in
-                        HStack(spacing: 7) {
-                            Text(String((attendee.displayName ?? attendee.email).prefix(1)).uppercased())
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(theme.textSecondary.color)
-                                .frame(width: 20, height: 20)
-                                .background(theme.bgElevated.color)
-                                .clipShape(Circle())
-
-                            Text(attendee.displayName ?? attendee.email)
-                                .font(.system(size: 12))
-                                .foregroundStyle(theme.textPrimary.color)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-
-                            Spacer(minLength: 4)
-
-                            Circle()
-                                .fill(rsvpDotColor(attendee.responseStatus))
-                                .frame(width: 8, height: 8)
-                                .help(attendee.responseStatus.rawValue)
-
-                            if !isReadOnly && !attendee.isSelf {
-                                Button {
-                                    draft.wrappedValue.attendees.removeAll { $0.id == attendee.id }
-                                } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 8.5, weight: .semibold))
-                                        .foregroundStyle(theme.textMuted.color)
-                                }
-                                .buttonStyle(.plain)
+                        AttendeeChipRow(
+                            attendee: attendee,
+                            statusColor: rsvpDotColor(attendee.responseStatus),
+                            canRemove: !isReadOnly && !attendee.isSelf,
+                            onRemove: {
+                                draft.wrappedValue.attendees.removeAll { $0.id == attendee.id }
                             }
-                        }
+                        )
                         .padding(.leading, 20)
                     }
                 }
@@ -1072,7 +1097,7 @@ public struct TaktEventEditorView: View {
                         .font(TaktTypography.inspectorFieldFont)
                         .foregroundStyle(theme.textSecondary.color)
                         .scrollContentBackground(.hidden)
-                        .frame(minHeight: 54, maxHeight: 140)
+                        .frame(minHeight: 54, maxHeight: 220)
                 }
             }
         }
@@ -1097,19 +1122,6 @@ public struct TaktEventEditorView: View {
     }
 
     private func metadataRows(draft: Binding<EventDraft>) -> some View {
-        let selectedColorID = draft.wrappedValue.colorID?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let colorLabel = Self.googleEventColorOptions.first { $0.id == selectedColorID }?.name ?? "Calendar default"
-        let calColor = activeCalendar.map { state.color(for: $0).color } ?? theme.eventPalette.blue.color
-        let activeColorSwatch: Color = {
-            guard let id = selectedColorID, !id.isEmpty else { return calColor }
-            return theme.resolveColor(
-                googleColorID: id,
-                isEvent: true,
-                originalHex: TaktColorSlot.googleEventHex(for: id),
-                useOriginalGoogleColors: state.preferences.useOriginalGoogleColors
-            ).color
-        }()
-
         let availabilityLabel = draft.wrappedValue.transparency == .opaque ? "Busy" : "Free"
         let visibilityLabel: String = {
             switch draft.wrappedValue.visibility {
@@ -1122,33 +1134,6 @@ public struct TaktEventEditorView: View {
         let reminderPresets = [5, 10, 15, 30, 60]
 
         return VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Text("Color")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(theme.textMuted.color)
-                Spacer()
-                Menu {
-                    Button {
-                        draft.wrappedValue.colorID = nil
-                    } label: {
-                        menuOptionLabel("Calendar default", isSelected: selectedColorID == nil || selectedColorID?.isEmpty == true)
-                    }
-                    ForEach(Self.googleEventColorOptions, id: \.id) { option in
-                        Button {
-                            draft.wrappedValue.colorID = option.id
-                        } label: {
-                            menuOptionLabel(option.name, isSelected: selectedColorID == option.id)
-                        }
-                    }
-                } label: {
-                    inspectorMenuPill(text: colorLabel, swatchColor: activeColorSwatch)
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .disabled(isReadOnly)
-            }
-
             HStack {
                 Text("Availability")
                     .font(.system(size: 11.5))
@@ -1373,6 +1358,50 @@ public struct TaktEventEditorView: View {
 
     private var usefulShortcutsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
+            Button {
+                if let newDraft = EventEditorLogic.makeNewDraft(
+                    selectedDate: state.selectedDate,
+                    calendars: state.calendars,
+                    accounts: state.accounts,
+                    visibleCalendarIDs: state.visibleCalendarIDs,
+                    defaultDurationMinutes: state.preferences.defaultEventDurationMinutes,
+                    defaultReminderMinutes: state.preferences.defaultReminderMinutes
+                ) {
+                    state.activeDraft = newDraft
+                    state.presentEvent(id: nil)
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text("New event")
+                        .font(.system(size: 12, weight: .medium))
+                    Spacer(minLength: 4)
+                    Text("C")
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundStyle(theme.textMuted.color)
+                        .padding(.horizontal, 5)
+                        .frame(minWidth: 18, minHeight: 17)
+                        .background(theme.bgSidebar.color)
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .strokeBorder(theme.borderSubtle.color, lineWidth: TaktMetrics.hairlineWidth())
+                        }
+                }
+                .foregroundStyle(theme.textPrimary.color)
+                .padding(.horizontal, 9)
+                .frame(height: 30)
+                .background(theme.bgElevated.color)
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(theme.borderSubtle.color, lineWidth: TaktMetrics.hairlineWidth())
+                }
+            }
+            .buttonStyle(.plain)
+            .padding(.bottom, 4)
+
             Text("Useful shortcuts")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(theme.textMuted.color)
@@ -1388,16 +1417,17 @@ public struct TaktEventEditorView: View {
                         Spacer(minLength: 8)
 
                         Text(shortcut.keycap)
-                            .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
                             .foregroundStyle(theme.textSecondary.color)
                             .padding(.horizontal, 5.5)
-                            .frame(minWidth: 20, minHeight: 19)
+                            .frame(minWidth: 21, minHeight: 19)
                             .background(theme.bgElevated.color)
-                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
                             .overlay {
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    .strokeBorder(theme.borderSubtle.color, lineWidth: TaktMetrics.hairlineWidth())
+                                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                    .strokeBorder(theme.borderStrong.color.opacity(0.65), lineWidth: TaktMetrics.hairlineWidth())
                             }
+                            .shadow(color: Color.black.opacity(theme.isDark ? 0.25 : 0.06), radius: 0, x: 0, y: 1)
                     }
                 }
             }
@@ -1481,7 +1511,7 @@ public struct TaktEventEditorView: View {
 
     private var sectionDivider: some View {
         Rectangle()
-            .fill(theme.borderSubtle.color)
+            .fill(theme.borderSubtle.color.opacity(0.6))
             .frame(height: TaktMetrics.hairlineWidth())
     }
 
@@ -1707,6 +1737,64 @@ public struct TaktEventEditorView: View {
     }
 }
 
+private struct AttendeeChipRow: View {
+    @Environment(\.taktTheme) private var theme
+    let attendee: EventAttendee
+    let statusColor: Color
+    let canRemove: Bool
+    let onRemove: () -> Void
+    @State private var isHovered = false
+
+    private var initials: String {
+        let source = (attendee.displayName ?? attendee.email)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = source.split(whereSeparator: { $0 == " " || $0 == "." || $0 == "_" })
+        if parts.count >= 2 {
+            return String(parts[0].prefix(1) + parts[1].prefix(1)).uppercased()
+        }
+        return String(source.prefix(2)).uppercased()
+    }
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Text(initials)
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(theme.textSecondary.color)
+                .frame(width: 21, height: 21)
+                .background(theme.bgElevated.color)
+                .clipShape(Circle())
+                .overlay {
+                    Circle()
+                        .strokeBorder(statusColor.opacity(0.85), lineWidth: 1.5)
+                }
+                .help(attendee.responseStatus.rawValue)
+
+            Text(attendee.displayName ?? attendee.email)
+                .font(.system(size: 12))
+                .foregroundStyle(theme.textPrimary.color)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 4)
+
+            if canRemove && isHovered {
+                Button(action: onRemove) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(theme.textMuted.color)
+                        .frame(width: 18, height: 18)
+                        .background(theme.bgHover.color)
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Remove guest")
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+    }
+}
+
 private struct EditorHeaderIconButton: View {
     @Environment(\.taktTheme) private var theme
     let systemImage: String
@@ -1839,8 +1927,9 @@ private struct CustomRRULEBuilderView: View {
                                 selectedWeekdays.insert(day)
                             }
                         } label: {
-                            Text(String(day.rawValue.prefix(1)))
-                                .font(.system(size: 11, weight: .semibold))
+                            let label = day.rawValue.prefix(1) + day.rawValue.dropFirst().prefix(1).lowercased()
+                            Text(label)
+                                .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(isSelected ? accentForeground : theme.textSecondary.color)
                                 .frame(width: 28, height: 24)
                                 .background(isSelected ? theme.accent.color : theme.bgElevated.color)

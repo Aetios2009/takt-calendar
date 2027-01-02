@@ -67,41 +67,52 @@ public struct TaktSidebarView: View {
             .padding(.top, TaktMetrics.sidebarTopClearance)
             .padding(.horizontal, TaktMetrics.sidebarHorizontalPadding)
 
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(groupedAccounts, id: \.header) { group in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(group.header)
-                                .font(TaktTypography.sidebarAccountHeaderFont)
-                                .tracking(0.7)
-                                .foregroundStyle(theme.textMuted.color)
-                                .padding(.horizontal, TaktMetrics.sidebarHorizontalPadding)
+            ZStack(alignment: .bottom) {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(groupedAccounts, id: \.header) { group in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(group.header)
+                                    .font(TaktTypography.sidebarAccountHeaderFont)
+                                    .tracking(0.7)
+                                    .foregroundStyle(theme.textMuted.color)
+                                    .padding(.horizontal, TaktMetrics.sidebarHorizontalPadding)
 
-                            ForEach(group.accounts) { account in
-                                accountSection(account)
+                                ForEach(group.accounts) { account in
+                                    accountSection(account)
+                                }
+                            }
+                        }
+
+                        // Orphaned local calendars (defensive fallback if calendars exist without matching account)
+                        let accountIDs = Set(state.accounts.map(\.id))
+                        let orphanCalendars = state.calendars.filter { !accountIDs.contains($0.accountID) }
+                        if !orphanCalendars.isEmpty {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("LOCAL")
+                                    .font(TaktTypography.sidebarAccountHeaderFont)
+                                    .tracking(0.7)
+                                    .foregroundStyle(theme.textMuted.color)
+                                    .padding(.horizontal, TaktMetrics.sidebarHorizontalPadding)
+                                    .padding(.bottom, 2)
+                                ForEach(orphanCalendars) { calendar in
+                                    calendarRow(calendar, isLocal: true)
+                                }
                             }
                         }
                     }
-
-                    // Orphaned local calendars (defensive fallback if calendars exist without matching account)
-                    let accountIDs = Set(state.accounts.map(\.id))
-                    let orphanCalendars = state.calendars.filter { !accountIDs.contains($0.accountID) }
-                    if !orphanCalendars.isEmpty {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("LOCAL")
-                                .font(TaktTypography.sidebarAccountHeaderFont)
-                                .tracking(0.7)
-                                .foregroundStyle(theme.textMuted.color)
-                                .padding(.horizontal, TaktMetrics.sidebarHorizontalPadding)
-                                .padding(.bottom, 2)
-                            ForEach(orphanCalendars) { calendar in
-                                calendarRow(calendar, isLocal: true)
-                            }
-                        }
-                    }
+                    .padding(.top, 18)
+                    .padding(.bottom, 18)
                 }
-                .padding(.top, 18)
-                .padding(.bottom, 10)
+
+                // Soft bottom fade above the pinned footer
+                LinearGradient(
+                    colors: [theme.bgSidebar.color.opacity(0), theme.bgSidebar.color],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 18)
+                .allowsHitTesting(false)
             }
 
             // Bottom pinned "?" shortcuts button + "+ Add calendar account"
@@ -171,13 +182,15 @@ public struct TaktSidebarView: View {
     private func accountSection(_ account: Account) -> some View {
         let syncSummary = state.accountSyncSummaries[account.id]
         let needsReauth = syncSummary?.needsReauth == true
+        let errorSummary = syncSummary?.lastErrorSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasError = !(errorSummary ?? "").isEmpty
         let accountCalendars = state.calendars.filter { $0.accountID == account.id }
         let isCollapsed = collapsedAccountIDs.contains(account.id)
 
         return VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 6) {
                 Button {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                         if isCollapsed {
                             collapsedAccountIDs.remove(account.id)
                         } else {
@@ -186,10 +199,12 @@ public struct TaktSidebarView: View {
                     }
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                        Image(systemName: "chevron.right")
                             .font(.system(size: 8.5, weight: .semibold))
                             .foregroundStyle(theme.textMuted.color)
                             .frame(width: 10, height: 10)
+                            .rotationEffect(.degrees(isCollapsed ? 0 : 90))
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isCollapsed)
 
                         AccountInitialsAvatar(
                             name: account.displayName,
@@ -201,6 +216,13 @@ public struct TaktSidebarView: View {
                             .foregroundStyle(theme.textSecondary.color)
                             .lineLimit(1)
                             .truncationMode(.middle)
+
+                        if needsReauth || hasError {
+                            Circle()
+                                .fill(needsReauth ? theme.rsvpTentative.color : theme.rsvpDeclined.color)
+                                .frame(width: 6, height: 6)
+                                .help(errorSummary ?? "Account needs reconnection")
+                        }
 
                         Spacer(minLength: 0)
                     }
@@ -234,9 +256,13 @@ public struct TaktSidebarView: View {
             .help(account.emailOrHandle ?? account.displayName)
 
             if !isCollapsed {
-                ForEach(accountCalendars) { calendar in
-                    calendarRow(calendar, isLocal: account.provider == .local)
+                VStack(alignment: .leading, spacing: 1) {
+                    ForEach(accountCalendars) { calendar in
+                        calendarRow(calendar, isLocal: account.provider == .local)
+                    }
                 }
+                .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .top)))
+                .clipped()
             }
         }
     }
@@ -392,53 +418,89 @@ private struct SidebarCalendarRowView: View {
 
     var body: some View {
         ZStack {
-            Button {
-                if NSEvent.modifierFlags.contains(.option) {
-                    onIsolate()
-                } else {
-                    onToggleVisibility()
-                }
-            } label: {
-                HStack(spacing: 9) {
-                    RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                        .fill(isVisible ? swatchColor : Color.clear)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                                .strokeBorder(swatchColor.opacity(isVisible ? 0 : 0.65), lineWidth: 1.5)
-                        )
-                        .frame(width: 10, height: 10)
-
-                    Text(calendar.title)
-                        .font(TaktTypography.sidebarCalendarRowFont)
-                        .tracking(-0.1)
-                        .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textSecondary.color)
-                        .opacity(isVisible ? 1.0 : 0.45)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-
-                    Spacer(minLength: 4)
-
-                    if calendar.isReadOnly {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(theme.textMuted.color)
-                            .opacity(isHovered ? 0.9 : 0.45)
-                            .help("Read-only calendar")
+            HStack(spacing: 2) {
+                Button {
+                    if NSEvent.modifierFlags.contains(.option) {
+                        onIsolate()
+                    } else {
+                        onToggleVisibility()
                     }
+                } label: {
+                    HStack(spacing: 8) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(isVisible ? swatchColor : Color.clear)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .strokeBorder(swatchColor.opacity(isVisible ? 0 : 0.65), lineWidth: 1.5)
+                                )
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 7.5, weight: .bold))
+                                .foregroundStyle(Color.white)
+                                .scaleEffect(isVisible ? 1 : 0.5)
+                                .opacity(isVisible ? 1 : 0)
+                        }
+                        .frame(width: 13, height: 13)
+                        .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.78), value: isVisible)
+
+                        Text(calendar.title)
+                            .font(TaktTypography.sidebarCalendarRowFont)
+                            .tracking(-0.1)
+                            .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textSecondary.color)
+                            .opacity(isVisible ? 1.0 : 0.45)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        Spacer(minLength: 4)
+
+                        if calendar.isReadOnly && !isHovered {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(theme.textMuted.color)
+                                .opacity(0.45)
+                                .help("Read-only calendar")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 6)
-                .frame(height: 22)
-                .background(isHovered ? theme.bgHover.color : .clear)
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityAction(named: isIsolated ? "Show All Calendars" : "Show Only This Calendar", onIsolate)
+                .accessibilityAction(named: isVisible ? "Hide Calendar" : "Show Calendar", onToggleVisibility)
+                .accessibilityAction(named: "Export .ics…", onExportICS)
+                .accessibilityAction(named: "Copy Calendar ID", onCopyID)
+                .conditionalAccessibilityAction(isLocal, named: "Rename…", action: onRename)
+                .conditionalAccessibilityAction(isLocal, named: "Delete Calendar…", action: onDelete)
+
+                Menu {
+                    Button(isIsolated ? "Show All Calendars" : "Show Only This Calendar", action: onIsolate)
+                    Button(isVisible ? "Hide Calendar" : "Show Calendar", action: onToggleVisibility)
+                    Divider()
+                    Button("Export .ics…", action: onExportICS)
+                    Button("Copy Calendar ID", action: onCopyID)
+                    if isLocal {
+                        Divider()
+                        Button("Rename…", action: onRename)
+                        Button("Delete Calendar…", role: .destructive, action: onDelete)
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(theme.textSecondary.color)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 18, height: 18)
+                .opacity(isHovered ? 1 : 0)
+                .allowsHitTesting(isHovered)
+                .help("Calendar actions")
             }
-            .buttonStyle(.plain)
-            .accessibilityAction(named: isIsolated ? "Show All Calendars" : "Show Only This Calendar", onIsolate)
-            .accessibilityAction(named: isVisible ? "Hide Calendar" : "Show Calendar", onToggleVisibility)
-            .accessibilityAction(named: "Export .ics…", onExportICS)
-            .accessibilityAction(named: "Copy Calendar ID", onCopyID)
-            .conditionalAccessibilityAction(isLocal, named: "Rename…", action: onRename)
-            .conditionalAccessibilityAction(isLocal, named: "Delete Calendar…", action: onDelete)
+            .padding(.horizontal, 6)
+            .frame(height: 22)
+            .background(isHovered ? theme.bgHover.color : .clear)
+            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
 
             // Native AppKit NSMenu right-click overlay
             RightClickNSMenuOverlay(buildMenu: buildContextMenu)

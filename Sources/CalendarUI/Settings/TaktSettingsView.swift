@@ -123,6 +123,7 @@ public struct TaktSettingsView: View {
         self.onCancelGoogleSignIn = onCancelGoogleSignIn
     }
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var theme: TaktTheme {
         state.resolvedTheme
     }
@@ -139,6 +140,7 @@ public struct TaktSettingsView: View {
                 Label(SettingsTab.general.displayName, systemImage: SettingsTab.general.systemImage)
             }
             .tag(SettingsTab.general)
+            .accessibilityIdentifier(TaktAccessibilityID.Settings.tabGeneral)
 
             AccountsSettingsTab(
                 state: state,
@@ -153,19 +155,23 @@ public struct TaktSettingsView: View {
                 Label(SettingsTab.accounts.displayName, systemImage: SettingsTab.accounts.systemImage)
             }
             .tag(SettingsTab.accounts)
+            .accessibilityIdentifier(TaktAccessibilityID.Settings.tabAccounts)
 
             ShortcutsSettingsTab()
                 .tabItem {
                     Label(SettingsTab.shortcuts.displayName, systemImage: SettingsTab.shortcuts.systemImage)
                 }
                 .tag(SettingsTab.shortcuts)
+                .accessibilityIdentifier(TaktAccessibilityID.Settings.tabShortcuts)
         }
+        .animation(MotionSpec.animation(MotionSpec.tabCrossfade, reduceMotion: reduceMotion), value: state.activeSettingsTab)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .frame(width: TaktMetrics.settingsWidth, height: TaktMetrics.settingsHeight)
+        .frame(width: TaktMetrics.settingsWidth, height: max(TaktMetrics.settingsHeight, 490))
         .background(currentTheme.bgCanvas.color)
         .background(SettingsWindowAppearanceConfigurator(theme: currentTheme))
         .taktTheme(currentTheme)
         .preferredColorScheme(currentTheme.colorScheme)
+        .accessibilityIdentifier(TaktAccessibilityID.Settings.root)
     }
 }
 

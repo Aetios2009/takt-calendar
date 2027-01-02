@@ -1,8 +1,13 @@
+import AppKit
 import SwiftUI
 
 /// Read-only `Settings → Shortcuts` tab showing MVP-active shortcuts only (`VISUAL_SPEC.md` §11.3).
 struct ShortcutsSettingsTab: View {
     @Environment(\.taktTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var searchQuery = ""
+    @State private var didCopyAll = false
+    @State private var copyResetTask: Task<Void, Never>?
 
     private struct ShortcutItem: Identifiable {
         let id: String
@@ -41,12 +46,80 @@ struct ShortcutsSettingsTab: View {
         ShortcutItem(["⌘,"], "Settings")
     ]
 
+    private var trimmedQuery: String {
+        searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var filteredNavigationShortcuts: [ShortcutItem] {
+        filterShortcuts(navigationShortcuts)
+    }
+
+    private var filteredEventAndAppShortcuts: [ShortcutItem] {
+        filterShortcuts(eventAndAppShortcuts)
+    }
+
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top, spacing: 14) {
-                    shortcutColumn(title: "Navigation", items: navigationShortcuts)
-                    shortcutColumn(title: "Events & App", items: eventAndAppShortcuts)
+                HStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(taktSymbol: .search)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.textMuted.color)
+                        TextField("Filter shortcuts…", text: $searchQuery)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12))
+                            .foregroundStyle(theme.textPrimary.color)
+                            .accessibilityIdentifier(TaktAccessibilityID.Settings.shortcutsSearch)
+                        if !searchQuery.isEmpty {
+                            Button {
+                                searchQuery = ""
+                            } label: {
+                                Image(taktSymbol: .clearCircle)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(theme.textMuted.color)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Clear filter")
+                        }
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(theme.bgElevated.color)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(theme.borderSubtle.color, lineWidth: 1)
+                    )
+
+                    Button(action: copyAllShortcuts) {
+                        Label(
+                            didCopyAll ? "Copied" : "Copy All",
+                            systemImage: didCopyAll ? TaktSymbol.check.systemName : TaktSymbol.copy.systemName
+                        )
+                        .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .controlSize(.small)
+                    .accessibilityIdentifier(TaktAccessibilityID.Settings.shortcutsCopyAll)
+                }
+
+                if filteredNavigationShortcuts.isEmpty && filteredEventAndAppShortcuts.isEmpty {
+                    Text("No shortcuts match \"\(trimmedQuery)\".")
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.textMuted.color)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 28)
+                } else {
+                    HStack(alignment: .top, spacing: 14) {
+                        if !filteredNavigationShortcuts.isEmpty {
+                            shortcutColumn(title: "Navigation", items: filteredNavigationShortcuts)
+                        }
+                        if !filteredEventAndAppShortcuts.isEmpty {
+                            shortcutColumn(title: "Events & App", items: filteredEventAndAppShortcuts)
+                        }
+                    }
                 }
 
                 Text("Custom shortcut editing, inline search (Cmd+F), and Go to Date (Cmd+G) are planned for a future release.")
@@ -61,6 +134,51 @@ struct ShortcutsSettingsTab: View {
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(theme.bgCanvas.color)
+        .onDisappear {
+            copyResetTask?.cancel()
+            copyResetTask = nil
+        }
+    }
+
+    private func filterShortcuts(_ items: [ShortcutItem]) -> [ShortcutItem] {
+        guard !trimmedQuery.isEmpty else { return items }
+        return items.filter { item in
+            item.action.localizedCaseInsensitiveContains(trimmedQuery)
+                || item.keys.contains { $0.localizedCaseInsensitiveContains(trimmedQuery) }
+        }
+    }
+
+    private func copyAllShortcuts() {
+        let formatSection: (String, [ShortcutItem]) -> String = { title, items in
+            let lines = items.map { item in
+                let sep = item.separator.isEmpty ? " " : " \(item.separator) "
+                return "- \(item.keys.joined(separator: sep)): \(item.action)"
+            }
+            return ([title] + lines).joined(separator: "\n")
+        }
+        let text = [
+            "Takt Keyboard Shortcuts",
+            "",
+            formatSection("Navigation", navigationShortcuts),
+            "",
+            formatSection("Events & App", eventAndAppShortcuts)
+        ].joined(separator: "\n")
+
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+
+        copyResetTask?.cancel()
+        MotionSpec.withMotion(MotionSpec.hoverFade, reduceMotion: reduceMotion) {
+            didCopyAll = true
+        }
+        copyResetTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled else { return }
+            MotionSpec.withMotion(MotionSpec.hoverFade, reduceMotion: reduceMotion) {
+                didCopyAll = false
+            }
+        }
     }
 
     private func shortcutColumn(title: String, items: [ShortcutItem]) -> some View {

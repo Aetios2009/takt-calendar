@@ -46,8 +46,10 @@ public struct TaktMenuBarPopoverView: View {
     private let onOpenSettings: () -> Void
     private let onQuit: () -> Void
     private let onSelectEvent: ((EventOccurrence) -> Void)?
+    private let onOpenMeetingURL: ((URL) -> Void)?
 
     @State private var hoveredOccurrenceID: String?
+    @State private var copiedOccurrenceID: String?
 
     public init(
         state: CalendarAppState,
@@ -57,7 +59,8 @@ public struct TaktMenuBarPopoverView: View {
         onOpenMainWindow: @escaping () -> Void = {},
         onOpenSettings: @escaping () -> Void = {},
         onQuit: @escaping () -> Void = {},
-        onSelectEvent: ((EventOccurrence) -> Void)? = nil
+        onSelectEvent: ((EventOccurrence) -> Void)? = nil,
+        onOpenMeetingURL: ((URL) -> Void)? = nil
     ) {
         self.state = state
         self.overrideTheme = theme
@@ -67,6 +70,7 @@ public struct TaktMenuBarPopoverView: View {
         self.onOpenSettings = onOpenSettings
         self.onQuit = onQuit
         self.onSelectEvent = onSelectEvent
+        self.onOpenMeetingURL = onOpenMeetingURL
     }
 
     private var theme: TaktTheme {
@@ -90,10 +94,37 @@ public struct TaktMenuBarPopoverView: View {
         )
     }
 
+    private var heroOccurrence: (occurrence: EventOccurrence, isLive: Bool)? {
+        let eligible = state.occurrences.filter { occ in
+            let event = occ.masterEvent
+            guard event.status != .cancelled, !event.isAllDay, event.eventType != .workingLocation else {
+                return false
+            }
+            guard state.visibleCalendarIDs.contains(event.calendarID) else { return false }
+            return occ.occurrenceEnd > now
+        }
+        if let live = eligible
+            .filter({ $0.occurrenceStart <= now })
+            .sorted(by: { $0.occurrenceEnd < $1.occurrenceEnd })
+            .first {
+            return (live, true)
+        }
+        if let soon = eligible
+            .filter({ $0.occurrenceStart > now && $0.occurrenceStart.timeIntervalSince(now) <= 300 })
+            .sorted(by: { $0.occurrenceStart < $1.occurrenceStart })
+            .first {
+            return (soon, false)
+        }
+        return nil
+    }
+
     public var body: some View {
         let currentTheme = theme
         VStack(spacing: 0) {
             headerBar(theme: currentTheme)
+            if let hero = heroOccurrence {
+                activeMeetingHeroCard(occurrence: hero.occurrence, isLive: hero.isLive, theme: currentTheme)
+            }
             hairlineDivider(theme: currentTheme)
             upcomingList(theme: currentTheme)
             hairlineDivider(theme: currentTheme)
@@ -130,17 +161,119 @@ public struct TaktMenuBarPopoverView: View {
         .frame(height: 38)
     }
 
+    private func activeMeetingHeroCard(
+        occurrence: EventOccurrence,
+        isLive: Bool,
+        theme: TaktTheme
+    ) -> some View {
+        let event = occurrence.masterEvent
+        let meetingURL = event.meetingURL
+            ?? MeetingLinkExtractor.extractURL(location: event.location, notes: event.notes)
+        let total = max(1, occurrence.occurrenceEnd.timeIntervalSince(occurrence.occurrenceStart))
+        let elapsed = max(0, min(total, now.timeIntervalSince(occurrence.occurrenceStart)))
+        let progress = elapsed / total
+        let remainingText = TaktMenuBarFormatter.compactDuration(
+            seconds: max(1, occurrence.occurrenceEnd.timeIntervalSince(now))
+        )
+        let untilStartText = TaktMenuBarFormatter.compactDuration(
+            seconds: max(1, occurrence.occurrenceStart.timeIntervalSince(now))
+        )
+        let ctaForeground: Color = theme.accent.contrastRatio(with: .white) >= 3.2
+            ? TaktColor.white.color
+            : theme.todayText.color
+
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(isLive ? "In progress" : "Starting soon")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(isLive ? theme.nowLine.color : theme.accent.color)
+                        Text("·")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(theme.textMuted.color)
+                        Text(isLive ? "\(remainingText) left" : "in \(untilStartText)")
+                            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(theme.textSecondary.color)
+                    }
+                    Text(TaktMenuBarFormatter.sanitizedTitle(event.title))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(theme.textPrimary.color)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+
+                Spacer(minLength: 4)
+
+                if let url = meetingURL {
+                    Button {
+                        if let onOpenMeetingURL {
+                            onOpenMeetingURL(url)
+                        } else {
+                            NSWorkspace.shared.open(url)
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "video.fill")
+                                .font(.system(size: 9.5))
+                            Text("Join")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .foregroundStyle(ctaForeground)
+                        .padding(.horizontal, 10)
+                        .frame(height: 24)
+                        .background(theme.accent.color)
+                        .clipShape(Capsule(style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help(EventEditorLogic.meetingJoinLabel(for: url))
+                }
+            }
+
+            if isLive {
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule(style: .continuous)
+                            .fill(theme.borderSubtle.color.opacity(0.6))
+                        Capsule(style: .continuous)
+                            .fill(theme.nowLine.color)
+                            .frame(width: max(4, proxy.size.width * progress))
+                    }
+                }
+                .frame(height: 3)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(theme.bgElevated.color.opacity(0.75))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(theme.borderSubtle.color.opacity(0.8), lineWidth: TaktMetrics.hairlineWidth())
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
+    }
+
     @ViewBuilder
     private func upcomingList(theme: TaktTheme) -> some View {
         let sections = daySections
         if sections.isEmpty {
-            VStack {
-                Text(TaktMenuBarFormatter.emptyStateText)
-                    .font(.system(size: 12.5, weight: .regular))
+            VStack(spacing: 6) {
+                Image(systemName: "calendar.badge.checkmark")
+                    .font(.system(size: 20, weight: .light))
+                    .foregroundStyle(theme.textMuted.color.opacity(0.85))
+                Text("All clear")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(theme.textPrimary.color)
+                Text("No upcoming events for the next \(horizonDays) days.")
+                    .font(.system(size: 11.5))
                     .foregroundStyle(theme.textMuted.color)
+                    .multilineTextAlignment(.center)
             }
+            .padding(.horizontal, 20)
             .frame(maxWidth: .infinity)
-            .frame(height: 88)
+            .frame(height: 118)
         } else {
             ScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -179,39 +312,72 @@ public struct TaktMenuBarPopoverView: View {
         )
         let isHovered = hoveredOccurrenceID == occurrence.id
         let isPast = occurrence.occurrenceEnd <= now
+        let meetingURL = event.meetingURL
+            ?? MeetingLinkExtractor.extractURL(location: event.location, notes: event.notes)
+        let isCopied = copiedOccurrenceID == occurrence.id
 
-        return Button {
-            onSelectEvent?(occurrence)
-        } label: {
-            HStack(spacing: 8) {
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .fill(accentColor)
-                    .frame(width: 3, height: 18)
+        return HStack(spacing: 4) {
+            Button {
+                onSelectEvent?(occurrence)
+            } label: {
+                HStack(spacing: 8) {
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(accentColor)
+                        .frame(width: 3, height: 18)
 
-                Text(timeText)
-                    .font(.system(size: 11.5, weight: .regular).monospacedDigit())
-                    .foregroundStyle(theme.textSecondary.color)
-                    .frame(width: 58, alignment: .leading)
-                    .lineLimit(1)
+                    Text(timeText)
+                        .font(.system(size: 11.5, weight: .regular).monospacedDigit())
+                        .foregroundStyle(theme.textSecondary.color)
+                        .frame(width: 58, alignment: .leading)
+                        .lineLimit(1)
 
-                Text(TaktMenuBarFormatter.sanitizedTitle(event.title))
-                    .font(.system(size: 12.5, weight: .regular))
-                    .foregroundStyle(theme.textPrimary.color)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    Text(TaktMenuBarFormatter.sanitizedTitle(event.title))
+                        .font(.system(size: 12.5, weight: .regular))
+                        .foregroundStyle(theme.textPrimary.color)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
 
-                Spacer(minLength: 0)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 6)
-            .frame(minHeight: 32)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isHovered ? theme.bgHover.color : Color.clear)
-            )
-            .contentShape(Rectangle())
-            .opacity(isPast ? 0.45 : 1.0)
+            .buttonStyle(.plain)
+
+            if isHovered, let url = meetingURL {
+                Button {
+                    let pasteboard = NSPasteboard.general
+                    pasteboard.clearContents()
+                    pasteboard.setString(url.absoluteString, forType: .string)
+                    copiedOccurrenceID = occurrence.id
+                    let occID = occurrence.id
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        guard !Task.isCancelled else { return }
+                        if copiedOccurrenceID == occID {
+                            copiedOccurrenceID = nil
+                        }
+                    }
+                } label: {
+                    Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(isCopied ? theme.rsvpAccepted.color : theme.textSecondary.color)
+                        .frame(width: 22, height: 22)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(theme.bgElevated.color.opacity(0.9))
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("Copy meeting link")
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 6)
+        .frame(minHeight: 32)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isHovered ? theme.bgHover.color : Color.clear)
+        )
+        .opacity(isPast ? 0.45 : 1.0)
         .onHover { hovering in
             if hovering {
                 hoveredOccurrenceID = occurrence.id

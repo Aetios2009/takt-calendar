@@ -75,8 +75,8 @@ public enum TaktGridLayoutEngine {
         dayWidth: CGFloat,
         hourHeight: CGFloat,
         minVisualMinutes: Int = 15,
-        innerGutter: CGFloat = TaktMetrics.eventHorizontalInset,
-        horizontalPadding: CGFloat = TaktMetrics.eventHorizontalInset * 2,
+        innerGutter: CGFloat = 1.5,
+        horizontalPadding: CGFloat = 3.0,
         minTileHeight: CGFloat = 18
     ) -> [TaktPlacedTimedEvent] {
         let dayDurationMinutes = max(1, Int(round(dayEnd.timeIntervalSince(dayStart) / 60.0)))

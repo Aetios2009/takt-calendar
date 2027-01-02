@@ -61,7 +61,7 @@ public struct TaktMonthView: View {
         let now = today
 
         VStack(spacing: 0) {
-            weekdayStrip(headers: headers)
+            weekdayStrip(headers: headers, today: today)
 
             GeometryReader { proxy in
                 let rowCount = max(1, weekLayouts.count)
@@ -90,12 +90,30 @@ public struct TaktMonthView: View {
 
     // MARK: - Weekday Strip
 
-    private func weekdayStrip(headers: [String]) -> some View {
+    private func isWeekendColumn(_ column: Int) -> Bool {
+        let firstWeekday = state.preferences.weekStartsOn.firstWeekday
+        let weekday = ((firstWeekday - 1 + column) % 7) + 1
+        return weekday == 1 || weekday == 7
+    }
+
+    private func isTodayWeekdayColumn(_ column: Int, today: Date) -> Bool {
+        let firstWeekday = state.preferences.weekStartsOn.firstWeekday
+        let weekday = ((firstWeekday - 1 + column) % 7) + 1
+        return calendar.component(.weekday, from: today) == weekday
+    }
+
+    private func weekdayStrip(headers: [String], today: Date) -> some View {
         HStack(spacing: 0) {
-            ForEach(Array(headers.enumerated()), id: \.offset) { _, label in
+            ForEach(Array(headers.enumerated()), id: \.offset) { col, label in
+                let isWeekend = isWeekendColumn(col)
+                let isTodayWeekday = isTodayWeekdayColumn(col, today: today)
+                let fgColor: Color = isTodayWeekday
+                    ? theme.accentPrimary.color
+                    : (isWeekend ? theme.textMuted.withOpacity(0.58).color : theme.textMuted.color)
+
                 Text(label)
-                    .font(TaktTypography.sidebarWeekdayFont)
-                    .foregroundStyle(theme.textMuted.color)
+                    .font(isTodayWeekday ? .system(size: 11, weight: .semibold) : TaktTypography.sidebarWeekdayFont)
+                    .foregroundStyle(fgColor)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, 8)
             }
@@ -104,7 +122,7 @@ public struct TaktMonthView: View {
         .background(theme.bgCanvas.color)
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(theme.borderSubtle.color)
+                .fill(theme.borderSubtle.withOpacity(0.6).color)
                 .frame(height: TaktMetrics.hairlineWidth())
         }
     }
@@ -145,13 +163,21 @@ public struct TaktMonthView: View {
                     let isCurrentMonth = calendar.component(.month, from: day) == anchorMonth
                     let isHovered = hoveredDay.map { calendar.isDate($0, inSameDayAs: day) } ?? false
 
+                    let cellFill: Color = {
+                        if isToday {
+                            return theme.accentPrimary.withOpacity(isHovered ? 0.085 : 0.055).color
+                        } else if isWeekend {
+                            return theme.bgOffHours.withOpacity(isHovered ? 0.9 : 0.6).color
+                        } else if isHovered {
+                            return theme.bgHover.withOpacity(0.7).color
+                        } else {
+                            return Color.clear
+                        }
+                    }()
+
                     ZStack(alignment: .topTrailing) {
                         Rectangle()
-                            .fill(
-                                isWeekend
-                                    ? theme.bgOffHours.color
-                                    : (isHovered ? theme.bgHover.color : Color.clear)
-                            )
+                            .fill(cellFill)
 
                         dayNumberBadge(
                             day: day,
@@ -183,7 +209,7 @@ public struct TaktMonthView: View {
                     .overlay(alignment: .trailing) {
                         if col < 6 {
                             Rectangle()
-                                .fill(theme.borderGridVertical.color)
+                                .fill(theme.borderGridVertical.withOpacity(0.32).color)
                                 .frame(width: hairline)
                         }
                     }
@@ -197,8 +223,11 @@ public struct TaktMonthView: View {
                     - (segment.clipsStart ? 0 : 3)
                     - (segment.clipsEnd ? 0 : 3)
                 let y = dayHeaderH + CGFloat(segment.rowIndex) * barPitch
+                let isAdjacentMonth = (segment.startColumn..<min(segment.endColumn, week.days.count)).allSatisfy { col in
+                    calendar.component(.month, from: week.days[col]) != anchorMonth
+                }
 
-                spanningBar(segment: segment, now: now)
+                spanningBar(segment: segment, now: now, isAdjacentMonth: isAdjacentMonth)
                     .frame(width: max(8, width), height: barHeight)
                     .offset(x: x, y: y)
             }
@@ -208,10 +237,11 @@ public struct TaktMonthView: View {
                 let meta = columnMeta[col]
                 let topY = dayHeaderH + CGFloat(meta.visibleSpansLimit) * barPitch
                 let allEventsForDay = week.allEventsByColumn[col]
+                let isCurrentMonth = calendar.component(.month, from: day) == anchorMonth
 
                 VStack(alignment: .leading, spacing: 1) {
                     ForEach(meta.visibleTimed) { item in
-                        timedEventRow(item: item, now: now)
+                        timedEventRow(item: item, now: now, isCurrentMonth: isCurrentMonth)
                             .frame(height: TaktMetrics.monthTimedRowHeight)
                     }
 
@@ -227,7 +257,7 @@ public struct TaktMonthView: View {
         }
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(theme.borderGridHour.color)
+                .fill(theme.borderGridHour.withOpacity(0.38).color)
                 .frame(height: hairline)
         }
     }
@@ -251,18 +281,27 @@ public struct TaktMonthView: View {
         let fgColor: Color
         if isToday {
             fgColor = theme.todayText.color
+        } else if dayNum == 1 && isCurrentMonth {
+            fgColor = theme.textPrimary.color
+        } else if dayNum == 1 {
+            fgColor = theme.textSecondary.withOpacity(0.72).color
         } else if isCurrentMonth {
             fgColor = theme.textSecondary.color
         } else {
             fgColor = theme.textMuted.withOpacity(0.38).color
         }
 
+        let badgeFont: Font
+        if isToday {
+            badgeFont = TaktTypography.sidebarMiniMonthTodayFont
+        } else if dayNum == 1 {
+            badgeFont = .system(size: 11, weight: .medium).monospacedDigit()
+        } else {
+            badgeFont = TaktTypography.sidebarMiniMonthDayFont
+        }
+
         return Text(label)
-            .font(
-                isToday
-                    ? TaktTypography.sidebarMiniMonthTodayFont
-                    : TaktTypography.sidebarMiniMonthDayFont
-            )
+            .font(badgeFont)
             .foregroundStyle(fgColor)
             .padding(.horizontal, dayNum == 1 ? 5 : 4)
             .frame(minWidth: 22, minHeight: 18)
@@ -289,15 +328,16 @@ public struct TaktMonthView: View {
         return true
     }
 
-    private func spanningBar(segment: MonthSpanSegment, now: Date) -> some View {
+    private func spanningBar(segment: MonthSpanSegment, now: Date, isAdjacentMonth: Bool) -> some View {
         let item = segment.event
         let tokens = theme.eventCardTokens(forBaseColor: item.color)
         let isSelected = isEventSelected(item)
         let isHovered = hoveredEventID == item.id
         let isPast = item.endDate <= now
-        let opacity: Double = item.isDeclined
+        let baseOpacity: Double = item.isDeclined
             ? TaktMetrics.declinedEventOpacity
             : (isPast ? TaktMetrics.pastEventOpacity : 1.0)
+        let opacity = isAdjacentMonth ? baseOpacity * 0.58 : baseOpacity
 
         let leftRadius: CGFloat = segment.clipsStart ? 0 : 4
         let rightRadius: CGFloat = segment.clipsEnd ? 0 : 4
@@ -310,11 +350,17 @@ public struct TaktMonthView: View {
         )
 
         return HStack(spacing: 0) {
-            if !segment.clipsStart && !item.isDeclined {
+            if segment.clipsStart {
+                Text("←")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(tokens.textMeta.color.opacity(0.85))
+                    .padding(.leading, 4)
+                    .accessibilityHidden(true)
+            } else if !item.isDeclined {
                 Rectangle()
                     .fill(item.isOutOfOffice ? tokens.outOfOfficeBar.color : tokens.bar.color)
                     .frame(width: TaktMetrics.eventAccentBarWidth)
-            } else if !segment.clipsStart && item.isDeclined {
+            } else {
                 Color.clear
                     .frame(width: TaktMetrics.eventAccentBarWidth)
             }
@@ -342,6 +388,14 @@ public struct TaktMonthView: View {
                 .padding(.horizontal, 5)
 
             Spacer(minLength: 0)
+
+            if segment.clipsEnd {
+                Text("→")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(tokens.textMeta.color.opacity(0.85))
+                    .padding(.trailing, 4)
+                    .accessibilityHidden(true)
+            }
         }
         .background {
             if item.isDeclined {
@@ -377,14 +431,15 @@ public struct TaktMonthView: View {
         }
     }
 
-    private func timedEventRow(item: TaktGridEventItem, now: Date) -> some View {
+    private func timedEventRow(item: TaktGridEventItem, now: Date, isCurrentMonth: Bool) -> some View {
         let tokens = theme.eventCardTokens(forBaseColor: item.color)
         let isSelected = isEventSelected(item)
         let isHovered = hoveredEventID == item.id
         let isPast = item.endDate <= now
-        let opacity: Double = item.isDeclined
+        let baseOpacity: Double = item.isDeclined
             ? TaktMetrics.declinedEventOpacity
             : (isPast ? TaktMetrics.pastEventOpacity : 1.0)
+        let opacity = isCurrentMonth ? baseOpacity : baseOpacity * 0.58
         let timeText = TaktGridFormatting.compactStartTime(
             date: item.startDate,
             use24HourTime: state.effectiveUses24HourTime,
@@ -565,10 +620,48 @@ public struct TaktMonthView: View {
                 }
             }
             .frame(maxHeight: 280)
+
+            Divider()
+                .overlay(theme.borderSubtle.color)
+
+            Button {
+                overflowPopoverDate = nil
+                createNewDraft(for: day)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("Add event")
+                        .font(TaktTypography.topBarControlFont)
+                }
+                .foregroundStyle(theme.accentPrimary.color)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
         .padding(12)
         .frame(width: TaktMetrics.monthOverflowPopoverWidth)
         .background(theme.bgSidebar.color)
+    }
+
+    private func createNewDraft(for day: Date) {
+        guard let draft = EventEditorLogic.makeNewDraft(
+            selectedDate: day,
+            calendars: state.calendars,
+            accounts: state.accounts,
+            visibleCalendarIDs: state.visibleCalendarIDs,
+            defaultDurationMinutes: state.preferences.defaultEventDurationMinutes,
+            defaultReminderMinutes: state.preferences.defaultReminderMinutes,
+            calendar: calendar
+        ) else {
+            return
+        }
+        state.selectedDate = day
+        state.activeDraft = draft
+        state.editorPresentation = state.isInspectorVisible ? .inspector(eventID: nil) : .popover(eventID: nil)
     }
 
     // MARK: - Context Menu

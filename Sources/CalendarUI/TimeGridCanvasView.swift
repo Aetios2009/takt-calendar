@@ -239,11 +239,14 @@ public final class TimeGridCanvasView: NSView {
 
     private let dragPreviewLayer = CALayer()
     private let dragLabelLayer = CATextLayer()
+    private let dragPillLayer = CALayer()
+    private let dragPillTextLayer = CATextLayer()
     private let dragGhostLayer = CAShapeLayer()
     nonisolated(unsafe) internal private(set) var multiDayDragLayers: [CALayer] = []
     private var createDragStartPoint: CGPoint?
     private var didDragCreate = false
     private let currentTimeLayer = CALayer()
+    private let currentTimeDotHaloLayer = CALayer()
     private let currentTimeDotLayer = CALayer()
     private var nonTodayNowLayers: [CALayer] = []
 
@@ -487,6 +490,21 @@ public final class TimeGridCanvasView: NSView {
         return "\(sCore) \(sMeridiem)–\(eCore) \(eMeridiem)"
     }
 
+    internal static func formattedDurationLabel(start: Date, end: Date) -> String {
+        let interval = end.timeIntervalSince(start)
+        guard interval.isFinite, interval > 0 else { return "0m" }
+        let totalMinutes = max(1, Int((interval / 60.0).rounded()))
+        let hours = totalMinutes / 60
+        let minutes = totalMinutes % 60
+        if hours == 0 {
+            return "\(minutes)m"
+        }
+        if minutes == 0 {
+            return "\(hours)h"
+        }
+        return "\(hours)h \(minutes)m"
+    }
+
     private func setupLayers() {
         wantsLayer = true
         layer?.backgroundColor = theme.bgCanvas.cgColor
@@ -508,13 +526,28 @@ public final class TimeGridCanvasView: NSView {
         dragLabelLayer.truncationMode = .end
         dragPreviewLayer.addSublayer(dragLabelLayer)
 
+        dragPillLayer.isHidden = true
+        dragPillLayer.cornerRadius = 5
+        dragPillLayer.borderWidth = 0.75
+        dragPillTextLayer.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
+        dragPillTextLayer.fontSize = 10.5
+        dragPillTextLayer.contentsScale = window?.backingScaleFactor ?? 2.0
+        dragPillTextLayer.alignmentMode = .center
+        dragPillTextLayer.isWrapped = false
+        dragPillLayer.addSublayer(dragPillTextLayer)
+
         currentTimeLayer.backgroundColor = theme.nowLine.cgColor
+        let haloSize = TaktMetrics.nowDotDiameter + 6
+        currentTimeDotHaloLayer.backgroundColor = theme.nowLine.withOpacity(0.18).cgColor
+        currentTimeDotHaloLayer.cornerRadius = haloSize / 2
         currentTimeDotLayer.backgroundColor = theme.nowLine.cgColor
         currentTimeDotLayer.cornerRadius = TaktMetrics.nowDotDiameter / 2
 
         layer?.addSublayer(dragGhostLayer)
         layer?.addSublayer(dragPreviewLayer)
+        layer?.addSublayer(dragPillLayer)
         layer?.addSublayer(currentTimeLayer)
+        layer?.addSublayer(currentTimeDotHaloLayer)
         layer?.addSublayer(currentTimeDotLayer)
     }
 
@@ -749,6 +782,7 @@ public final class TimeGridCanvasView: NSView {
               bounds.width.isFinite, bounds.width > 0,
               panOffsetX.isFinite, hourHeight.isFinite, hourHeight > 0 else {
             currentTimeLayer.isHidden = true
+            currentTimeDotHaloLayer.isHidden = true
             currentTimeDotLayer.isHidden = true
             nonTodayNowLayers.forEach { $0.isHidden = true }
             return
@@ -774,9 +808,11 @@ public final class TimeGridCanvasView: NSView {
         CATransaction.setDisableActions(true)
 
         currentTimeLayer.backgroundColor = theme.nowLine.cgColor
+        currentTimeDotHaloLayer.backgroundColor = theme.nowLine.withOpacity(0.18).cgColor
         currentTimeDotLayer.backgroundColor = theme.nowLine.cgColor
 
         let dotSize = TaktMetrics.nowDotDiameter
+        let haloSize = dotSize + 6
         let rawScale = window?.backingScaleFactor ?? 2.0
         let scale = rawScale.isFinite && rawScale > 0 ? rawScale : 2.0
         let px = TaktMetrics.hairlineWidth(scale: scale)
@@ -786,14 +822,22 @@ public final class TimeGridCanvasView: NSView {
             let todayX = CGFloat(visibleIdx) * colWidth - panOffsetX
             guard todayX.isFinite else {
                 currentTimeLayer.isHidden = true
+                currentTimeDotHaloLayer.isHidden = true
                 currentTimeDotLayer.isHidden = true
                 nonTodayNowLayers.forEach { $0.isHidden = true }
                 CATransaction.commit()
                 return
             }
             currentTimeLayer.isHidden = false
+            currentTimeDotHaloLayer.isHidden = false
             currentTimeDotLayer.isHidden = false
             currentTimeLayer.frame = CGRect(x: todayX, y: y - 0.75, width: colWidth, height: 1.5)
+            currentTimeDotHaloLayer.frame = CGRect(
+                x: todayX - haloSize / 2,
+                y: y - haloSize / 2,
+                width: haloSize,
+                height: haloSize
+            )
             currentTimeDotLayer.frame = CGRect(
                 x: todayX - dotSize / 2,
                 y: y - dotSize / 2,
@@ -801,22 +845,23 @@ public final class TimeGridCanvasView: NSView {
                 height: dotSize
             )
 
-            // Non-today columns get a faint 1 px hairline at 0.22 opacity, clamped to canvas bounds.
+            // Non-today columns get a quiet 1 px hairline at 0.14 opacity, clamped to canvas bounds.
             ensureNonTodayNowLayers(count: 2)
             if nonTodayNowLayers.indices.contains(0), nonTodayNowLayers.indices.contains(1) {
                 let leftWidth = max(0, min(bounds.width, todayX))
                 nonTodayNowLayers[0].isHidden = leftWidth <= 0
-                nonTodayNowLayers[0].backgroundColor = theme.nowLine.withOpacity(0.22).cgColor
+                nonTodayNowLayers[0].backgroundColor = theme.nowLine.withOpacity(0.14).cgColor
                 nonTodayNowLayers[0].frame = CGRect(x: 0, y: y - px / 2, width: leftWidth, height: px)
 
                 let rightX = max(0, todayX + colWidth)
                 let rightWidth = max(0, bounds.width - rightX)
                 nonTodayNowLayers[1].isHidden = rightWidth <= 0
-                nonTodayNowLayers[1].backgroundColor = theme.nowLine.withOpacity(0.22).cgColor
+                nonTodayNowLayers[1].backgroundColor = theme.nowLine.withOpacity(0.14).cgColor
                 nonTodayNowLayers[1].frame = CGRect(x: rightX, y: y - px / 2, width: rightWidth, height: px)
             }
         } else {
             currentTimeLayer.isHidden = true
+            currentTimeDotHaloLayer.isHidden = true
             currentTimeDotLayer.isHidden = true
             nonTodayNowLayers.forEach { $0.isHidden = true }
         }
@@ -834,6 +879,25 @@ public final class TimeGridCanvasView: NSView {
 
     // MARK: - Drawing (60/120Hz On-Demand)
 
+    private func activeInteractionHalfHourRange() -> ClosedRange<Int>? {
+        let padding = 90
+        switch interaction {
+        case .idle:
+            return nil
+        case .creating(_, let anchorMin, _, let currentMin):
+            guard didDragCreate else { return nil }
+            return (min(anchorMin, currentMin) - padding)...(max(anchorMin, currentMin) + padding)
+        case .moving(_, _, _, _, _, _, let sliceDur, _, _, let currentStart, _):
+            return (currentStart - padding)...(currentStart + sliceDur + padding)
+        case .resizingTop(_, _, _, let origEnd, _, let currentStart):
+            return (currentStart - padding)...(origEnd + padding)
+        case .resizingBottom(_, _, let origStart, _, _, let currentEnd):
+            return (origStart - padding)...(currentEnd + padding)
+        case .selectingAvailability(_, let anchorMin, let currentMin):
+            return (min(anchorMin, currentMin) - padding)...(max(anchorMin, currentMin) + padding)
+        }
+    }
+
     public override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         theme.bgCanvas.nsColor.setFill()
@@ -849,10 +913,10 @@ public final class TimeGridCanvasView: NSView {
         let colWidth = columnWidth
         let cal = cachedCalendar
         let now = currentDate
-        let offHoursColor = theme.bgOffHours.nsColor
+        let offHoursColor = theme.bgOffHours.nsColor.withAlphaComponent(theme.bgOffHours.alpha * 0.72)
         let drawHours = totalHours
 
-        // 1. Working hours, weekend, and DST out-of-day tail shading (`bg.offHours`, no text labels).
+        // 1. Airy borderless working-hours, weekend, and DST out-of-day tail shading.
         let clampedWorkStart = max(0, min(24, workingHoursStart))
         let clampedWorkEnd = max(clampedWorkStart, min(24, workingHoursEnd))
 
@@ -874,10 +938,7 @@ public final class TimeGridCanvasView: NSView {
             offHoursColor.setFill()
             if TimeGridRenderCache.isWeekend(dayStart, calendar: cal) {
                 dayColRect.intersection(dirtyRect).fill()
-                theme.textPrimary.withOpacity(0.02).nsColor.setFill()
-                dayColRect.intersection(dirtyRect).fill()
                 if dayBottomY < bounds.height {
-                    offHoursColor.setFill()
                     NSRect(x: x, y: dayBottomY, width: colWidth, height: bounds.height - dayBottomY)
                         .intersection(dirtyRect)
                         .fill()
@@ -896,35 +957,42 @@ public final class TimeGridCanvasView: NSView {
             }
 
             if cal.isDate(dayStart, inSameDayAs: now) {
-                theme.accent.withOpacity(0.03).nsColor.setFill()
+                theme.accent.withOpacity(0.025).nsColor.setFill()
                 dayColRect.intersection(dirtyRect).fill()
             }
         }
 
-        // 2. Hour & half-hour hairlines (DST-aware up to `totalHours`).
+        // 2. Ultra-quiet hour hairlines; half-hour guides appear faintly only near active drag/create/resize.
+        let hourLineColor = theme.borderGridHour.withOpacity(theme.isDark ? 0.06 : 0.32).nsColor
+        let activeHalfHourRange = activeInteractionHalfHourRange()
         let halfHourPath = NSBezierPath()
         for hour in 0..<drawHours {
             let y = floor(CGFloat(hour) * hourHeight * scale) / scale
             if y >= dirtyRect.minY - 2 && y <= dirtyRect.maxY + 2 {
-                theme.borderGridHour.withOpacity(0.65).nsColor.setFill()
+                hourLineColor.setFill()
                 NSRect(x: dirtyRect.minX, y: y, width: dirtyRect.width, height: px).fill()
             }
 
-            let halfY = floor((CGFloat(hour) + 0.5) * hourHeight * scale) / scale
-            if halfY >= dirtyRect.minY - 2 && halfY <= dirtyRect.maxY + 2 {
-                halfHourPath.move(to: NSPoint(x: dirtyRect.minX, y: halfY + px / 2))
-                halfHourPath.line(to: NSPoint(x: dirtyRect.maxX, y: halfY + px / 2))
+            if let activeRange = activeHalfHourRange {
+                let halfMinute = hour * 60 + 30
+                if activeRange.contains(halfMinute) {
+                    let halfY = floor((CGFloat(hour) + 0.5) * hourHeight * scale) / scale
+                    if halfY >= dirtyRect.minY - 2 && halfY <= dirtyRect.maxY + 2 {
+                        halfHourPath.move(to: NSPoint(x: dirtyRect.minX, y: halfY + px / 2))
+                        halfHourPath.line(to: NSPoint(x: dirtyRect.maxX, y: halfY + px / 2))
+                    }
+                }
             }
         }
         if !halfHourPath.isEmpty {
             halfHourPath.lineWidth = px
-            halfHourPath.setLineDash([2, 3], count: 2, phase: max(0, dirtyRect.minX).truncatingRemainder(dividingBy: 5))
-            theme.borderGridHalfHour.withOpacity(0.40).nsColor.setStroke()
+            halfHourPath.setLineDash([2, 4], count: 2, phase: max(0, dirtyRect.minX).truncatingRemainder(dividingBy: 6))
+            theme.borderGridHalfHour.withOpacity(theme.isDark ? 0.08 : 0.22).nsColor.setStroke()
             halfHourPath.stroke()
         }
 
-        // 3. Vertical day column dividers aligned with panOffsetX.
-        theme.borderGridVertical.nsColor.setFill()
+        // 3. Softened vertical day column dividers aligned with panOffsetX.
+        theme.borderGridVertical.nsColor.withAlphaComponent(theme.borderGridVertical.alpha * 0.45).setFill()
         for renderIdx in 0...renderDays.count {
             let visibleIdx = renderIdx - bufferDayCount
             let x = floor((CGFloat(visibleIdx) * colWidth - panOffsetX) * scale) / scale
@@ -938,7 +1006,7 @@ public final class TimeGridCanvasView: NSView {
             for placed in dayEvents {
                 let drawRect = placed.frame.offsetBy(dx: -panOffsetX, dy: 0)
                 guard drawRect.insetBy(dx: -6, dy: -6).intersects(dirtyRect) else { continue }
-                let airyRect = drawRect.insetBy(dx: 0.5, dy: 0.5)
+                let airyRect = drawRect.insetBy(dx: 0.75, dy: 0.75)
                 guard airyRect.width > 2, airyRect.height > 2 else { continue }
                 drawEventCard(
                     placed: placed,
@@ -1071,7 +1139,10 @@ public final class TimeGridCanvasView: NSView {
             isPast: isPast
         )
 
-        let alpha = CGFloat(presentation.cardOpacity)
+        let baseOpacity = CGFloat(presentation.cardOpacity)
+        let alpha: CGFloat = (isPast && !event.isDeclined && !isSelected && !isHovered)
+            ? min(1.0, baseOpacity * 1.18)
+            : baseOpacity
         let radius = Self.eventCardCornerRadius
 
         // Cutout border for Notion hybrid stagger overlay card.
@@ -1135,7 +1206,7 @@ public final class TimeGridCanvasView: NSView {
             )
         }
 
-        // Left 3 pt accent bar (uses calendar color when the event has a color override).
+        // Crisp 2.5 pt rounded inner accent bar (uses calendar color when the event has a color override).
         if !event.isDeclined {
             let accentBarToken = event.hasEventColorOverride
                 ? theme.eventCardTokens(forBaseColor: event.calendarColor).bar
@@ -1149,11 +1220,19 @@ public final class TimeGridCanvasView: NSView {
                 barColor = accentBarToken.nsColor.withAlphaComponent(alpha)
             }
             barColor.setFill()
-            NSRect(x: rect.minX, y: rect.minY, width: TaktMetrics.eventAccentBarWidth, height: rect.height).fill()
+            let barWidth = max(2.5, TaktMetrics.eventAccentBarWidth - 0.5)
+            let barInsetY: CGFloat = rect.height > 12 ? 3 : 1.5
+            let barRect = NSRect(
+                x: rect.minX + 1.5,
+                y: rect.minY + barInsetY,
+                width: barWidth,
+                height: max(4, rect.height - barInsetY * 2)
+            )
+            NSBezierPath(roundedRect: barRect, xRadius: barWidth / 2, yRadius: barWidth / 2).fill()
         }
         NSGraphicsContext.restoreGraphicsState()
 
-        // Border stroke.
+        // Border stroke: refined matte resting cards omit heavy outer stroke.
         let borderWidth: CGFloat
         let borderColor: NSColor
         if isSelected {
@@ -1161,23 +1240,28 @@ public final class TimeGridCanvasView: NSView {
             borderColor = tokens.borderSelected.nsColor.withAlphaComponent(alpha)
         } else if isHovered && !event.isDeclined {
             borderWidth = px
-            borderColor = tokens.borderHover.nsColor.withAlphaComponent(alpha)
-        } else {
+            borderColor = tokens.borderHover.nsColor.withAlphaComponent(alpha * 0.78)
+        } else if event.isDeclined || presentation.useDashedBorder {
             borderWidth = px
-            borderColor = tokens.borderDefault.nsColor.withAlphaComponent(alpha)
+            borderColor = tokens.borderDefault.nsColor.withAlphaComponent(alpha * 0.78)
+        } else {
+            borderWidth = 0
+            borderColor = .clear
         }
 
-        let borderPath = NSBezierPath(
-            roundedRect: rect.insetBy(dx: borderWidth / 2, dy: borderWidth / 2),
-            xRadius: radius,
-            yRadius: radius
-        )
-        borderPath.lineWidth = borderWidth
-        if presentation.useDashedBorder && !isSelected {
-            borderPath.setLineDash([4, 3], count: 2, phase: 0)
+        if borderWidth > 0 {
+            let borderPath = NSBezierPath(
+                roundedRect: rect.insetBy(dx: borderWidth / 2, dy: borderWidth / 2),
+                xRadius: radius,
+                yRadius: radius
+            )
+            borderPath.lineWidth = borderWidth
+            if presentation.useDashedBorder && !isSelected {
+                borderPath.setLineDash([4, 3], count: 2, phase: 0)
+            }
+            borderColor.setStroke()
+            borderPath.stroke()
         }
-        borderColor.setStroke()
-        borderPath.stroke()
 
         // Title & metadata text colors.
         let titleColor: NSColor = event.isOutOfOffice
@@ -1893,11 +1977,34 @@ public final class TimeGridCanvasView: NSView {
             use24HourTime: use24HourTime,
             timeZone: primaryTimeZone
         )
+        let durationStr = Self.formattedDurationLabel(start: spec.labelStart, end: spec.labelEnd)
         let rangeText = "\(spec.prefix) · \(rangeStr)"
+        let pillText = "\(rangeStr) · \(durationStr)"
         let tokens = theme.eventCardTokens(forBaseColor: spec.color)
+
+        needsDisplay = true
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+
+        let rawScale = window?.backingScaleFactor ?? 2.0
+        let scale = rawScale.isFinite && rawScale > 0 ? rawScale : 2.0
+        let pillFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
+        let pillSize = (pillText as NSString).size(withAttributes: [.font: pillFont])
+        let pillW = ceil(pillSize.width) + 14
+        let pillH: CGFloat = 20
+        let anchorX = CGFloat(spec.startDay) * geom.dayColumnWidth - panOffsetX + TaktMetrics.eventHorizontalInset
+        let anchorY = (CGFloat(spec.startMin) / 60.0) * hourHeight
+        let pillX = max(4, min(max(4, bounds.width - pillW - 4), anchorX + 4))
+        let pillY = anchorY - pillH - 4 >= 2 ? (anchorY - pillH - 4) : (anchorY + 4)
+        dragPillLayer.isHidden = false
+        dragPillLayer.frame = CGRect(x: pillX, y: pillY, width: pillW, height: pillH)
+        dragPillLayer.backgroundColor = theme.bgElevated.withOpacity(0.96).cgColor
+        dragPillLayer.borderColor = tokens.bar.withOpacity(0.55).cgColor
+        dragPillTextLayer.contentsScale = scale
+        dragPillTextLayer.foregroundColor = theme.textPrimary.cgColor
+        dragPillTextLayer.string = pillText
+        dragPillTextLayer.frame = CGRect(x: 4, y: (pillH - ceil(pillSize.height)) / 2, width: pillW - 8, height: ceil(pillSize.height))
 
         if let ghost = ghostSpec {
             let gx = CGFloat(ghost.dayIndex) * geom.dayColumnWidth - panOffsetX + TaktMetrics.eventHorizontalInset
@@ -2026,9 +2133,11 @@ public final class TimeGridCanvasView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         dragPreviewLayer.isHidden = true
+        dragPillLayer.isHidden = true
         dragGhostLayer.isHidden = true
         clearMultiDayDragLayers()
         CATransaction.commit()
+        needsDisplay = true
     }
 
     // MARK: - Tooltips & Accessibility

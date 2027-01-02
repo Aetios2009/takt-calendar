@@ -873,6 +873,8 @@ public final class TimeGridContainerView: NSView {
         if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = TaktMetrics.paneAnimationDuration
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                ctx.allowsImplicitAnimation = true
                 scrollView.contentView.animator().setBoundsOrigin(targetOrigin)
             }
         } else {
@@ -1266,7 +1268,7 @@ private final class TimezoneGutterHeaderView: NSView {
         cachedAttributedAcronym?.draw(in: NSRect(x: 4, y: 11, width: max(0, bounds.width - 12), height: 14))
 
         // Right & bottom hairlines.
-        theme.borderGridVertical.nsColor.setFill()
+        theme.borderGridVertical.nsColor.withAlphaComponent(theme.borderGridVertical.alpha * 0.45).setFill()
         NSRect(x: bounds.width - px, y: 0, width: px, height: bounds.height).fill()
         theme.borderSubtle.nsColor.setFill()
         NSRect(x: 0, y: bounds.height - px, width: bounds.width, height: px).fill()
@@ -1553,9 +1555,9 @@ private final class DayHeaderRowView: NSView {
                 (workingLoc.title as NSString).draw(in: labelRect, withAttributes: chipAttrs)
             }
 
-            // Vertical column separator.
+            // Vertical column separator (softened to recede behind event cards).
             if visibleIdx > 0 || panOffsetX != 0 {
-                theme.borderGridVertical.nsColor.setFill()
+                theme.borderGridVertical.nsColor.withAlphaComponent(theme.borderGridVertical.alpha * 0.45).setFill()
                 let dividerX = floor(x * scale) / scale
                 NSRect(x: dividerX, y: 0, width: px, height: bounds.height).fill()
             }

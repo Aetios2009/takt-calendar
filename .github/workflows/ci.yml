@@ -23,6 +23,19 @@ jobs:
       - name: Run SwiftLint
         run: swiftlint lint --strict
 
+      - name: Zero-web guardrail (Sources/ & App/)
+        run: |
+          if grep -rnE "import (WebKit|JavaScriptCore)|WKWebView" Sources/ App/; then
+            echo "Error: Web runtime dependency detected in Sources/ or App/." >&2
+            exit 1
+          fi
+          WEB_FILES=$(find Sources App -type f \( -name '*.html' -o -name '*.css' -o -name '*.js' \))
+          if [[ -n "$WEB_FILES" ]]; then
+            echo "Error: Web asset files found in Sources/ or App/:" >&2
+            echo "$WEB_FILES" >&2
+            exit 1
+          fi
+
       - name: Run SwiftFormat check (advisory until Milestone 1 formatting sweep)
         continue-on-error: true
         run: swiftformat --lint .

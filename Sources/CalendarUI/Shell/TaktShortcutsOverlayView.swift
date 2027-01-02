@@ -14,7 +14,10 @@ struct TaktShortcutsOverlayView: View {
         let items: [ShortcutItem]
     }
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
+    @State private var filterText = ""
+    @FocusState private var isFilterFocused: Bool
     let theme: TaktTheme
     let onDismiss: () -> Void
 
@@ -72,7 +75,26 @@ struct TaktShortcutsOverlayView: View {
         )
     ]
 
+    private func filteredSections(_ sections: [ShortcutSection]) -> [ShortcutSection] {
+        let trimmed = filterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return sections }
+        return sections.compactMap { section in
+            let sectionMatches = section.title.lowercased().contains(trimmed)
+            let items = sectionMatches
+                ? section.items
+                : section.items.filter { item in
+                    item.label.lowercased().contains(trimmed)
+                        || item.keys.contains { $0.lowercased().contains(trimmed) }
+                }
+            guard !items.isEmpty else { return nil }
+            return ShortcutSection(id: section.id, title: section.title, items: items)
+        }
+    }
+
     var body: some View {
+        let left = filteredSections(Self.leftSections)
+        let right = filteredSections(Self.rightSections)
+
         ZStack(alignment: .center) {
             Color.black.opacity(0.28)
                 .ignoresSafeArea()
@@ -87,20 +109,36 @@ struct TaktShortcutsOverlayView: View {
                     .fill(theme.borderSubtle.color)
                     .frame(height: TaktMetrics.hairlineWidth(scale: displayScale))
 
-                HStack(alignment: .top, spacing: 24) {
-                    columnView(sections: Self.leftSections)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                searchField
 
-                    Rectangle()
-                        .fill(theme.borderSubtle.color)
-                        .frame(width: TaktMetrics.hairlineWidth(scale: displayScale))
+                Rectangle()
+                    .fill(theme.borderSubtle.color.opacity(0.75))
+                    .frame(height: TaktMetrics.hairlineWidth(scale: displayScale))
 
-                    columnView(sections: Self.rightSections)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                if left.isEmpty && right.isEmpty {
+                    Text("No matching shortcuts")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(theme.textMuted.color)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 32)
+                } else {
+                    HStack(alignment: .top, spacing: 24) {
+                        columnView(sections: left)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if !left.isEmpty && !right.isEmpty {
+                            Rectangle()
+                                .fill(theme.borderSubtle.color.opacity(0.65))
+                                .frame(width: TaktMetrics.hairlineWidth(scale: displayScale))
+                        }
+
+                        columnView(sections: right)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 16)
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 16)
             }
             .frame(width: 540)
             .background(theme.bgElevated.color)
@@ -111,10 +149,44 @@ struct TaktShortcutsOverlayView: View {
             )
             .shadow(color: Color.black.opacity(0.28), radius: 24, x: 0, y: 12)
         }
+        .onAppear {
+            DispatchQueue.main.async {
+                isFilterFocused = true
+            }
+        }
         .onKeyPress(.escape) {
             onDismiss()
             return .handled
         }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(theme.textMuted.color)
+
+            TextField("Filter shortcuts...", text: $filterText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .foregroundStyle(theme.textPrimary.color)
+                .focused($isFilterFocused)
+
+            if !filterText.isEmpty {
+                Button {
+                    filterText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.textMuted.color)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear filter")
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 36)
+        .background(theme.bgCanvas.color.opacity(0.35))
     }
 
     private var header: some View {

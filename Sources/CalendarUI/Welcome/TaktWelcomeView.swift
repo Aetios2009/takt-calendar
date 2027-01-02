@@ -94,12 +94,21 @@ public struct TaktWelcomeView: View {
         case clientSecret
     }
 
+    private enum AppearancePeekMode: String, CaseIterable, Identifiable {
+        case light = "Light"
+        case dark = "Dark"
+        case system = "System"
+
+        var id: String { rawValue }
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focusedBYOField: BYOField?
     @State private var isBYOExpanded = false
     @State private var byoClientID = ""
     @State private var byoClientSecret = ""
     @State private var byoStatusMessage: String?
+    @State private var markDidAppear = false
 
     public init(
         state: CalendarAppState,
@@ -123,58 +132,82 @@ public struct TaktWelcomeView: View {
             : theme.todayText.color
     }
 
+    private var currentAppearancePeek: AppearancePeekMode {
+        if state.preferences.matchSystemAppearance {
+            return .system
+        }
+        return state.preferences.themePreset.isDark ? .dark : .light
+    }
+
     public var body: some View {
-        ScrollView(.vertical, showsIndicators: true) {
-            VStack(spacing: 0) {
-                TaktAppMarkView(size: 56)
-                    .padding(.top, 38)
+        ZStack {
+            RadialGradient(
+                colors: [
+                    theme.accentPrimary.withOpacity(theme.isDark ? 0.14 : 0.09).color,
+                    theme.bgCanvas.color.opacity(0.0)
+                ],
+                center: .top,
+                startRadius: 12,
+                endRadius: 300
+            )
+            .allowsHitTesting(false)
 
-                Text("Takt")
-                    .font(.system(size: 20, weight: .semibold))
-                    .tracking(-0.4)
-                    .foregroundStyle(theme.textPrimary.color)
-                    .padding(.top, 14)
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(spacing: 0) {
+                    themePeekPill
+                        .padding(.top, 14)
 
-                Text("A native macOS calendar. Local-first,\nzero telemetry, no Takt account required.")
-                    .font(.system(size: 12.5, weight: .regular))
-                    .lineSpacing(2)
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .frame(maxWidth: 340)
-                    .padding(.top, 6)
+                    TaktAppMarkView(size: 56)
+                        .padding(.top, 18)
+                        .opacity(markDidAppear || reduceMotion ? 1.0 : 0.0)
+                        .offset(y: markDidAppear || reduceMotion ? 0 : 6)
 
-                if case let .error(message) = authState {
-                    errorBanner(message: message)
-                        .padding(.top, 16)
-                }
+                    Text("Takt")
+                        .font(.system(size: 20, weight: .semibold))
+                        .tracking(-0.4)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .padding(.top, 14)
 
-                primaryConnectButton
-                    .padding(.top, isErrorState ? 12 : 24)
+                    Text("Local-first · Zero telemetry · Tokens stay in macOS Keychain")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .frame(maxWidth: 360)
+                        .padding(.top, 6)
 
-                if case .authorizing = authState {
-                    Button("Cancel") {
-                        actionDelegate.cancelGoogleSignIn()
+                    if case let .error(message) = authState {
+                        errorBanner(message: message)
+                            .padding(.top, 14)
                     }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundStyle(theme.textMuted.color)
-                    .padding(.top, 8)
-                } else if case .cancelled = authState {
-                    Text("Sign-in cancelled")
-                        .font(.system(size: 11.5, weight: .regular))
+
+                    primaryConnectButton
+                        .padding(.top, isErrorState ? 12 : 20)
+
+                    if case .authorizing = authState {
+                        Button("Cancel") {
+                            actionDelegate.cancelGoogleSignIn()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12, weight: .regular))
                         .foregroundStyle(theme.textMuted.color)
                         .padding(.top, 8)
+                    } else if case .cancelled = authState {
+                        Text("Sign-in cancelled")
+                            .font(.system(size: 11.5, weight: .regular))
+                            .foregroundStyle(theme.textMuted.color)
+                            .padding(.top, 8)
+                    }
+
+                    secondaryActionsRow
+                        .padding(.top, authState == .idle ? 14 : 10)
+
+                    byoDisclosureSection
+                        .padding(.top, 16)
+                        .padding(.bottom, 20)
                 }
-
-                secondaryActionsRow
-                    .padding(.top, authState == .idle ? 18 : 12)
-
-                byoDisclosureSection
-                    .padding(.top, 18)
-                    .padding(.bottom, 22)
+                .padding(.horizontal, 28)
+                .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 28)
-            .frame(maxWidth: .infinity)
         }
         .frame(width: TaktMetrics.welcomeWidth, height: TaktMetrics.welcomeHeight)
         .background(theme.bgCanvas.color)
@@ -185,6 +218,66 @@ public struct TaktWelcomeView: View {
         )
         .taktTheme(theme)
         .preferredColorScheme(theme.colorScheme)
+        .accessibilityIdentifier(TaktAccessibilityID.Welcome.root)
+        .onAppear {
+            guard !markDidAppear else { return }
+            if reduceMotion {
+                markDidAppear = true
+            } else {
+                withAnimation(.easeOut(duration: 0.32)) {
+                    markDidAppear = true
+                }
+            }
+        }
+    }
+
+    private var themePeekPill: some View {
+        HStack(spacing: 2) {
+            ForEach(AppearancePeekMode.allCases) { mode in
+                let isSelected = currentAppearancePeek == mode
+                Button {
+                    applyAppearancePeek(mode)
+                } label: {
+                    Text(mode.rawValue)
+                        .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? theme.textPrimary.color : theme.textMuted.color)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isSelected ? theme.bgElevated.color : Color.clear)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(
+            Capsule(style: .continuous)
+                .fill(theme.bgSidebar.color)
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(theme.borderSubtle.color, lineWidth: 1)
+        )
+        .accessibilityIdentifier(TaktAccessibilityID.Welcome.themePeekPicker)
+    }
+
+    private func applyAppearancePeek(_ mode: AppearancePeekMode) {
+        switch mode {
+        case .light:
+            state.preferences.matchSystemAppearance = false
+            state.preferences.themePreset = .taktLight
+        case .dark:
+            state.preferences.matchSystemAppearance = false
+            let darkPreset = state.preferences.lastDarkThemePreset.isDark
+                ? state.preferences.lastDarkThemePreset
+                : .taktDark
+            state.preferences.themePreset = darkPreset
+        case .system:
+            state.preferences.matchSystemAppearance = true
+        }
+        actionDelegate.updatePreferences(state.preferences)
     }
 
     private var isErrorState: Bool {
@@ -221,10 +314,11 @@ public struct TaktWelcomeView: View {
             .foregroundStyle(primaryCTAForeground)
             .frame(width: 312, height: 38)
             .background(theme.accent.withOpacity(isAuthorizing ? 0.78 : 1.0).color)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(isAuthorizing)
+        .accessibilityIdentifier(TaktAccessibilityID.Welcome.connectGoogleButton)
     }
 
     private func errorBanner(message: String) -> some View {
@@ -250,17 +344,18 @@ public struct TaktWelcomeView: View {
     }
 
     private var secondaryActionsRow: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             WelcomeLinkButton(title: "Import .ics File…") {
                 actionDelegate.importICS()
             }
-            Text("·")
-                .font(.system(size: 12.5))
-                .foregroundStyle(theme.textMuted.color)
+            .accessibilityIdentifier(TaktAccessibilityID.Welcome.importICSButton)
+
             WelcomeLinkButton(title: "Start Locally") {
                 actionDelegate.createLocalCalendar(title: "Personal")
             }
+            .accessibilityIdentifier(TaktAccessibilityID.Welcome.startLocallyButton)
         }
+        .frame(width: 312)
     }
 
     private var byoDisclosureSection: some View {
@@ -407,12 +502,18 @@ private struct WelcomeLinkButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(theme.textSecondary.color)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(isHovered ? theme.bgHover.color : .clear)
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textSecondary.color)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(isHovered ? theme.bgHover.color : theme.bgElevated.color)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(isHovered ? theme.borderStrong.color : theme.borderSubtle.color, lineWidth: 1)
+                )
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }

@@ -49,13 +49,13 @@ final class GridViewsTests: XCTestCase {
 
         XCTAssertEqual(earlier.zIndex, 0)
         XCTAssertFalse(earlier.isStaggeredOverlay)
-        XCTAssertEqual(earlier.frame.width, 200, accuracy: 0.5) // full usable width (204 - 4)
+        XCTAssertEqual(earlier.frame.width, 201, accuracy: 0.5) // full usable width (204 - 3)
 
         XCTAssertEqual(later.zIndex, 1)
         XCTAssertTrue(later.isStaggeredOverlay)
-        let expectedIndent = (200 * TaktMetrics.eventOverlapIndentFraction).rounded()
+        let expectedIndent = (201 * TaktMetrics.eventOverlapIndentFraction).rounded()
         XCTAssertEqual(later.frame.minX, earlier.frame.minX + expectedIndent, accuracy: 0.5)
-        XCTAssertEqual(later.frame.width, 200 - expectedIndent, accuracy: 0.5)
+        XCTAssertEqual(later.frame.width, 201 - expectedIndent, accuracy: 0.5)
     }
 
     func testTwoSimultaneousEventsSplitEqualColumns() {

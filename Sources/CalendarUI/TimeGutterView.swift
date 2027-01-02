@@ -264,14 +264,15 @@ public final class TimeGutterView: NSView {
         let primaryOriginX: CGFloat = secondaryTimeZone == nil ? 0 : Self.secondaryRailWidth
 
         // Subtle vertical divider between secondary and primary rails.
+        let dividerColor = theme.borderGridVertical.nsColor.withAlphaComponent(theme.borderGridVertical.alpha * 0.45)
         if secondaryTimeZone != nil {
-            theme.borderGridVertical.nsColor.setFill()
+            dividerColor.setFill()
             let dividerX = floor(Self.secondaryRailWidth * scale) / scale
             NSRect(x: dividerX, y: dirtyRect.minY, width: px, height: dirtyRect.height).fill()
         }
 
         // Right edge hairline separating gutter from day columns.
-        theme.borderGridVertical.nsColor.setFill()
+        dividerColor.setFill()
         let edgeX = floor((bounds.width - px) * scale) / scale
         NSRect(x: edgeX, y: dirtyRect.minY, width: px, height: dirtyRect.height).fill()
 
@@ -364,7 +365,7 @@ public final class TimeGutterView: NSView {
                 withAttributes: priBadgeAttrs
             )
 
-            theme.borderGridVertical.nsColor.setFill()
+            dividerColor.setFill()
             let dividerX = floor(Self.secondaryRailWidth * scale) / scale
             NSRect(x: dividerX, y: 0, width: px, height: headerHeight).fill()
             NSRect(x: edgeX, y: 0, width: px, height: headerHeight).fill()

@@ -288,8 +288,8 @@ public final class AllDayStripView: NSView {
         let scale = rawScale.isFinite && rawScale > 0 ? rawScale : 2.0
         let px = TaktMetrics.hairlineWidth(scale: scale)
 
-        // Vertical day separators aligned with panned grid (only iterate visible range to avoid inverted/huge ranges).
-        theme.borderGridVertical.nsColor.setFill()
+        // Vertical day separators aligned with panned grid (softened to recede behind cards).
+        theme.borderGridVertical.nsColor.withAlphaComponent(theme.borderGridVertical.alpha * 0.45).setFill()
         let firstVisibleRatio = Double((panOffsetX - 2) / colWidth)
         let lastVisibleRatio = Double((panOffsetX + bounds.width + 2) / colWidth)
         if firstVisibleRatio.isFinite, lastVisibleRatio.isFinite,
@@ -374,15 +374,31 @@ public final class AllDayStripView: NSView {
             pillAttrs[.foregroundColor] = tokens.textTitle.nsColor.withAlphaComponent(alpha)
             pillAttrs[.strikethroughStyle] = event.isDeclined ? NSUnderlineStyle.single.rawValue : 0
             let baseTextX = clipped.flatLeft
-                ? max(5, rect.minX + 5)
+                ? max(6, rect.minX + 6)
                 : rect.minX + TaktMetrics.eventAccentBarWidth + 5
+            let maxTextRight = min(rect.maxX - 5, bounds.width - 5)
+            let availableTextWidth = max(0, maxTextRight - baseTextX)
             let textRect = NSRect(
                 x: baseTextX,
                 y: rect.minY + 3,
-                width: max(0, min(rect.maxX - 4, bounds.width - 4) - baseTextX),
+                width: availableTextWidth,
                 height: rect.height - 4
             )
-            (event.title as NSString).draw(in: textRect, withAttributes: pillAttrs)
+            let titleText = NSMutableAttributedString(string: event.title, attributes: pillAttrs)
+            if (clipped.flatLeft || clipped.flatRight), availableTextWidth > 72 {
+                let totalDays = Self.totalCalendarDays(start: event.startDate, end: event.endDate)
+                if totalDays >= 2 {
+                    let dayNumber = clipped.flatLeft
+                        ? max(1, min(totalDays, bufferDayOffset - item.startDayIndex + 1))
+                        : 1
+                    let badgeAttrs: [NSAttributedString.Key: Any] = [
+                        .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium),
+                        .foregroundColor: tokens.textMeta.nsColor.withAlphaComponent(alpha * 0.85)
+                    ]
+                    titleText.append(NSAttributedString(string: "  Day \(dayNumber)/\(totalDays)", attributes: badgeAttrs))
+                }
+            }
+            titleText.draw(in: textRect)
         }
 
         // `+N more` overflow indicator per visible column when rows exceed `maxVisibleRows`.
@@ -530,6 +546,12 @@ public final class AllDayStripView: NSView {
         overflowPopover = popover
     }
 
+    private static func totalCalendarDays(start: Date, end: Date) -> Int {
+        let interval = end.timeIntervalSince(start)
+        guard interval.isFinite, interval > 0 else { return 1 }
+        return max(1, Int((interval / 86_400.0).rounded()))
+    }
+
     private func tileRect(for item: TaktPlacedAllDayEvent, colWidth: CGFloat) -> NSRect {
         let x = CGFloat(item.startDayIndex - bufferDayOffset) * colWidth - panOffsetX + 2
         let width = max(8, CGFloat(item.endDayIndex - item.startDayIndex) * colWidth - 4)
@@ -587,7 +609,7 @@ private final class AllDayOverflowRowView: NSView {
         label.translatesAutoresizingMaskIntoConstraints = false
         let alpha: CGFloat = item.event.isDeclined ? CGFloat(TaktMetrics.declinedEventOpacity) : 1.0
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: TaktTypography.allDayPillNSFont,
+            .font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
             .foregroundColor: theme.textPrimary.nsColor.withAlphaComponent(alpha),
             .strikethroughStyle: item.event.isDeclined ? NSUnderlineStyle.single.rawValue : 0,
             .paragraphStyle: TimeGridRenderCache.truncatingTailStyle
@@ -598,13 +620,13 @@ private final class AllDayOverflowRowView: NSView {
         addSubview(label)
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 24),
-            dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            heightAnchor.constraint(equalToConstant: 26),
+            dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 7),
             dot.centerYAnchor.constraint(equalTo: centerYAnchor),
             dot.widthAnchor.constraint(equalToConstant: 7),
             dot.heightAnchor.constraint(equalToConstant: 7),
-            label.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 7),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
+            label.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 8),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -7),
             label.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
     }
@@ -676,9 +698,9 @@ private final class AllDayOverflowViewController: NSViewController {
     }
 
     override func loadView() {
-        let rowHeight: CGFloat = 24
+        let rowHeight: CGFloat = 26
         let spacing: CGFloat = 2
-        let width: CGFloat = 220
+        let width: CGFloat = 232
         let padding: CGFloat = 8
         let maxHeight: CGFloat = 260
 

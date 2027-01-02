@@ -329,7 +329,7 @@ public enum TaktMenuBarFormatter {
         return max(1, Int(min(rawMinutes, Double(maxCeiledMinutes))))
     }
 
-    /// Compact countdown used in the menu bar (`12m`, `4m`, `1h 5m`, `2d 3h`).
+    /// Compact countdown used in the menu bar (`12m`, `4m`, `1h 05m`, `2d 3h`).
     public static func compactDuration(seconds: TimeInterval) -> String {
         let totalMinutes = ceiledMinutes(from: seconds)
         if totalMinutes < 60 {
@@ -343,7 +343,7 @@ public enum TaktMenuBarFormatter {
         if days > 0 {
             return hours > 0 ? "\(days)d \(hours)h" : "\(days)d"
         }
-        return minutes > 0 ? "\(hours)h \(minutes)m" : "\(hours)h"
+        return minutes > 0 ? String(format: "%dh %02dm", hours, minutes) : "\(hours)h"
     }
 
     /// Verbose relative duration used in the popover header (`12 min`, `1 h 5 min`, `1 day 5 h 4 min`).

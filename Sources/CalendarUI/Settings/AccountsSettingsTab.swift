@@ -206,6 +206,7 @@ struct AccountsSettingsTab: View {
     private func googleAccountRow(_ account: Account) -> some View {
         let summary = state.accountSyncSummaries[account.id]
         let needsReauth = summary?.needsReauth == true
+        let calendarCount = state.calendars.filter { $0.accountID == account.id }.count
 
         return HStack(spacing: 10) {
             AccountAvatarView(
@@ -214,10 +215,28 @@ struct AccountsSettingsTab: View {
             )
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(account.displayName)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(theme.textPrimary.color)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(account.displayName)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(theme.textPrimary.color)
+                        .lineLimit(1)
+
+                    if calendarCount > 0 {
+                        Text("\(calendarCount) \(calendarCount == 1 ? "cal" : "cals")")
+                            .font(.system(size: 10, weight: .medium).monospacedDigit())
+                            .foregroundStyle(theme.textSecondary.color)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(theme.bgCanvas.color)
+                            )
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder(theme.borderSubtle.color, lineWidth: 1)
+                            )
+                    }
+                }
 
                 if let email = account.emailOrHandle, !email.isEmpty {
                     Text(email)

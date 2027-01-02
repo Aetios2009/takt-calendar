@@ -407,6 +407,27 @@ public enum EventEditorLogic {
         return totalMinutes
     }
 
+    /// Returns a provider-aware join button label for a meeting URL.
+    public static func meetingJoinLabel(for url: URL) -> String {
+        let host = url.host?.lowercased() ?? ""
+        if host.contains("meet.google.com") {
+            return "Join Google Meet"
+        }
+        if host.contains("zoom.us") {
+            return "Join Zoom"
+        }
+        if host.contains("teams.microsoft.com") || host.contains("teams.live.com") {
+            return "Join Teams"
+        }
+        if host.contains("facetime.apple.com") {
+            return "Join FaceTime"
+        }
+        if host.contains("webex.com") {
+            return "Join Webex"
+        }
+        return "Join Meeting"
+    }
+
     /// Extracts all distinct web URLs from notes and location for the Links/Attachments section.
     public static func extractURLs(location: String, notes: String) -> [URL] {
         let combined = [location, notes].joined(separator: "\n")

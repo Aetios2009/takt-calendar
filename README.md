@@ -14,6 +14,8 @@
 
 Takt pairs a 60Hz AppKit/SwiftUI planning grid with a lightweight native menu bar companion in a single native binary. Events sync directly with Google Calendar into local SQLite, OAuth tokens live in macOS Keychain, and there are no Takt servers, accounts, or analytics.
 
+> **Pure Swift app:** The `site/` directory is only the external GitHub Pages website (landing, privacy, and support docs). The macOS app itself (`Sources/` and `App/`) is 100% pure Swift with zero web runtime.
+
 ## Installation
 
 ### Homebrew (Recommended)

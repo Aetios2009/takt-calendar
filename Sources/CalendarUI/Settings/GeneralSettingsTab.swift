@@ -10,8 +10,11 @@ struct GeneralSettingsTab: View {
     let launchAtLoginService: any LaunchAtLoginServicing
 
     @Environment(\.taktTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var loginStatus: LaunchAtLoginStatus = .notRegistered
     @State private var isShowingResetCacheConfirmation = false
+    @State private var savedToastMessage: String?
+    @State private var savedToastTask: Task<Void, Never>?
 
     private let themeColumns = Array(
         repeating: GridItem(.fixed(TaktMetrics.themeCardWidth), spacing: TaktMetrics.themeCardSpacing),
@@ -33,8 +36,21 @@ struct GeneralSettingsTab: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(theme.bgCanvas.color)
         .onAppear(perform: refreshLoginStatus)
+        .onDisappear {
+            savedToastTask?.cancel()
+            savedToastTask = nil
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshLoginStatus()
+        }
+        .overlay(alignment: .topTrailing) {
+            if let savedToastMessage {
+                savedToastPill(savedToastMessage)
+                    .padding(.top, 12)
+                    .padding(.trailing, 20)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .accessibilityIdentifier(TaktAccessibilityID.Settings.savedToast)
+            }
         }
         .alert("Reset Local Cloud Cache?", isPresented: $isShowingResetCacheConfirmation) {
             Button("Cancel", role: .cancel) {}
@@ -210,7 +226,12 @@ struct GeneralSettingsTab: View {
 
     private var menuBarAndSystemSection: some View {
         SettingsSectionCard(title: "Menu Bar & System") {
-            labeledPicker("Menu bar title") {
+            HStack(spacing: 10) {
+                Text("Menu bar title")
+                    .font(.system(size: 12.5, weight: .regular))
+                    .foregroundStyle(theme.textPrimary.color)
+                Spacer()
+                menuBarPreviewPill
                 Picker("Menu bar title", selection: binding(
                     get: { state.preferences.menuBarTitleMode.isCountdownEnabled },
                     set: { useCountdown in
@@ -228,7 +249,7 @@ struct GeneralSettingsTab: View {
                     Text("Icon only").tag(false)
                 }
                 .labelsHidden()
-                .frame(width: 170)
+                .frame(width: 156)
             }
 
             if state.preferences.menuBarTitleMode.isCountdownEnabled {
@@ -357,28 +378,110 @@ struct GeneralSettingsTab: View {
         return false
     }
 
+    private var menuBarPreviewPill: some View {
+        HStack(spacing: 4) {
+            Image(taktSymbol: .calendar)
+                .font(.system(size: 10, weight: .medium))
+            if state.preferences.menuBarTitleMode.isCountdownEnabled {
+                Text("12m")
+                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+            }
+        }
+        .foregroundStyle(theme.textPrimary.color)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(
+            Capsule(style: .continuous)
+                .fill(theme.bgCanvas.color)
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(theme.borderStrong.color, lineWidth: 1)
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            state.preferences.menuBarTitleMode.isCountdownEnabled
+                ? "Menu bar preview: calendar icon and 12 minute countdown"
+                : "Menu bar preview: calendar icon only"
+        )
+        .accessibilityIdentifier(TaktAccessibilityID.Settings.menuBarPreview)
+        .animation(MotionSpec.animation(MotionSpec.hoverFade, reduceMotion: reduceMotion), value: state.preferences.menuBarTitleMode.isCountdownEnabled)
+    }
+
     // MARK: - Diagnostics
 
     private var diagnosticsSection: some View {
-        SettingsSectionCard(title: "Diagnostics") {
-            HStack(spacing: 10) {
-                Button("Export Redacted Debug Logs…") {
-                    actionDelegate?.exportRedactedDebugLogs()
-                }
-                .font(.system(size: 12, weight: .medium))
+        VStack(alignment: .leading, spacing: 10) {
+            SettingsSectionCard(title: "Diagnostics") {
+                HStack(spacing: 10) {
+                    Button("Export Redacted Debug Logs…") {
+                        actionDelegate?.exportRedactedDebugLogs()
+                        showSavedToast("Logs ready")
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .accessibilityIdentifier(TaktAccessibilityID.Settings.exportLogsButton)
 
-                Spacer()
-
-                Button("Reset Local Cloud Cache", role: .destructive) {
-                    isShowingResetCacheConfirmation = true
+                    Spacer()
                 }
-                .font(.system(size: 12, weight: .medium))
+
+                Text("Zero telemetry. Exported logs omit OAuth tokens, event titles, notes, and email addresses.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.textMuted.color)
             }
 
-            Text("Zero telemetry. Exported logs omit OAuth tokens, event titles, notes, and email addresses.")
-                .font(.system(size: 11))
-                .foregroundStyle(theme.textMuted.color)
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Reset Local Cloud Cache")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(theme.textSecondary.color)
+                    Text("Clears cached Google events and resyncs. Local calendars stay untouched.")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(theme.textMuted.color)
+                }
+
+                Spacer(minLength: 8)
+
+                Button("Reset Cache", role: .destructive) {
+                    isShowingResetCacheConfirmation = true
+                }
+                .font(.system(size: 11.5, weight: .medium))
+                .controlSize(.small)
+                .accessibilityIdentifier(TaktAccessibilityID.Settings.resetCacheButton)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(theme.rsvpDeclined.withOpacity(theme.isDark ? 0.08 : 0.06).color)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(theme.rsvpDeclined.withOpacity(0.24).color, lineWidth: 1)
+            )
         }
+    }
+
+    private func savedToastPill(_ message: String) -> some View {
+        HStack(spacing: 4) {
+            Image(taktSymbol: .checkCircle)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(theme.accentPrimary.color)
+            Text(message)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(theme.textPrimary.color)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(
+            Capsule(style: .continuous)
+                .fill(theme.bgElevated.color)
+                .shadow(color: Color.black.opacity(theme.isDark ? 0.35 : 0.12), radius: 6, y: 2)
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(theme.borderStrong.color, lineWidth: 1)
+        )
+        .allowsHitTesting(false)
     }
 
     // MARK: - Helpers
@@ -410,6 +513,21 @@ struct GeneralSettingsTab: View {
 
     private func notifyPreferencesChanged() {
         actionDelegate?.updatePreferences(state.preferences)
+        showSavedToast("Saved")
+    }
+
+    private func showSavedToast(_ message: String) {
+        savedToastTask?.cancel()
+        MotionSpec.withMotion(MotionSpec.hoverFade, reduceMotion: reduceMotion) {
+            savedToastMessage = message
+        }
+        savedToastTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled else { return }
+            MotionSpec.withMotion(MotionSpec.hoverFade, reduceMotion: reduceMotion) {
+                savedToastMessage = nil
+            }
+        }
     }
 
     private func refreshLoginStatus() {
@@ -462,15 +580,18 @@ private struct ThemeSwatchCard: View {
                                 isSelected ? activeTheme.accentPrimary.color : (isHovered ? activeTheme.borderStrong.color : activeTheme.borderSubtle.color),
                                 lineWidth: isSelected ? 1.5 : 1
                             )
-                            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
+                            .animation(MotionSpec.animation(MotionSpec.hoverFade, reduceMotion: reduceMotion), value: isHovered)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .strokeBorder(
-                                isSelected ? activeTheme.accentPrimary.color.opacity(0.32) : Color.clear,
+                                isSelected ? activeTheme.accentPrimary.color.opacity(0.35) : Color.clear,
                                 lineWidth: 2
                             )
+                            .scaleEffect(isSelected ? 1.0 : 0.94)
+                            .opacity(isSelected ? 1.0 : 0.0)
                             .padding(-2)
+                            .animation(MotionSpec.animation(MotionSpec.selectionSpring, reduceMotion: reduceMotion), value: isSelected)
                     )
 
                 Text(preset.displayName)

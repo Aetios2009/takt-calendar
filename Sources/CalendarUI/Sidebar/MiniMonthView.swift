@@ -190,6 +190,8 @@ public struct MiniMonthView: View {
 
     @State private var displayedMonth: Date
     @State private var isHeaderHovered = false
+    @State private var slideDirection: CGFloat = 1
+    @FocusState private var isGridFocused: Bool
 
     public init(
         selectedDate: Date,
@@ -228,9 +230,41 @@ public struct MiniMonthView: View {
 
     private let weekNumberColumnWidth: CGFloat = 18
 
+    private var isViewingCurrentMonth: Bool {
+        MiniMonthGridBuilder.isSameMonth(displayedMonth, today)
+    }
+
+    private var monthTransition: AnyTransition {
+        if reduceMotion {
+            return .identity
+        }
+        return .asymmetric(
+            insertion: .opacity.combined(with: .offset(x: 10 * slideDirection)),
+            removal: .opacity.combined(with: .offset(x: -10 * slideDirection))
+        )
+    }
+
+    private func shiftDisplayedMonth(by delta: Int) {
+        slideDirection = delta >= 0 ? 1 : -1
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+            displayedMonth = MiniMonthGridBuilder.shiftMonth(displayedMonth, by: delta)
+        }
+    }
+
+    private func navigateSelection(byDays delta: Int) {
+        guard let nextDate = Calendar.current.date(byAdding: .day, value: delta, to: selectedDate) else { return }
+        if !MiniMonthGridBuilder.isSameMonth(displayedMonth, nextDate) {
+            slideDirection = nextDate > displayedMonth ? 1 : -1
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                displayedMonth = MiniMonthGridBuilder.startOfMonth(for: nextDate)
+            }
+        }
+        onSelectDate(nextDate)
+    }
+
     public var body: some View {
         VStack(spacing: 4) {
-            // Header row (24 pt): Month + Year, today & chevron buttons
+            // Header row (24 pt): Month + Year, contextual Today pill & chevron buttons
             HStack(spacing: 5) {
                 Text(MiniMonthGridBuilder.monthTitle(for: displayedMonth))
                     .font(TaktTypography.sidebarMiniMonthTitleFont)
@@ -242,24 +276,32 @@ public struct MiniMonthView: View {
 
                 Spacer(minLength: 4)
 
-                HStack(spacing: 2) {
-                    MiniMonthChevronButton(systemImage: "dot.circle", helpText: "Jump to Today") {
-                        displayedMonth = MiniMonthGridBuilder.startOfMonth(for: today)
+                if !isViewingCurrentMonth {
+                    MiniMonthTodayPill {
+                        slideDirection = today >= displayedMonth ? 1 : -1
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                            displayedMonth = MiniMonthGridBuilder.startOfMonth(for: today)
+                        }
                         onSelectDate(today)
                     }
+                    .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.92)))
+                }
+
+                HStack(spacing: 2) {
                     MiniMonthChevronButton(systemImage: "chevron.left", helpText: "Previous Month") {
-                        displayedMonth = MiniMonthGridBuilder.shiftMonth(displayedMonth, by: -1)
+                        shiftDisplayedMonth(by: -1)
                     }
                     MiniMonthChevronButton(systemImage: "chevron.right", helpText: "Next Month") {
-                        displayedMonth = MiniMonthGridBuilder.shiftMonth(displayedMonth, by: 1)
+                        shiftDisplayedMonth(by: 1)
                     }
                 }
-                .opacity(isHeaderHovered ? 1.0 : 0.45)
+                .opacity(isHeaderHovered || !isViewingCurrentMonth ? 1.0 : 0.45)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHeaderHovered)
             }
             .frame(height: 24)
             .contentShape(Rectangle())
             .onHover { isHeaderHovered = $0 }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isViewingCurrentMonth)
 
             // Weekday strip (20 pt)
             HStack(spacing: 0) {
@@ -275,15 +317,22 @@ public struct MiniMonthView: View {
                 }
             }
 
-            // 6-row × 7-column day grid (22 pt rows) with ISO week numbers column
+            // 6-row × 7-column day grid (22 pt rows) with clickable ISO week numbers
             VStack(spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     HStack(spacing: 0) {
                         if let repDate = (row.count > 3 ? row[3] : row.first)?.date {
-                            Text("\(MiniMonthGridBuilder.isoWeekNumber(for: repDate))")
-                                .font(.system(size: 9.5, weight: .regular).monospacedDigit())
-                                .foregroundStyle(theme.textMuted.color.opacity(0.7))
-                                .frame(width: weekNumberColumnWidth, height: 22, alignment: .leading)
+                            let weekStartDate = row.first?.date ?? repDate
+                            let weekNumber = MiniMonthGridBuilder.isoWeekNumber(for: repDate)
+                            MiniMonthWeekNumberButton(weekNumber: weekNumber, width: weekNumberColumnWidth) {
+                                if !MiniMonthGridBuilder.isSameMonth(displayedMonth, weekStartDate) {
+                                    slideDirection = weekStartDate >= displayedMonth ? 1 : -1
+                                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                                        displayedMonth = MiniMonthGridBuilder.startOfMonth(for: weekStartDate)
+                                    }
+                                }
+                                onSelectDate(weekStartDate)
+                            }
                         } else {
                             Color.clear
                                 .frame(width: weekNumberColumnWidth, height: 22)
@@ -295,10 +344,14 @@ public struct MiniMonthView: View {
                             MiniMonthDayCell(
                                 day: cell,
                                 connectsLeading: prevInRange,
-                                connectsTrailing: nextInRange
+                                connectsTrailing: nextInRange,
+                                showFocusRing: isGridFocused && cell.isSelected
                             ) {
                                 if !cell.isInDisplayedMonth {
-                                    displayedMonth = MiniMonthGridBuilder.startOfMonth(for: cell.date)
+                                    slideDirection = cell.date >= displayedMonth ? 1 : -1
+                                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                                        displayedMonth = MiniMonthGridBuilder.startOfMonth(for: cell.date)
+                                    }
                                 }
                                 onSelectDate(cell.date)
                             }
@@ -306,12 +359,81 @@ public struct MiniMonthView: View {
                     }
                 }
             }
+            .id(displayedMonth)
+            .transition(monthTransition)
+            .clipped()
+            .focusable()
+            .focusEffectDisabled()
+            .focused($isGridFocused)
+            .onKeyPress(.leftArrow) {
+                navigateSelection(byDays: -1)
+                return .handled
+            }
+            .onKeyPress(.rightArrow) {
+                navigateSelection(byDays: 1)
+                return .handled
+            }
+            .onKeyPress(.upArrow) {
+                navigateSelection(byDays: -7)
+                return .handled
+            }
+            .onKeyPress(.downArrow) {
+                navigateSelection(byDays: 7)
+                return .handled
+            }
         }
         .onChange(of: selectedDate) { _, newDate in
             if !MiniMonthGridBuilder.isSameMonth(displayedMonth, newDate) {
-                displayedMonth = MiniMonthGridBuilder.startOfMonth(for: newDate)
+                slideDirection = newDate >= displayedMonth ? 1 : -1
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                    displayedMonth = MiniMonthGridBuilder.startOfMonth(for: newDate)
+                }
             }
         }
+    }
+}
+
+private struct MiniMonthTodayPill: View {
+    @Environment(\.taktTheme) private var theme
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text("Today")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(theme.nowLine.color)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(theme.nowLine.withOpacity(isHovered ? 0.22 : 0.13).color)
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("Jump to Today")
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct MiniMonthWeekNumberButton: View {
+    @Environment(\.taktTheme) private var theme
+    let weekNumber: Int
+    let width: CGFloat
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text("\(weekNumber)")
+                .font(.system(size: 9.5, weight: isHovered ? .medium : .regular).monospacedDigit())
+                .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textMuted.color.opacity(0.7))
+                .frame(width: width - 2, height: 18)
+                .background(isHovered ? theme.bgHover.color : .clear)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .frame(width: width, height: 22, alignment: .leading)
+        .help("Jump to Week \(weekNumber)")
+        .onHover { isHovered = $0 }
     }
 }
 
@@ -342,6 +464,7 @@ private struct MiniMonthDayCell: View {
     let day: MiniMonthDay
     let connectsLeading: Bool
     let connectsTrailing: Bool
+    let showFocusRing: Bool
     let action: () -> Void
     @State private var isHovered = false
 
@@ -349,8 +472,8 @@ private struct MiniMonthDayCell: View {
         Button(action: action) {
             ZStack {
                 if day.isInVisibleRange {
-                    let leadingRadius: CGFloat = connectsLeading ? 0 : 6
-                    let trailingRadius: CGFloat = connectsTrailing ? 0 : 6
+                    let leadingRadius: CGFloat = connectsLeading ? 0 : 7
+                    let trailingRadius: CGFloat = connectsTrailing ? 0 : 7
                     UnevenRoundedRectangle(
                         topLeadingRadius: leadingRadius,
                         bottomLeadingRadius: leadingRadius,
@@ -358,9 +481,11 @@ private struct MiniMonthDayCell: View {
                         topTrailingRadius: trailingRadius,
                         style: .continuous
                     )
-                    .fill(theme.bgHover.color.opacity(0.9))
+                    .fill(theme.textPrimary.withOpacity(0.065).color)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 20)
+                    .frame(height: 19)
+                    .padding(.leading, connectsLeading ? 0 : 1)
+                    .padding(.trailing, connectsTrailing ? 0 : 1)
                 }
 
                 if day.isToday {
@@ -374,7 +499,17 @@ private struct MiniMonthDayCell: View {
                 } else if isHovered {
                     Circle()
                         .fill(theme.bgHover.color)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(theme.borderSubtle.color.opacity(0.6), lineWidth: 0.5)
+                        )
                         .frame(width: 20, height: 20)
+                }
+
+                if showFocusRing {
+                    Circle()
+                        .strokeBorder(theme.accent.withOpacity(0.75).color, lineWidth: 1.5)
+                        .frame(width: 21, height: 21)
                 }
 
                 VStack(spacing: 1) {

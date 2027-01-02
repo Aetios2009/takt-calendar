@@ -188,7 +188,77 @@ public final class TaktMenuBarController: NSObject {
     }
 
     @objc private func handleStatusItemClick(_ sender: Any?) {
+        if let event = NSApp?.currentEvent, event.type == .rightMouseUp {
+            showQuickMenu()
+            return
+        }
         togglePopover()
+    }
+
+    private func showQuickMenu() {
+        closePopover()
+        let menu = NSMenu()
+        menu.addItem(makeMenuItem(title: "Open Takt", action: #selector(handleQuickOpenMain)))
+        menu.addItem(makeMenuItem(title: "New Event", action: #selector(handleQuickNewEvent)))
+        menu.addItem(makeMenuItem(title: "Sync Now", action: #selector(handleQuickSyncNow)))
+        menu.addItem(.separator())
+        menu.addItem(makeMenuItem(title: "Settings…", action: #selector(handleQuickOpenSettings)))
+        menu.addItem(.separator())
+        menu.addItem(makeMenuItem(title: "Quit Takt", action: #selector(handleQuickQuit)))
+
+        guard let statusItem, let button = statusItem.button else { return }
+        statusItem.menu = menu
+        button.performClick(nil)
+        statusItem.menu = nil
+    }
+
+    private func makeMenuItem(title: String, action: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        return item
+    }
+
+    @objc private func handleQuickOpenMain() {
+        if let onOpenMainWindow {
+            onOpenMainWindow()
+        } else {
+            actionDelegate?.openMainWindow()
+        }
+    }
+
+    @objc private func handleQuickNewEvent() {
+        if let draft = EventEditorLogic.makeNewDraft(
+            selectedDate: state.selectedDate,
+            calendars: state.calendars,
+            accounts: state.accounts,
+            visibleCalendarIDs: state.visibleCalendarIDs,
+            defaultDurationMinutes: state.preferences.defaultEventDurationMinutes,
+            defaultReminderMinutes: state.preferences.defaultReminderMinutes
+        ) {
+            state.activeDraft = draft
+            state.presentEvent(id: nil)
+        }
+        handleQuickOpenMain()
+    }
+
+    @objc private func handleQuickSyncNow() {
+        actionDelegate?.syncAllNow()
+    }
+
+    @objc private func handleQuickOpenSettings() {
+        if let onOpenSettings {
+            onOpenSettings()
+        } else {
+            actionDelegate?.openSettings(tab: .general)
+        }
+    }
+
+    @objc private func handleQuickQuit() {
+        if let onQuit {
+            onQuit()
+        } else {
+            actionDelegate?.quitApp()
+        }
     }
 
     // MARK: - Private Helpers
@@ -266,6 +336,14 @@ public final class TaktMenuBarController: NSObject {
             onSelectEvent: { [weak self] occurrence in
                 self?.closePopover()
                 self?.onSelectEvent?(occurrence)
+            },
+            onOpenMeetingURL: { [weak self] url in
+                self?.closePopover()
+                if let delegate = self?.actionDelegate {
+                    delegate.openMeetingURL(url)
+                } else {
+                    NSWorkspace.shared.open(url)
+                }
             }
         )
     }

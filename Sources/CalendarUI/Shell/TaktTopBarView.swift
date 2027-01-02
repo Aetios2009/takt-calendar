@@ -23,6 +23,8 @@ public struct TaktTopBarView: View {
     private var theme: TaktTheme { state.resolvedTheme }
 
     public var body: some View {
+        let inactiveOpacity: Double = controlActiveState == .inactive ? 0.62 : 1.0
+
         HStack(spacing: 8) {
             // Left cluster
             HStack(spacing: 4) {
@@ -36,11 +38,7 @@ public struct TaktTopBarView: View {
                     }
                 }
 
-                TopBarIconButton(
-                    systemImage: "magnifyingglass",
-                    helpText: "Search & Commands (⌘K)",
-                    isActive: false
-                ) {
+                TopBarSearchButton {
                     onOpenCommandMenu?()
                 }
 
@@ -56,11 +54,13 @@ public struct TaktTopBarView: View {
                     .padding(.leading, 8)
             }
             .padding(.leading, state.isSidebarVisible ? 12 : TaktMetrics.trafficLightCollapsedClearance)
+            .opacity(inactiveOpacity)
 
             Spacer(minLength: 8)
 
-            // Subtle status chip only when offline / error / needsReauth / syncing
+            // Restrained sync status indicator (hidden when idle/healthy)
             statusChip
+                .opacity(inactiveOpacity)
 
             // Right cluster
             HStack(spacing: 4) {
@@ -73,7 +73,6 @@ public struct TaktTopBarView: View {
                 HStack(spacing: 1) {
                     TopBarIconButton(
                         systemImage: "chevron.left",
-                        symbolSize: 11,
                         helpText: "Previous Period (←)",
                         isActive: false
                     ) {
@@ -82,7 +81,6 @@ public struct TaktTopBarView: View {
 
                     TopBarIconButton(
                         systemImage: "chevron.right",
-                        symbolSize: 11,
                         helpText: "Next Period (→)",
                         isActive: false
                     ) {
@@ -101,22 +99,24 @@ public struct TaktTopBarView: View {
                 }
             }
             .padding(.trailing, 14)
+            .opacity(inactiveOpacity)
         }
         .frame(height: TaktMetrics.topBarHeight)
         .frame(maxWidth: .infinity)
         .background(theme.bgCanvas.color)
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(theme.borderSubtle.color)
+                .fill(theme.borderSubtle.color.opacity(0.65))
                 .frame(height: TaktMetrics.hairlineWidth(scale: displayScale))
         }
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var controlActiveState
     @Environment(\.displayScale) private var displayScale
 
     private var paneAnimation: Animation? {
-        reduceMotion ? nil : .timingCurve(0.2, 0.0, 0.0, 1.0, duration: TaktMetrics.paneAnimationDuration)
+        reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.88)
     }
 
     private var dateHeader: some View {
@@ -124,23 +124,32 @@ public struct TaktTopBarView: View {
         let shortMonth = Self.shortMonthLabel(for: state.selectedDate)
         let weekNumber = Int(header.weekBadge.dropFirst()) ?? 1
         return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(header.month)
-                    .font(TaktTypography.topBarMonthFont)
-                    .tracking(-0.4)
-                    .foregroundStyle(theme.textPrimary.color)
-                    .lineLimit(1)
+            HStack(alignment: .center, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(header.month)
+                        .font(TaktTypography.topBarMonthFont)
+                        .tracking(-0.5)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .lineLimit(1)
 
-                Text(header.year)
-                    .font(TaktTypography.topBarMonthFont)
-                    .tracking(-0.4)
-                    .foregroundStyle(theme.textPrimary.color.opacity(0.92))
-                    .lineLimit(1)
+                    Text(header.year)
+                        .font(TaktTypography.topBarMonthFont)
+                        .tracking(-0.5)
+                        .foregroundStyle(theme.textPrimary.color.opacity(0.86))
+                        .lineLimit(1)
+                }
 
                 Text("Week \(weekNumber)")
-                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(theme.textMuted.color)
-                    .padding(.leading, 2)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(theme.bgElevated.color.opacity(0.75))
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(theme.borderSubtle.color.opacity(0.65), lineWidth: TaktMetrics.hairlineWidth(scale: displayScale))
+                    )
+                    .clipShape(Capsule())
                     .lineLimit(1)
             }
             .fixedSize(horizontal: true, vertical: false)
@@ -148,21 +157,21 @@ public struct TaktTopBarView: View {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(shortMonth)
                     .font(TaktTypography.topBarMonthFont)
-                    .tracking(-0.4)
+                    .tracking(-0.5)
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(1)
 
                 Text(header.year)
                     .font(TaktTypography.topBarMonthFont)
-                    .tracking(-0.4)
-                    .foregroundStyle(theme.textPrimary.color.opacity(0.92))
+                    .tracking(-0.5)
+                    .foregroundStyle(theme.textPrimary.color.opacity(0.86))
                     .lineLimit(1)
             }
             .fixedSize(horizontal: true, vertical: false)
 
             Text(shortMonth)
                 .font(TaktTypography.topBarMonthFont)
-                .tracking(-0.4)
+                .tracking(-0.5)
                 .foregroundStyle(theme.textPrimary.color)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -177,9 +186,9 @@ public struct TaktTopBarView: View {
 
         if !state.isOnline || state.syncStatus == .offline {
             StatusBadgeChip(
-                icon: "wifi.slash",
+                dotColor: theme.textMuted.color,
                 label: state.pendingMutationCount > 0
-                    ? "Offline · \(state.pendingMutationCount) queued"
+                    ? "Offline · \(state.pendingMutationCount)"
                     : "Offline",
                 tint: theme.textMuted.color
             ) {
@@ -187,9 +196,10 @@ public struct TaktTopBarView: View {
             }
         } else if hasReauth {
             StatusBadgeChip(
-                icon: "exclamationmark.triangle.fill",
-                label: "Reconnect needed",
-                tint: theme.rsvpTentative.color
+                dotColor: theme.rsvpTentative.color,
+                label: "Reconnect",
+                tint: theme.rsvpTentative.color,
+                helpText: "Reconnect needed"
             ) {
                 if let accountID = state.accountSyncSummaries.values.first(where: \.needsReauth)?.accountID {
                     actionDelegate.reconnectAccount(accountID: accountID)
@@ -199,7 +209,7 @@ public struct TaktTopBarView: View {
             }
         } else if case let .error(message) = state.syncStatus {
             StatusBadgeChip(
-                icon: "arrow.triangle.2.circlepath.circle",
+                dotColor: theme.nowLine.color,
                 label: "Sync error",
                 tint: theme.nowLine.color,
                 helpText: message
@@ -207,15 +217,9 @@ public struct TaktTopBarView: View {
                 actionDelegate.syncAllNow()
             }
         } else if case .syncing = state.syncStatus {
-            HStack(spacing: 5) {
-                ProgressView()
-                    .controlSize(.mini)
-                Text("Syncing")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(theme.textMuted.color)
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 22)
+            SyncPulseDot(color: theme.accent.color, reduceMotion: reduceMotion)
+                .padding(.horizontal, 6)
+                .help("Syncing calendars...")
         }
     }
 
@@ -315,11 +319,21 @@ public struct TaktTopBarView: View {
     }
 }
 
+private struct TopBarPressScaleStyle: ButtonStyle {
+    let reduceMotion: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1.0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: configuration.isPressed)
+    }
+}
+
 private struct TopBarIconButton: View {
     @Environment(\.taktTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let systemImage: String
-    var symbolSize: CGFloat = 12.5
+    var symbolSize: CGFloat = 13
     let helpText: String
     let isActive: Bool
     let action: () -> Void
@@ -330,11 +344,11 @@ private struct TopBarIconButton: View {
             Image(systemName: systemImage)
                 .font(.system(size: symbolSize, weight: .medium))
                 .foregroundStyle(isActive ? theme.textPrimary.color : theme.textSecondary.color)
-                .frame(width: TaktMetrics.controlHeight, height: TaktMetrics.controlHeight)
+                .frame(width: 28, height: 28)
                 .background(backgroundColor)
                 .clipShape(RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TopBarPressScaleStyle(reduceMotion: reduceMotion))
         .help(helpText)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
         .onHover { isHovered = $0 }
@@ -345,6 +359,53 @@ private struct TopBarIconButton: View {
             return theme.bgSegmentActive.color
         }
         return isHovered ? theme.bgHover.color : .clear
+    }
+}
+
+private struct TopBarSearchButton: View {
+    @Environment(\.taktTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            Button(action: action) {
+                HStack(spacing: 5) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textSecondary.color)
+
+                    Text("⌘K")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(theme.textMuted.color)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(theme.bgElevated.color.opacity(0.8))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .strokeBorder(theme.borderSubtle.color.opacity(0.7), lineWidth: TaktMetrics.hairlineWidth(scale: displayScale))
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                }
+                .padding(.horizontal, 7)
+                .frame(height: 28)
+                .background(isHovered ? theme.bgHover.color : .clear)
+                .clipShape(RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous))
+            }
+            .buttonStyle(TopBarPressScaleStyle(reduceMotion: reduceMotion))
+            .help("Search & Commands (⌘K)")
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
+            .onHover { isHovered = $0 }
+
+            TopBarIconButton(
+                systemImage: "magnifyingglass",
+                helpText: "Search & Commands (⌘K)",
+                isActive: false,
+                action: action
+            )
+        }
     }
 }
 
@@ -366,16 +427,36 @@ private struct TopBarTextButton: View {
                 .background(isHovered ? theme.bgSegmentActive.color : theme.bgElevated.color)
                 .clipShape(RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TopBarPressScaleStyle(reduceMotion: reduceMotion))
         .help(helpText)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
         .onHover { isHovered = $0 }
     }
 }
 
+private struct SyncPulseDot: View {
+    let color: Color
+    let reduceMotion: Bool
+    @State private var isPulsing = false
+
+    var body: some View {
+        Circle()
+            .fill(color)
+            .frame(width: 6, height: 6)
+            .opacity(isPulsing ? 0.35 : 0.95)
+            .scaleEffect(isPulsing ? 0.85 : 1.0)
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                    isPulsing = true
+                }
+            }
+    }
+}
+
 private struct StatusBadgeChip: View {
     @Environment(\.taktTheme) private var theme
-    let icon: String
+    let dotColor: Color
     let label: String
     let tint: Color
     var helpText: String?
@@ -384,8 +465,9 @@ private struct StatusBadgeChip: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 10.5, weight: .semibold))
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 6, height: 6)
                 Text(label)
                     .font(.system(size: 11, weight: .medium).monospacedDigit())
                     .lineLimit(1)
@@ -393,10 +475,10 @@ private struct StatusBadgeChip: View {
             .foregroundStyle(tint)
             .padding(.horizontal, 8)
             .frame(height: 22)
-            .background(theme.bgElevated.color)
+            .background(theme.bgElevated.color.opacity(0.9))
             .overlay(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .strokeBorder(theme.borderSubtle.color, lineWidth: 1)
+                    .strokeBorder(theme.borderSubtle.color.opacity(0.7), lineWidth: 1)
             )
             .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         }
