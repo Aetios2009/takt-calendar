@@ -813,6 +813,8 @@ public final class TimeGridCanvasView: NSView {
             offHoursColor.setFill()
             if TimeGridRenderCache.isWeekend(dayStart, calendar: cal) {
                 colRect.intersection(dirtyRect).fill()
+                theme.textPrimary.withOpacity(0.02).nsColor.setFill()
+                colRect.intersection(dirtyRect).fill()
             } else {
                 if clampedWorkStart > 0 {
                     let topH = min(dayBottomY, CGFloat(clampedWorkStart) * hourHeight)
@@ -824,6 +826,11 @@ public final class TimeGridCanvasView: NSView {
                         .intersection(dirtyRect)
                         .fill()
                 }
+            }
+
+            if cal.isDate(dayStart, inSameDayAs: now) {
+                theme.accent.withOpacity(0.03).nsColor.setFill()
+                colRect.intersection(dirtyRect).fill()
             }
         }
 
@@ -1038,15 +1045,18 @@ public final class TimeGridCanvasView: NSView {
             )
         }
 
-        // Left 3 pt accent bar.
+        // Left 3 pt accent bar (uses calendar color when the event has a color override).
         if !event.isDeclined {
+            let accentBarToken = event.hasEventColorOverride
+                ? theme.eventCardTokens(forBaseColor: event.calendarColor).bar
+                : tokens.bar
             let barColor: NSColor
             if event.isOutOfOffice {
                 barColor = tokens.outOfOfficeBar.nsColor.withAlphaComponent(alpha)
             } else if presentation.useTentativeStripes {
-                barColor = tokens.bar.nsColor.withAlphaComponent(0.50 * alpha)
+                barColor = accentBarToken.nsColor.withAlphaComponent(0.50 * alpha)
             } else {
-                barColor = tokens.bar.nsColor.withAlphaComponent(alpha)
+                barColor = accentBarToken.nsColor.withAlphaComponent(alpha)
             }
             barColor.setFill()
             NSRect(x: rect.minX, y: rect.minY, width: TaktMetrics.eventAccentBarWidth, height: rect.height).fill()
@@ -1087,7 +1097,9 @@ public final class TimeGridCanvasView: NSView {
             ? theme.textMuted.nsColor.withAlphaComponent(alpha)
             : tokens.textMeta.nsColor.withAlphaComponent(alpha)
 
-        let leftPadding: CGFloat = presentation.isCompact ? 6 : (TaktMetrics.eventAccentBarWidth + 8)
+        let leftPadding: CGFloat = presentation.isCompact
+            ? (TaktMetrics.eventAccentBarWidth + 5)
+            : (TaktMetrics.eventAccentBarWidth + 8)
         let rightPadding: CGFloat = 6
         var contentX = rect.minX + leftPadding
         var availableWidth = max(0, rect.maxX - rightPadding - contentX)
@@ -1346,6 +1358,7 @@ public final class TimeGridCanvasView: NSView {
                 let grabOffset = max(0, min(sliceDuration, rawGrabOffset))
                 let sliceStartDate = geom.date(forDayIndex: placed.dayIndex, minuteOffset: placed.startMinute)
                 let isMultiDay = placed.event.endDate.timeIntervalSince(placed.event.startDate) > TimeInterval(sliceDuration * 60 + 60)
+                let isDuplicate = event.modifierFlags.contains(.option)
                 interaction = .moving(
                     event: placed.event,
                     originDay: placed.dayIndex,
@@ -1357,9 +1370,9 @@ public final class TimeGridCanvasView: NSView {
                     isMultiDay: isMultiDay,
                     currentDay: placed.dayIndex,
                     currentStartMinute: placed.startMinute,
-                    isDuplicate: event.modifierFlags.contains(.option)
+                    isDuplicate: isDuplicate
                 )
-                NSCursor.closedHand.set()
+                (isDuplicate ? NSCursor.dragCopy : NSCursor.closedHand).set()
                 didSetNonArrowCursor = true
             }
         } else {
@@ -1578,6 +1591,7 @@ public final class TimeGridCanvasView: NSView {
                 dayDurationMinutes: dayDuration,
                 snap: snap
             )
+            let isDuplicate = modifiers.contains(.option)
             interaction = .moving(
                 event: ev,
                 originDay: originDay,
@@ -1589,8 +1603,10 @@ public final class TimeGridCanvasView: NSView {
                 isMultiDay: isMultiDay,
                 currentDay: dayIdx,
                 currentStartMinute: snappedStart,
-                isDuplicate: modifiers.contains(.option)
+                isDuplicate: isDuplicate
             )
+            (isDuplicate ? NSCursor.dragCopy : NSCursor.closedHand).set()
+            didSetNonArrowCursor = true
         case .resizingTop(let ev, let fixedDay, let origStart, let origEnd, let fixedEndDate, _):
             let minInFixedDay = geom.minuteOffset(forY: point.y, dayIndex: fixedDay, snap: snap)
             let clampedStart = Self.clampedResizeTopMinute(

@@ -62,6 +62,10 @@ public enum TaktKeyAction: Equatable, Sendable {
     case toggleInspector
     case syncNow
     case openSettings
+    case openCommandMenu
+    case copySelectedEvent
+    case pasteEvent
+    case undo
     case escape
 }
 
@@ -107,10 +111,14 @@ public enum TaktKeyboardRouter {
             guard !event.isRepeat else { return nil }
             if !event.option && !event.shift {
                 switch lower {
+                case "k": return .openCommandMenu
                 case "n": return .createEvent
                 case "\\": return .toggleSidebar
                 case "r": return .syncNow
                 case ",": return .openSettings
+                case "c": return isTextInputFocused ? nil : .copySelectedEvent
+                case "v": return isTextInputFocused ? nil : .pasteEvent
+                case "z": return isTextInputFocused ? nil : .undo
                 default: break
                 }
             } else if event.option && !event.shift {

@@ -79,25 +79,25 @@ public struct TaktEventCardTokens: Sendable, Hashable {
         self.bar = baseAccent
 
         if theme.isDark {
-            self.fillDefault = baseAccent.withOpacity(0.20).composited(over: canvas)
-            self.fillHover = baseAccent.withOpacity(0.28).composited(over: canvas)
-            self.fillSelected = baseAccent.withOpacity(0.34).composited(over: canvas)
-            self.borderDefault = baseAccent.withOpacity(0.22)
-            self.borderHover = baseAccent.withOpacity(0.48)
-            self.textTitle = baseAccent.mixed(with: .white, amount: 0.78)
+            self.fillDefault = baseAccent.withOpacity(0.15).composited(over: canvas)
+            self.fillHover = baseAccent.withOpacity(0.23).composited(over: canvas)
+            self.fillSelected = baseAccent.withOpacity(0.29).composited(over: canvas)
+            self.borderDefault = baseAccent.withOpacity(0.18)
+            self.borderHover = baseAccent.withOpacity(0.45)
+            self.textTitle = baseAccent.mixed(with: .white, amount: 0.82)
         } else {
-            self.fillDefault = baseAccent.withOpacity(0.14).composited(over: canvas)
-            self.fillHover = baseAccent.withOpacity(0.22).composited(over: canvas)
-            self.fillSelected = baseAccent.withOpacity(0.28).composited(over: canvas)
-            self.borderDefault = baseAccent.withOpacity(0.25)
-            self.borderHover = baseAccent.withOpacity(0.50)
-            self.textTitle = baseAccent.mixed(with: TaktColor(hex: "#111214", fallback: .black), amount: 0.65)
+            self.fillDefault = baseAccent.withOpacity(0.11).composited(over: canvas)
+            self.fillHover = baseAccent.withOpacity(0.17).composited(over: canvas)
+            self.fillSelected = baseAccent.withOpacity(0.23).composited(over: canvas)
+            self.borderDefault = baseAccent.withOpacity(0.20)
+            self.borderHover = baseAccent.withOpacity(0.45)
+            self.textTitle = baseAccent.mixed(with: TaktColor(hex: "#111214", fallback: .black), amount: 0.72)
         }
 
         self.borderSelected = baseAccent
-        self.textMeta = textTitle.withOpacity(0.72)
-        self.tentativeStripe = baseAccent.withOpacity(0.10)
-        self.focusFill = baseAccent.withOpacity(0.12).composited(over: canvas)
+        self.textMeta = textTitle.withOpacity(0.76)
+        self.tentativeStripe = baseAccent.withOpacity(0.08)
+        self.focusFill = baseAccent.withOpacity(0.10).composited(over: canvas)
         self.outOfOfficeFill = theme.bgElevated.withOpacity(0.65).composited(over: canvas)
         self.outOfOfficeHatch = theme.textMuted.withOpacity(0.08)
         self.outOfOfficeBar = theme.textMuted.withOpacity(0.50)

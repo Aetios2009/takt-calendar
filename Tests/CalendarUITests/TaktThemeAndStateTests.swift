@@ -87,9 +87,39 @@ final class TaktThemeAndStateTests: XCTestCase {
 
         XCTAssertGreaterThan(darkTokens.textTitle.relativeLuminance, TaktTheme.taktDark.bgCanvas.relativeLuminance)
         XCTAssertLessThan(lightTokens.textTitle.relativeLuminance, TaktTheme.taktLight.bgCanvas.relativeLuminance)
-        XCTAssertEqual(darkTokens.textMeta.alpha, 0.72, accuracy: 0.001)
+        XCTAssertEqual(darkTokens.textMeta.alpha, 0.76, accuracy: 0.001)
         XCTAssertEqual(darkTokens.bar, TaktTheme.taktDark.eventPalette.blue)
         XCTAssertEqual(lightTokens.bar, TaktTheme.taktLight.eventPalette.blue)
+    }
+
+    @MainActor
+    func testOriginalGoogleColorsRespectEventColorOverrideOverCalendarColor() {
+        let cal = CalendarSource(
+            id: UUID(),
+            accountID: UUID(),
+            remoteID: "school",
+            title: "School",
+            colorHex: "#8E24AA",
+            colorID: "24"
+        )
+        let event = Event(
+            id: UUID(),
+            calendarID: cal.id,
+            title: "Canceled Lecture",
+            startDate: Date(),
+            endDate: Date().addingTimeInterval(3600),
+            colorID: "11"
+        )
+        let state = CalendarAppState(
+            calendars: [cal],
+            preferences: TaktPreferences(useOriginalGoogleColors: true)
+        )
+        XCTAssertEqual(state.color(for: cal).hexString.uppercased(), "#8E24AA")
+        XCTAssertEqual(state.color(for: event).hexString.uppercased(), "#DC2127")
+        XCTAssertEqual(EventEditorLogic.parseDurationMinutes("90m"), 90)
+        XCTAssertEqual(EventEditorLogic.parseDurationMinutes("1.5h"), 90)
+        XCTAssertEqual(EventEditorLogic.parseDurationMinutes("1h 30m"), 90)
+        XCTAssertNil(EventEditorLogic.parseDurationMinutes("90"))
     }
 
     func testGoogleColorIDMappingsCoverAllEventAndCalendarIDs() {

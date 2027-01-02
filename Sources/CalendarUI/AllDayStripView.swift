@@ -349,7 +349,10 @@ public final class AllDayStripView: NSView {
             if !clipped.flatLeft {
                 NSGraphicsContext.saveGraphicsState()
                 path.addClip()
-                tokens.bar.nsColor.withAlphaComponent(alpha).setFill()
+                let accentBarToken = event.hasEventColorOverride
+                    ? theme.eventCardTokens(forBaseColor: event.calendarColor).bar
+                    : tokens.bar
+                accentBarToken.nsColor.withAlphaComponent(alpha).setFill()
                 NSRect(x: rect.minX, y: rect.minY, width: TaktMetrics.eventAccentBarWidth, height: rect.height).fill()
                 NSGraphicsContext.restoreGraphicsState()
             }

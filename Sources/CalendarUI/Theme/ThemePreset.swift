@@ -154,6 +154,24 @@ public enum TaktColorSlot: String, CaseIterable, Codable, Sendable, Identifiable
         rawValue.capitalized
     }
 
+    /// Canonical Google Calendar **event** hex color for `colorId` `"1"`–`"11"`.
+    public static func googleEventHex(for colorID: String?) -> String? {
+        switch colorID?.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "1": return "#A4BDFC"
+        case "2": return "#7AE7BF"
+        case "3": return "#DBADFF"
+        case "4": return "#FF887C"
+        case "5": return "#FBD75B"
+        case "6": return "#FFB878"
+        case "7": return "#46D6DB"
+        case "8": return "#E1E1E1"
+        case "9": return "#5484ED"
+        case "10": return "#51B749"
+        case "11": return "#DC2127"
+        default: return nil
+        }
+    }
+
     /// Maps a Google Calendar **event** `colorId` (`"1"`–`"11"`) to a curated Takt slot
     /// (`GOOGLE_OAUTH_AND_API_SPEC.md` §2.6).
     public static func fromGoogleEventColorID(_ colorID: String?) -> TaktColorSlot? {

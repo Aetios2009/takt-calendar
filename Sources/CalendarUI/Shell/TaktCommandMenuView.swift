@@ -1,0 +1,420 @@
+import CalendarCore
+import SwiftUI
+
+/// Minimal Notion-style Command Menu overlay triggered by `⌘K` (or `E` then `C` for event color).
+struct TaktCommandMenuView: View {
+    struct GoogleEventColorOption: Identifiable, Sendable {
+        let id: String
+        let name: String
+    }
+
+    static let googleEventColors: [GoogleEventColorOption] = [
+        .init(id: "1", name: "Lavender"),
+        .init(id: "2", name: "Sage"),
+        .init(id: "3", name: "Grape"),
+        .init(id: "4", name: "Flamingo"),
+        .init(id: "5", name: "Banana"),
+        .init(id: "6", name: "Tangerine"),
+        .init(id: "7", name: "Peacock"),
+        .init(id: "8", name: "Graphite"),
+        .init(id: "9", name: "Blueberry"),
+        .init(id: "10", name: "Basil"),
+        .init(id: "11", name: "Tomato")
+    ]
+
+    struct CommandItem: Identifiable {
+        let id: String
+        let group: String
+        let title: String
+        let keywords: String
+        let shortcut: String?
+        let systemImage: String?
+        let swatchColor: Color?
+        let action: () -> Void
+    }
+
+    let theme: TaktTheme
+    let initialQuery: String
+    let hasSelectedEvent: Bool
+    let selectedEventTitle: String?
+    let onDismiss: () -> Void
+    let onJumpToToday: () -> Void
+    let onSelectView: (CalendarViewMode) -> Void
+    let onCreateEvent: () -> Void
+    let onToggleSidebar: () -> Void
+    let onToggleInspector: () -> Void
+    let onSyncNow: () -> Void
+    let onOpenSettings: () -> Void
+    let onSetEventColor: (String?) -> Void
+
+    @State private var query: String
+    @State private var selectedIndex: Int = 0
+    @FocusState private var isSearchFocused: Bool
+
+    init(
+        theme: TaktTheme,
+        initialQuery: String = "",
+        hasSelectedEvent: Bool,
+        selectedEventTitle: String? = nil,
+        onDismiss: @escaping () -> Void,
+        onJumpToToday: @escaping () -> Void,
+        onSelectView: @escaping (CalendarViewMode) -> Void,
+        onCreateEvent: @escaping () -> Void,
+        onToggleSidebar: @escaping () -> Void,
+        onToggleInspector: @escaping () -> Void,
+        onSyncNow: @escaping () -> Void,
+        onOpenSettings: @escaping () -> Void,
+        onSetEventColor: @escaping (String?) -> Void
+    ) {
+        self.theme = theme
+        self.initialQuery = initialQuery
+        self.hasSelectedEvent = hasSelectedEvent
+        self.selectedEventTitle = selectedEventTitle
+        self.onDismiss = onDismiss
+        self.onJumpToToday = onJumpToToday
+        self.onSelectView = onSelectView
+        self.onCreateEvent = onCreateEvent
+        self.onToggleSidebar = onToggleSidebar
+        self.onToggleInspector = onToggleInspector
+        self.onSyncNow = onSyncNow
+        self.onOpenSettings = onOpenSettings
+        self.onSetEventColor = onSetEventColor
+        self._query = State(initialValue: initialQuery)
+    }
+
+    private var allItems: [CommandItem] {
+        var items: [CommandItem] = [
+            CommandItem(
+                id: "nav-today",
+                group: "Navigation",
+                title: "Jump to Today",
+                keywords: "today jump now date",
+                shortcut: "T",
+                systemImage: "calendar.badge.clock",
+                swatchColor: nil,
+                action: onJumpToToday
+            ),
+            CommandItem(
+                id: "view-day",
+                group: "Switch View",
+                title: "Day View",
+                keywords: "switch view day 1",
+                shortcut: "D",
+                systemImage: "rectangle",
+                swatchColor: nil,
+                action: { onSelectView(.day) }
+            ),
+            CommandItem(
+                id: "view-week",
+                group: "Switch View",
+                title: "Week View",
+                keywords: "switch view week",
+                shortcut: "W",
+                systemImage: "rectangle.split.3x1",
+                swatchColor: nil,
+                action: { onSelectView(.week) }
+            ),
+            CommandItem(
+                id: "view-month",
+                group: "Switch View",
+                title: "Month View",
+                keywords: "switch view month",
+                shortcut: "M",
+                systemImage: "calendar",
+                swatchColor: nil,
+                action: { onSelectView(.month) }
+            ),
+            CommandItem(
+                id: "view-agenda",
+                group: "Switch View",
+                title: "Agenda View",
+                keywords: "switch view agenda list",
+                shortcut: "A",
+                systemImage: "list.bullet",
+                swatchColor: nil,
+                action: { onSelectView(.agenda) }
+            ),
+            CommandItem(
+                id: "action-create",
+                group: "Actions",
+                title: "Create Event",
+                keywords: "new event create add draft",
+                shortcut: "C",
+                systemImage: "plus",
+                swatchColor: nil,
+                action: onCreateEvent
+            ),
+            CommandItem(
+                id: "action-sidebar",
+                group: "Actions",
+                title: "Toggle Sidebar",
+                keywords: "sidebar left panel toggle",
+                shortcut: "[",
+                systemImage: "sidebar.left",
+                swatchColor: nil,
+                action: onToggleSidebar
+            ),
+            CommandItem(
+                id: "action-inspector",
+                group: "Actions",
+                title: "Toggle Inspector",
+                keywords: "inspector right panel toggle details",
+                shortcut: "]",
+                systemImage: "sidebar.right",
+                swatchColor: nil,
+                action: onToggleInspector
+            ),
+            CommandItem(
+                id: "action-sync",
+                group: "Actions",
+                title: "Sync Now",
+                keywords: "sync refresh reload google",
+                shortcut: "⌘R",
+                systemImage: "arrow.triangle.2.circlepath",
+                swatchColor: nil,
+                action: onSyncNow
+            ),
+            CommandItem(
+                id: "action-settings",
+                group: "Actions",
+                title: "Open Settings",
+                keywords: "settings preferences options",
+                shortcut: "⌘,",
+                systemImage: "gearshape",
+                swatchColor: nil,
+                action: onOpenSettings
+            )
+        ]
+
+        if hasSelectedEvent {
+            let groupTitle = selectedEventTitle.map { "Event Color — \($0)" } ?? "Event Color"
+            items.append(
+                CommandItem(
+                    id: "color-reset",
+                    group: groupTitle,
+                    title: "Reset to calendar default",
+                    keywords: "color event reset default calendar",
+                    shortcut: nil,
+                    systemImage: "arrow.uturn.backward",
+                    swatchColor: nil,
+                    action: { onSetEventColor(nil) }
+                )
+            )
+            for option in Self.googleEventColors {
+                let swatch = theme.resolveColor(googleColorID: option.id, isEvent: true).color
+                items.append(
+                    CommandItem(
+                        id: "color-\(option.id)",
+                        group: groupTitle,
+                        title: "\(option.name) (\(option.id))",
+                        keywords: "color event google \(option.name.lowercased()) \(option.id)",
+                        shortcut: nil,
+                        systemImage: nil,
+                        swatchColor: swatch,
+                        action: { onSetEventColor(option.id) }
+                    )
+                )
+            }
+        }
+
+        return items
+    }
+
+    private var filteredItems: [CommandItem] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return allItems }
+        return allItems.filter { item in
+            item.title.lowercased().contains(trimmed)
+                || item.group.lowercased().contains(trimmed)
+                || item.keywords.contains(trimmed)
+        }
+    }
+
+    private var groupedItems: [(group: String, items: [(index: Int, item: CommandItem)])] {
+        var result: [(group: String, items: [(index: Int, item: CommandItem)])] = []
+        for (idx, item) in filteredItems.enumerated() {
+            if let lastIndex = result.indices.last, result[lastIndex].group == item.group {
+                result[lastIndex].items.append((idx, item))
+            } else {
+                result.append((group: item.group, items: [(idx, item)]))
+            }
+        }
+        return result
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.black.opacity(0.28)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    onDismiss()
+                }
+
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(theme.textMuted.color)
+
+                    TextField("Type a command or search...", text: $query)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(theme.textPrimary.color)
+                        .focused($isSearchFocused)
+                        .onSubmit {
+                            executeSelected()
+                        }
+
+                    Text("esc")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(theme.textMuted.color)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(theme.bgHover.color)
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 44)
+
+                Rectangle()
+                    .fill(theme.borderSubtle.color)
+                    .frame(height: TaktMetrics.hairlineWidth())
+
+                if filteredItems.isEmpty {
+                    Text("No matching commands")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(theme.textMuted.color)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 28)
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 2) {
+                                ForEach(groupedItems, id: \.group) { section in
+                                    Text(section.group.uppercased())
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(theme.textMuted.color)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 12)
+                                        .padding(.top, 10)
+                                        .padding(.bottom, 4)
+
+                                    ForEach(section.items, id: \.item.id) { entry in
+                                        commandRow(entry.item, isSelected: entry.index == selectedIndex)
+                                            .id(entry.item.id)
+                                            .onTapGesture {
+                                                selectedIndex = entry.index
+                                                execute(entry.item)
+                                            }
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 6)
+                            .padding(.horizontal, 6)
+                        }
+                        .frame(maxHeight: 340)
+                        .onChange(of: selectedIndex) { _, newIndex in
+                            let items = filteredItems
+                            if items.indices.contains(newIndex) {
+                                withAnimation(.easeOut(duration: 0.08)) {
+                                    proxy.scrollTo(items[newIndex].id, anchor: .center)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(width: 500)
+            .background(theme.bgElevated.color)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(theme.borderSubtle.color, lineWidth: TaktMetrics.hairlineWidth())
+            )
+            .shadow(color: Color.black.opacity(0.28), radius: 24, x: 0, y: 12)
+            .padding(.top, 96)
+        }
+        .onAppear {
+            selectedIndex = 0
+            DispatchQueue.main.async {
+                isSearchFocused = true
+            }
+        }
+        .onChange(of: query) { _, _ in
+            selectedIndex = 0
+        }
+        .onKeyPress(.downArrow) {
+            moveSelection(by: 1)
+            return .handled
+        }
+        .onKeyPress(.upArrow) {
+            moveSelection(by: -1)
+            return .handled
+        }
+        .onKeyPress(.return) {
+            executeSelected()
+            return .handled
+        }
+        .onKeyPress(.escape) {
+            onDismiss()
+            return .handled
+        }
+    }
+
+    private func commandRow(_ item: CommandItem, isSelected: Bool) -> some View {
+        HStack(spacing: 10) {
+            if let swatchColor = item.swatchColor {
+                Circle()
+                    .fill(swatchColor)
+                    .frame(width: 10, height: 10)
+                    .frame(width: 16, height: 16)
+            } else if let systemImage = item.systemImage {
+                Image(systemName: systemImage)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(isSelected ? theme.textPrimary.color : theme.textSecondary.color)
+                    .frame(width: 16, height: 16)
+            }
+
+            Text(item.title)
+                .font(.system(size: 13))
+                .foregroundStyle(theme.textPrimary.color)
+                .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            if let shortcut = item.shortcut {
+                Text(shortcut)
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(theme.textMuted.color)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(theme.bgCanvas.color.opacity(0.7))
+                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 32)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isSelected ? theme.bgHover.color : Color.clear)
+        )
+        .contentShape(Rectangle())
+    }
+
+    private func moveSelection(by delta: Int) {
+        let count = filteredItems.count
+        guard count > 0 else { return }
+        selectedIndex = (selectedIndex + delta + count) % count
+    }
+
+    private func executeSelected() {
+        let items = filteredItems
+        guard items.indices.contains(selectedIndex) else { return }
+        execute(items[selectedIndex])
+    }
+
+    private func execute(_ item: CommandItem) {
+        onDismiss()
+        item.action()
+    }
+}

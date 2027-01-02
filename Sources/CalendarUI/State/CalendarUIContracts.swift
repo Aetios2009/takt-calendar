@@ -772,7 +772,7 @@ public final class CalendarAppState {
             return resolvedTheme.resolveColor(
                 googleColorID: rawColorID,
                 isEvent: true,
-                originalHex: calendar?.colorHex,
+                originalHex: TaktColorSlot.googleEventHex(for: rawColorID),
                 useOriginalGoogleColors: preferences.useOriginalGoogleColors
             )
         }

@@ -275,5 +275,40 @@ public final class TimeGutterView: NSView {
                 nsText.draw(in: drawRect, withAttributes: nowBadgeAttrs)
             }
         }
+
+        // Pinned timezone abbreviation badges at top of ruler when a secondary timezone is active.
+        if let secondaryTimeZone, dirtyRect.minY < 18 {
+            let headerHeight: CGFloat = 16
+            theme.bgCanvas.nsColor.setFill()
+            NSRect(x: 0, y: 0, width: bounds.width, height: headerHeight).fill()
+
+            let secAcronym = TimeGridRenderCache.timezoneAcronym(for: secondaryTimeZone, at: anchorDate)
+            let priAcronym = TimeGridRenderCache.timezoneAcronym(for: primaryTimeZone, at: anchorDate)
+            let priBadgeAttrs: [NSAttributedString.Key: Any] = [
+                .font: TaktTypography.timezoneAcronymNSFont,
+                .foregroundColor: theme.textMuted.nsColor,
+                .paragraphStyle: TimeGridRenderCache.rightAlignedStyle
+            ]
+            let secBadgeAttrs: [NSAttributedString.Key: Any] = [
+                .font: TaktTypography.timezoneAcronymNSFont,
+                .foregroundColor: theme.textMuted.withOpacity(0.75).nsColor,
+                .paragraphStyle: TimeGridRenderCache.rightAlignedStyle
+            ]
+            (secAcronym as NSString).draw(
+                in: NSRect(x: 2, y: 2, width: Self.secondaryRailWidth - 8, height: 12),
+                withAttributes: secBadgeAttrs
+            )
+            (priAcronym as NSString).draw(
+                in: NSRect(x: primaryOriginX + 2, y: 2, width: Self.primaryRailWidth - 10, height: 12),
+                withAttributes: priBadgeAttrs
+            )
+
+            theme.borderGridVertical.nsColor.setFill()
+            let dividerX = floor(Self.secondaryRailWidth * scale) / scale
+            NSRect(x: dividerX, y: 0, width: px, height: headerHeight).fill()
+            NSRect(x: edgeX, y: 0, width: px, height: headerHeight).fill()
+            theme.borderSubtle.nsColor.setFill()
+            NSRect(x: 0, y: headerHeight - px, width: bounds.width, height: px).fill()
+        }
     }
 }

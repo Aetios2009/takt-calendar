@@ -11,6 +11,11 @@ public struct TaktMainShellView<Canvas: View>: View {
     private let centerCanvas: () -> Canvas
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isCommandMenuVisible = false
+    @State private var commandMenuInitialQuery = ""
+    @State private var lastEKeyTimestamp: Date?
+    @State private var copiedEventID: UUID?
+    @State private var lastUndoAction: (() -> Void)?
 
     public init(
         state: CalendarAppState,
@@ -35,6 +40,33 @@ public struct TaktMainShellView<Canvas: View>: View {
     }
 
     public var body: some View {
+        ZStack {
+            shellContent
+
+            if isCommandMenuVisible {
+                commandMenuOverlay
+                    .transition(.opacity)
+            }
+        }
+        .frame(minWidth: TaktMetrics.mainMinWidth, minHeight: TaktMetrics.mainMinHeight)
+        .background(theme.bgCanvas.color)
+        .background(
+            TaktKeyboardMonitorView(
+                isTextInputFocused: { false },
+                handleEvent: handleKeyEvent
+            )
+        )
+        .animation(paneAnimation, value: state.isSidebarVisible)
+        .animation(paneAnimation, value: state.isInspectorVisible)
+        .animation(popoverAnimation, value: state.editorPresentation)
+        .animation(popoverAnimation, value: isCommandMenuVisible)
+        .ignoresSafeArea(.container, edges: .top)
+        .background(TaktWindowChromeConfigurator(theme: theme))
+        .taktTheme(theme)
+        .preferredColorScheme(theme.colorScheme)
+    }
+
+    private var shellContent: some View {
         HStack(spacing: 0) {
             // Left collapsible 220 pt Sidebar
             if state.isSidebarVisible {
@@ -89,21 +121,43 @@ public struct TaktMainShellView<Canvas: View>: View {
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
-        .frame(minWidth: TaktMetrics.mainMinWidth, minHeight: TaktMetrics.mainMinHeight)
-        .background(theme.bgCanvas.color)
-        .background(
-            TaktKeyboardMonitorView(
-                isTextInputFocused: { false },
-                handleEvent: handleKeyEvent
-            )
+    }
+
+    private var commandMenuOverlay: some View {
+        let selectedEvent = state.selectedEventID.flatMap { eventID in
+            state.occurrences.first(where: { $0.masterEvent.id == eventID })?.masterEvent
+        }
+
+        return TaktCommandMenuView(
+            theme: theme,
+            initialQuery: commandMenuInitialQuery,
+            hasSelectedEvent: state.selectedEventID != nil,
+            selectedEventTitle: selectedEvent?.title,
+            onDismiss: dismissCommandMenu,
+            onJumpToToday: { state.jumpToToday() },
+            onSelectView: { state.selectViewMode($0) },
+            onCreateEvent: createNewDraft,
+            onToggleSidebar: {
+                withAnimation(paneAnimation) {
+                    state.toggleSidebar()
+                }
+            },
+            onToggleInspector: {
+                withAnimation(paneAnimation) {
+                    state.toggleInspector()
+                }
+            },
+            onSyncNow: { actionDelegate.syncAllNow() },
+            onOpenSettings: { actionDelegate.openSettings(tab: state.activeSettingsTab) },
+            onSetEventColor: { colorID in
+                guard let eventID = state.selectedEventID else { return }
+                let previousColorID = selectedEvent?.colorID
+                actionDelegate.setEventColor(eventID: eventID, colorID: colorID)
+                lastUndoAction = { [actionDelegate] in
+                    actionDelegate.setEventColor(eventID: eventID, colorID: previousColorID)
+                }
+            }
         )
-        .animation(paneAnimation, value: state.isSidebarVisible)
-        .animation(paneAnimation, value: state.isInspectorVisible)
-        .animation(popoverAnimation, value: state.editorPresentation)
-        .ignoresSafeArea(.container, edges: .top)
-        .background(TaktWindowChromeConfigurator(theme: theme))
-        .taktTheme(theme)
-        .preferredColorScheme(theme.colorScheme)
     }
 
     private var verticalHairline: some View {
@@ -213,10 +267,44 @@ public struct TaktMainShellView<Canvas: View>: View {
         }
     }
 
+    private func openCommandMenu(initialQuery: String = "") {
+        commandMenuInitialQuery = initialQuery
+        isCommandMenuVisible = true
+    }
+
+    private func dismissCommandMenu() {
+        isCommandMenuVisible = false
+        commandMenuInitialQuery = ""
+    }
+
     private func handleKeyEvent(_ keyEvent: TaktKeyEvent) -> Bool {
+        let isTextFocused = TaktKeyboardMonitorView.Coordinator.isFirstResponderTextInput(in: NSApp?.keyWindow)
+        let lower = keyEvent.key.lowercased()
+
+        // Chord shortcut: `E` then `C` (within ~1.0s) opens Command Menu filtered to "color".
+        if !isTextFocused,
+           !isCommandMenuVisible,
+           keyEvent.hasNoModifiersExceptShift,
+           !keyEvent.shift,
+           !keyEvent.isRepeat,
+           state.selectedEventID != nil {
+            if lower == "e" {
+                lastEKeyTimestamp = Date()
+                return true
+            }
+            if lower == "c", let lastE = lastEKeyTimestamp, Date().timeIntervalSince(lastE) <= 1.0 {
+                lastEKeyTimestamp = nil
+                openCommandMenu(initialQuery: "color")
+                return true
+            }
+        }
+        if !keyEvent.isRepeat {
+            lastEKeyTimestamp = nil
+        }
+
         guard let action = TaktKeyboardRouter.resolve(
             event: keyEvent,
-            isTextInputFocused: false,
+            isTextInputFocused: isTextFocused,
             isInspectorVisible: state.isInspectorVisible,
             hasSelectedEvent: state.selectedEventID != nil
         ) else {
@@ -224,6 +312,33 @@ public struct TaktMainShellView<Canvas: View>: View {
         }
 
         switch action {
+        case .openCommandMenu:
+            if isCommandMenuVisible {
+                dismissCommandMenu()
+            } else {
+                openCommandMenu()
+            }
+        case .copySelectedEvent:
+            guard let eventID = state.selectedEventID else { return false }
+            copiedEventID = eventID
+        case .pasteEvent:
+            guard let copiedID = copiedEventID else { return false }
+            if let occurrence = state.occurrences.first(where: { $0.masterEvent.id == copiedID }) {
+                let shiftedStart = occurrence.occurrenceStart.addingTimeInterval(3600)
+                let shiftedEnd = occurrence.occurrenceEnd.addingTimeInterval(3600)
+                actionDelegate.duplicateEvent(
+                    eventID: copiedID,
+                    startDate: shiftedStart,
+                    endDate: shiftedEnd
+                )
+            } else {
+                actionDelegate.duplicateEvent(eventID: copiedID, startDate: nil, endDate: nil)
+            }
+        case .undo:
+            if let undo = lastUndoAction {
+                lastUndoAction = nil
+                undo()
+            }
         case let .selectView(mode):
             state.selectViewMode(mode)
         case .jumpToToday:
@@ -280,6 +395,10 @@ public struct TaktMainShellView<Canvas: View>: View {
         case .openSettings:
             actionDelegate.openSettings(tab: state.activeSettingsTab)
         case .escape:
+            if isCommandMenuVisible {
+                dismissCommandMenu()
+                return true
+            }
             let outcome = TaktKeyboardRouter.resolveEscape(
                 hasActiveDragOrInlineEdit: false,
                 hasFloatingEditorOrDraft: state.editorPresentation.isFloating || state.activeDraft != nil,

@@ -33,31 +33,8 @@ public struct TaktTopBarView: View {
                     }
                 }
 
-                TopBarIconButton(
-                    systemImage: "plus",
-                    helpText: "New Event (C or ⌘N)",
-                    isActive: false
-                ) {
-                    onCreateEvent()
-                }
-
                 dateHeader
                     .padding(.leading, 6)
-            }
-            .padding(.leading, state.isSidebarVisible ? 12 : TaktMetrics.trafficLightCollapsedClearance)
-
-            Spacer(minLength: 8)
-
-            // Subtle status chip only when offline / error / needsReauth / syncing
-            statusChip
-
-            // Right cluster
-            HStack(spacing: 6) {
-                viewSwitcherMenu
-
-                TopBarTextButton(title: "Today", helpText: "Jump to Today (T)") {
-                    state.jumpToToday()
-                }
 
                 HStack(spacing: 2) {
                     TopBarIconButton(
@@ -68,6 +45,11 @@ public struct TaktTopBarView: View {
                     ) {
                         state.stepPeriod(by: -1)
                     }
+
+                    TopBarTextButton(title: "Today", helpText: "Jump to Today (T)") {
+                        state.jumpToToday()
+                    }
+
                     TopBarIconButton(
                         systemImage: "chevron.right",
                         symbolSize: 11,
@@ -77,6 +59,26 @@ public struct TaktTopBarView: View {
                         state.stepPeriod(by: 1)
                     }
                 }
+                .padding(.leading, 6)
+            }
+            .padding(.leading, state.isSidebarVisible ? 12 : TaktMetrics.trafficLightCollapsedClearance)
+
+            Spacer(minLength: 8)
+
+            // Subtle status chip only when offline / error / needsReauth / syncing
+            statusChip
+
+            // Right cluster
+            HStack(spacing: 6) {
+                TopBarIconButton(
+                    systemImage: "plus",
+                    helpText: "New Event (C or ⌘N)",
+                    isActive: false
+                ) {
+                    onCreateEvent()
+                }
+
+                viewSwitcherMenu
 
                 TopBarIconButton(
                     systemImage: "sidebar.right",

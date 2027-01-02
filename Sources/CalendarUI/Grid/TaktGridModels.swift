@@ -18,6 +18,8 @@ public struct TaktGridEventItem: Identifiable, Hashable, Sendable {
     public let endDate: Date
     public let isAllDay: Bool
     public let color: TaktColor
+    public let calendarColor: TaktColor
+    public let hasEventColorOverride: Bool
     public let colorID: String?
     public let status: EventStatus
     public let eventType: EventType
@@ -43,6 +45,8 @@ public struct TaktGridEventItem: Identifiable, Hashable, Sendable {
         endDate: Date,
         isAllDay: Bool = false,
         color: TaktColor = TaktTheme.taktDark.eventPalette.blue,
+        calendarColor: TaktColor? = nil,
+        hasEventColorOverride: Bool = false,
         colorID: String? = nil,
         status: EventStatus = .confirmed,
         eventType: EventType = .default,
@@ -67,6 +71,8 @@ public struct TaktGridEventItem: Identifiable, Hashable, Sendable {
         self.endDate = endDate
         self.isAllDay = isAllDay
         self.color = color
+        self.calendarColor = calendarColor ?? color
+        self.hasEventColorOverride = hasEventColorOverride
         self.colorID = colorID
         self.status = status
         self.eventType = eventType
@@ -157,6 +163,8 @@ public struct TaktGridEventItem: Identifiable, Hashable, Sendable {
             location: event.location,
             notes: event.notes
         )
+        let eventColor = state.color(for: event)
+        let hasOverride = !(event.colorID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
 
         return TaktGridEventItem(
             id: occurrence.id,
@@ -171,7 +179,9 @@ public struct TaktGridEventItem: Identifiable, Hashable, Sendable {
             startDate: occurrence.occurrenceStart,
             endDate: occurrence.occurrenceEnd,
             isAllDay: event.isAllDay,
-            color: state.color(for: event),
+            color: eventColor,
+            calendarColor: calendar.map { state.color(for: $0) } ?? eventColor,
+            hasEventColorOverride: hasOverride,
             colorID: event.colorID,
             status: event.status,
             eventType: event.eventType,

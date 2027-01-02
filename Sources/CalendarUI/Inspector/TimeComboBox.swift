@@ -244,6 +244,7 @@ public struct TimeComboBox: View {
     public let uses24Hour: Bool
     public let isEndTime: Bool
     public let referenceStartMinutes: Int?
+    public let baseStartDate: Date?
     public let isDisabled: Bool
 
     @State private var textValue = ""
@@ -256,12 +257,14 @@ public struct TimeComboBox: View {
         uses24Hour: Bool,
         isEndTime: Bool = false,
         referenceStartMinutes: Int? = nil,
-        isDisabled: Bool = false
+        isDisabled: Bool = false,
+        baseStartDate: Date? = nil
     ) {
         self._minutesFromMidnight = minutesFromMidnight
         self.uses24Hour = uses24Hour
         self.isEndTime = isEndTime
         self.referenceStartMinutes = referenceStartMinutes
+        self.baseStartDate = baseStartDate
         self.isDisabled = isDisabled
     }
 
@@ -376,6 +379,21 @@ public struct TimeComboBox: View {
     }
 
     private func commitText() {
+        if let durationMinutes = EventEditorLogic.parseDurationMinutes(textValue) {
+            if let baseStartDate {
+                let resolvedDate = baseStartDate.addingTimeInterval(TimeInterval(durationMinutes * 60))
+                let comps = Calendar.current.dateComponents([.hour, .minute], from: resolvedDate)
+                minutesFromMidnight = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+                syncDisplayText()
+                return
+            }
+            if isEndTime, let referenceStartMinutes {
+                let total = ((referenceStartMinutes + durationMinutes) % 1440 + 1440) % 1440
+                minutesFromMidnight = total
+                syncDisplayText()
+                return
+            }
+        }
         if let parsed = TaktTimeParser.parse(
             textValue,
             referenceStartMinutes: isEndTime ? referenceStartMinutes : nil,

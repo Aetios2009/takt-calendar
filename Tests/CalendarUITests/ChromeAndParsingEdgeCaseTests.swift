@@ -94,15 +94,34 @@ final class ChromeAndParsingEdgeCaseTests: XCTestCase {
     }
 
     func testKeyboardRouterModifiersAndNumericViewBounds() {
-        // Standard macOS editing shortcuts pass through untouched.
+        // Standard macOS editing shortcuts pass through untouched when typing in a text field.
         for key in ["a", "c", "v", "x", "z"] {
             XCTAssertNil(
                 TaktKeyboardRouter.resolve(event: TaktKeyEvent(key: key, command: true), isTextInputFocused: true)
             )
+        }
+        // Outside text inputs, select-all and cut still pass through; copy/paste/undo route to event actions.
+        for key in ["a", "x"] {
             XCTAssertNil(
                 TaktKeyboardRouter.resolve(event: TaktKeyEvent(key: key, command: true), isTextInputFocused: false)
             )
         }
+        XCTAssertEqual(
+            TaktKeyboardRouter.resolve(event: TaktKeyEvent(key: "c", command: true), isTextInputFocused: false),
+            .copySelectedEvent
+        )
+        XCTAssertEqual(
+            TaktKeyboardRouter.resolve(event: TaktKeyEvent(key: "v", command: true), isTextInputFocused: false),
+            .pasteEvent
+        )
+        XCTAssertEqual(
+            TaktKeyboardRouter.resolve(event: TaktKeyEvent(key: "z", command: true), isTextInputFocused: false),
+            .undo
+        )
+        XCTAssertEqual(
+            TaktKeyboardRouter.resolve(event: TaktKeyEvent(key: "k", command: true), isTextInputFocused: true),
+            .openCommandMenu
+        )
         // Cmd+Shift, Cmd+Ctrl, Opt, and Ctrl combinations do not hijack keys.
         XCTAssertNil(TaktKeyboardRouter.resolve(event: TaktKeyEvent(key: "n", command: true, shift: true)))
         XCTAssertNil(TaktKeyboardRouter.resolve(event: TaktKeyEvent(key: "r", command: true, control: true)))

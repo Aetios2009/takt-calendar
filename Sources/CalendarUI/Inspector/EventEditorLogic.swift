@@ -353,6 +353,60 @@ public enum EventEditorLogic {
         return fallback[zeroBased]
     }
 
+    /// Parses shorthand duration strings such as `"25m"`, `"90m"`, `"2h"`, `"1.5h"`, `"1h30m"`,
+    /// and `"1h 30m"` into minutes within `5...1440`.
+    public static func parseDurationMinutes(_ text: String) -> Int? {
+        let normalized = text
+            .components(separatedBy: .whitespacesAndNewlines)
+            .joined()
+            .lowercased()
+        let input = normalized.hasPrefix("+") ? String(normalized.dropFirst()) : normalized
+        guard !input.isEmpty else { return nil }
+
+        let totalMinutes: Int
+        if let hIndex = input.firstIndex(of: "h") {
+            let hourPart = String(input[..<hIndex])
+            let remainder = String(input[input.index(after: hIndex)...])
+            guard !hourPart.isEmpty,
+                  hourPart.first?.isNumber == true,
+                  hourPart.allSatisfy({ $0.isNumber || $0 == "." }),
+                  let hours = Double(hourPart),
+                  hours.isFinite,
+                  hours >= 0 else {
+                return nil
+            }
+            if remainder.isEmpty {
+                guard hours > 0 else { return nil }
+                totalMinutes = Int((hours * 60.0).rounded())
+            } else if remainder.hasSuffix("m") {
+                let minPart = String(remainder.dropLast())
+                guard !minPart.isEmpty,
+                      minPart.allSatisfy(\.isNumber),
+                      let mins = Int(minPart),
+                      mins >= 0 else {
+                    return nil
+                }
+                totalMinutes = Int((hours * 60.0).rounded()) + mins
+            } else {
+                return nil
+            }
+        } else if input.hasSuffix("m") {
+            let minPart = String(input.dropLast())
+            guard !minPart.isEmpty,
+                  minPart.allSatisfy(\.isNumber),
+                  let mins = Int(minPart),
+                  mins > 0 else {
+                return nil
+            }
+            totalMinutes = mins
+        } else {
+            return nil
+        }
+
+        guard (5...1440).contains(totalMinutes) else { return nil }
+        return totalMinutes
+    }
+
     /// Extracts all distinct web URLs from notes and location for the Links/Attachments section.
     public static func extractURLs(location: String, notes: String) -> [URL] {
         let combined = [location, notes].joined(separator: "\n")
