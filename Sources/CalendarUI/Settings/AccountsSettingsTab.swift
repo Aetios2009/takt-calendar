@@ -16,6 +16,7 @@ struct AccountsSettingsTab: View {
     @Environment(\.taktTheme) private var theme
     @State private var isAdvancedExpanded = false
     @State private var accountPendingSignOut: Account?
+    @State private var localCalendarPendingDelete: CalendarSource?
 
     private var googleAccounts: [Account] {
         state.accounts.filter { $0.provider == .google }
@@ -60,6 +61,22 @@ struct AccountsSettingsTab: View {
         } message: { account in
             let label = account.emailOrHandle ?? account.displayName
             Text("Removes \(label) and its cached Google events from this Mac. Remote calendars remain untouched.")
+        }
+        .alert(
+            "Delete local calendar?",
+            isPresented: Binding(
+                get: { localCalendarPendingDelete != nil },
+                set: { if !$0 { localCalendarPendingDelete = nil } }
+            ),
+            presenting: localCalendarPendingDelete
+        ) { calendar in
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive) {
+                actionDelegate?.deleteLocalCalendar(calendarID: calendar.id)
+                localCalendarPendingDelete = nil
+            }
+        } message: { calendar in
+            Text("Removes \"\(calendar.title)\" and its local events from Takt.")
         }
     }
 
@@ -294,6 +311,12 @@ struct AccountsSettingsTab: View {
                             Text(calendar.isReadOnly ? "Read-only" : "Local")
                                 .font(.system(size: 11))
                                 .foregroundStyle(theme.textMuted.color)
+
+                            Button("Delete", role: .destructive) {
+                                localCalendarPendingDelete = calendar
+                            }
+                            .font(.system(size: 11.5, weight: .medium))
+                            .controlSize(.small)
                         }
                     }
                 }

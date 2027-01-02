@@ -21,11 +21,13 @@ public enum KeychainError: LocalizedError, Sendable, Equatable {
     }
 }
 
-public final class KeychainStore: KeychainStoreProtocol, Sendable {
+public final class KeychainStore: KeychainStoreProtocol, @unchecked Sendable {
     public static let defaultService = "com.aetios2009.takt.oauth"
 
     private let service: String
     private let lock = NSLock()
+    private var tokenCache: [UUID: OAuthTokens] = [:]
+    private var missingCache: Set<UUID> = []
 
     public init(service: String = KeychainStore.defaultService) {
         self.service = service
@@ -40,9 +42,12 @@ public final class KeychainStore: KeychainStoreProtocol, Sendable {
             let query = baseQuery(for: accountID)
             var addQuery = query
             addQuery[kSecValueData as String] = data
+            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
 
             let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
             if addStatus == errSecSuccess {
+                tokenCache[accountID] = tokens
+                missingCache.remove(accountID)
                 return
             }
 
@@ -55,6 +60,8 @@ public final class KeychainStore: KeychainStoreProtocol, Sendable {
             ]
             let updateStatus = SecItemUpdate(query as CFDictionary, attributesToUpdate as CFDictionary)
             if updateStatus == errSecSuccess {
+                tokenCache[accountID] = tokens
+                missingCache.remove(accountID)
                 return
             }
             // Retry add once if another process deleted the item between SecItemAdd and SecItemUpdate.
@@ -63,6 +70,8 @@ public final class KeychainStore: KeychainStoreProtocol, Sendable {
                 guard retryStatus == errSecSuccess else {
                     throw KeychainError.unhandledError(status: retryStatus)
                 }
+                tokenCache[accountID] = tokens
+                missingCache.remove(accountID)
                 return
             }
             throw KeychainError.unhandledError(status: updateStatus)
@@ -71,6 +80,13 @@ public final class KeychainStore: KeychainStoreProtocol, Sendable {
 
     public func loadTokens(for accountID: UUID) throws -> OAuthTokens? {
         try lock.withLock {
+            if let cached = tokenCache[accountID] {
+                return cached
+            }
+            if missingCache.contains(accountID) {
+                return nil
+            }
+
             var query = baseQuery(for: accountID)
             query[kSecReturnData as String] = kCFBooleanTrue
             query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -79,6 +95,7 @@ public final class KeychainStore: KeychainStoreProtocol, Sendable {
             let status = SecItemCopyMatching(query as CFDictionary, &result)
 
             if status == errSecItemNotFound {
+                missingCache.insert(accountID)
                 return nil
             }
             guard status == errSecSuccess else {
@@ -91,7 +108,10 @@ public final class KeychainStore: KeychainStoreProtocol, Sendable {
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
             do {
-                return try decoder.decode(OAuthTokens.self, from: data)
+                let decoded = try decoder.decode(OAuthTokens.self, from: data)
+                tokenCache[accountID] = decoded
+                missingCache.remove(accountID)
+                return decoded
             } catch {
                 // Avoid propagating raw decoding contexts that could contain token bytes.
                 throw KeychainError.unexpectedData
@@ -105,6 +125,8 @@ public final class KeychainStore: KeychainStoreProtocol, Sendable {
             let status = SecItemDelete(query as CFDictionary)
 
             if status == errSecSuccess || status == errSecItemNotFound {
+                tokenCache.removeValue(forKey: accountID)
+                missingCache.insert(accountID)
                 return
             }
             throw KeychainError.unhandledError(status: status)

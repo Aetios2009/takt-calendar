@@ -38,6 +38,7 @@ final class TaktAppController: CalendarUIActionDelegate {
     var openSettingsHandler: (() -> Void)?
 
     private var cachedBYOConfig: GoogleOAuthClientConfig?
+    private var cachedAccountOAuthConfig: GoogleOAuthClientConfig?
     private let injectedClientConfig: GoogleOAuthClientConfig?
     private var hasStarted = false
     private var databaseFallbackError: String?
@@ -595,9 +596,13 @@ final class TaktAppController: CalendarUIActionDelegate {
         if let cachedBYOConfig {
             return cachedBYOConfig
         }
+        if let cachedAccountOAuthConfig {
+            return cachedAccountOAuthConfig
+        }
         for account in state.accounts where account.provider == .google {
             if let tokens = try? keychainStore.loadTokens(for: account.id),
                let config = tokens.clientConfig {
+                cachedAccountOAuthConfig = config
                 return config
             }
         }
@@ -694,6 +699,7 @@ final class TaktAppController: CalendarUIActionDelegate {
 
     func clearBYOClientConfig() {
         cachedBYOConfig = nil
+        cachedAccountOAuthConfig = nil
         Self.deleteBYOConfigFromKeychain()
         welcomeAuthState = .idle
         logBuffer.log(
@@ -1333,8 +1339,34 @@ final class TaktAppController: CalendarUIActionDelegate {
 
     func deleteLocalCalendar(calendarID: UUID) {
         Task {
-            try? await eventStore.deleteCalendar(id: calendarID)
-            await reloadMetadataAndRefreshOccurrences()
+            do {
+                let calendar = try await eventStore.fetchCalendar(id: calendarID)
+                try await eventStore.deleteCalendar(id: calendarID)
+
+                if let selectedID = state.selectedEventID,
+                   state.occurrences.contains(where: { $0.masterEvent.id == selectedID && $0.masterEvent.calendarID == calendarID }) {
+                    state.selectedEventID = nil
+                    state.editorPresentation = .hidden
+                }
+                if state.activeDraft?.calendarID == calendarID {
+                    state.activeDraft = nil
+                }
+
+                // Clean up the Local account container automatically when its last calendar is deleted.
+                if let calendar,
+                   let account = try await eventStore.fetchAccount(id: calendar.accountID),
+                   account.provider == .local {
+                    let remaining = try await eventStore.fetchCalendars(accountID: account.id)
+                    if remaining.isEmpty {
+                        try await eventStore.deleteAccountAndData(accountID: account.id)
+                    }
+                }
+
+                clearErrorIfNeeded()
+                await reloadMetadataAndRefreshOccurrences()
+            } catch {
+                reportError("Failed to delete calendar", category: .storage)
+            }
         }
     }
 
