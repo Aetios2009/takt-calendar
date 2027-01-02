@@ -89,8 +89,10 @@ public enum TaktMenuBarFormatter {
             return MenuBarStatusItemContent(title: nil, accessibilityLabel: "Takt")
         }
 
-        let lookaheadSeconds = TimeInterval(max(1, rawLookaheadMinutes) * 60)
-        guard let target = nextTimedTarget(
+        let lookaheadSeconds = TimeInterval(max(1, rawLookaheadMinutes)) * 60.0
+        guard lookaheadSeconds.isFinite,
+              now.timeIntervalSinceReferenceDate.isFinite,
+              let target = nextTimedTarget(
             occurrences: occurrences,
             now: now,
             visibleCalendarIDs: visibleCalendarIDs,
@@ -195,14 +197,19 @@ public enum TaktMenuBarFormatter {
         calendar: Calendar = .current,
         locale: Locale = Locale(identifier: "en_US_POSIX")
     ) -> [MenuBarDaySection] {
+        guard now.timeIntervalSinceReferenceDate.isFinite else { return [] }
         let todayStart = calendar.startOfDay(for: now)
-        let clampedHorizon = max(1, horizonDays)
+        let clampedHorizon = min(max(1, horizonDays), 3_660)
         let horizonEnd = calendar.date(byAdding: .day, value: clampedHorizon, to: todayStart)
             ?? todayStart.addingTimeInterval(Double(clampedHorizon) * 86_400)
 
         let relevant = occurrences.filter { occurrence in
             let event = occurrence.masterEvent
             if event.status == .cancelled { return false }
+            if !occurrence.occurrenceStart.timeIntervalSinceReferenceDate.isFinite
+                || !occurrence.occurrenceEnd.timeIntervalSinceReferenceDate.isFinite {
+                return false
+            }
             if isDeclined(
                 eventID: event.id,
                 declinedEventIDs: declinedEventIDs,
@@ -311,10 +318,15 @@ public enum TaktMenuBarFormatter {
 
     // MARK: - Duration & Text Helpers
 
+    private static let maxSanitizedInputCharacters = 1_024
+    private static let maxCeiledMinutes = 52_560_000 // ~100 years
+
     private static func ceiledMinutes(from seconds: TimeInterval) -> Int {
         let safeSeconds = seconds.isFinite ? max(0, seconds) : 0
         let adjusted = max(0, safeSeconds - 1e-6)
-        return max(1, Int(ceil(adjusted / 60.0)))
+        let rawMinutes = ceil(adjusted / 60.0)
+        guard rawMinutes.isFinite else { return maxCeiledMinutes }
+        return max(1, Int(min(rawMinutes, Double(maxCeiledMinutes))))
     }
 
     /// Compact countdown used in the menu bar (`12m`, `4m`, `1h 5m`, `2d 3h`).
@@ -356,14 +368,29 @@ public enum TaktMenuBarFormatter {
     }
 
     public static func sanitizedTitle(_ raw: String) -> String {
-        let singleLine = raw
-            .replacingOccurrences(of: "\r\n", with: " ")
-            .replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "\r", with: " ")
-            .replacingOccurrences(of: "\u{2028}", with: " ")
-            .replacingOccurrences(of: "\u{2029}", with: " ")
-            .replacingOccurrences(of: "\t", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let bounded = raw.count > maxSanitizedInputCharacters
+            ? String(raw.prefix(maxSanitizedInputCharacters))
+            : raw
+        var scalars = String.UnicodeScalarView()
+        scalars.reserveCapacity(bounded.unicodeScalars.count)
+        var previousWasSpace = false
+        for scalar in bounded.unicodeScalars {
+            let value = scalar.value
+            let isControl = value <= 0x1F
+                || (0x7F...0x9F).contains(value)
+                || value == 0x2028
+                || value == 0x2029
+            if isControl {
+                if !previousWasSpace {
+                    scalars.append(" ")
+                    previousWasSpace = true
+                }
+            } else {
+                scalars.append(scalar)
+                previousWasSpace = CharacterSet.whitespaces.contains(scalar)
+            }
+        }
+        let singleLine = String(scalars).trimmingCharacters(in: .whitespacesAndNewlines)
         return singleLine.isEmpty ? "Untitled" : singleLine
     }
 
@@ -404,11 +431,14 @@ public enum TaktMenuBarFormatter {
         declinedEventIDs: Set<UUID>,
         attendeesByEventID: [UUID: [EventAttendee]]
     ) -> TimedTarget? {
+        guard now.timeIntervalSinceReferenceDate.isFinite else { return nil }
         let eligible = occurrences.filter { occurrence in
             let event = occurrence.masterEvent
             guard event.status != .cancelled else { return false }
             guard !event.isAllDay else { return false }
             guard event.eventType != .workingLocation else { return false }
+            guard occurrence.occurrenceStart.timeIntervalSinceReferenceDate.isFinite,
+                  occurrence.occurrenceEnd.timeIntervalSinceReferenceDate.isFinite else { return false }
             guard !isDeclined(
                 eventID: event.id,
                 declinedEventIDs: declinedEventIDs,

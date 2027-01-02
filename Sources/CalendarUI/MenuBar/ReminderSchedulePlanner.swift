@@ -75,7 +75,17 @@ public enum ReminderSchedulePlanner {
         occurrenceStart: Date,
         offsetMinutes: Int
     ) -> String {
-        let epochSeconds = Int64(occurrenceStart.timeIntervalSince1970.rounded())
+        let rawSeconds = occurrenceStart.timeIntervalSince1970.rounded()
+        let epochSeconds: Int64
+        if !rawSeconds.isFinite {
+            epochSeconds = 0
+        } else if rawSeconds >= Double(Int64.max) {
+            epochSeconds = Int64.max
+        } else if rawSeconds <= Double(Int64.min) {
+            epochSeconds = Int64.min
+        } else {
+            epochSeconds = Int64(rawSeconds)
+        }
         return "\(identifierPrefix)\(eventID.uuidString).\(epochSeconds).\(offsetMinutes)"
     }
 
@@ -184,6 +194,7 @@ public enum ReminderSchedulePlanner {
         uses24HourTime: Bool = false,
         locale: Locale = Locale(identifier: "en_US_POSIX")
     ) -> [PlannedReminder] {
+        guard now.timeIntervalSinceReferenceDate.isFinite else { return [] }
         let cap = max(0, min(maxCount, maxPendingNotifications))
         guard cap > 0 else { return [] }
 
@@ -195,6 +206,8 @@ public enum ReminderSchedulePlanner {
             guard event.status != .cancelled else { continue }
             guard !event.isAllDay else { continue }
             guard event.eventType != .workingLocation else { continue }
+            guard occurrence.occurrenceStart.timeIntervalSince1970.isFinite,
+                  occurrence.occurrenceEnd.timeIntervalSince1970.isFinite else { continue }
             guard occurrence.occurrenceEnd > now else { continue }
 
             if let visibleCalendarIDs, !visibleCalendarIDs.contains(event.calendarID) {
@@ -216,7 +229,7 @@ public enum ReminderSchedulePlanner {
 
             for offsetMinutes in offsets {
                 let fireDate = occurrence.occurrenceStart.addingTimeInterval(-Double(offsetMinutes) * 60.0)
-                guard fireDate > now else { continue }
+                guard fireDate.timeIntervalSince1970.isFinite, fireDate > now else { continue }
 
                 let identifier = notificationIdentifier(
                     eventID: event.id,

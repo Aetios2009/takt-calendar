@@ -23,10 +23,24 @@ public final class TaktMenuBarController: NSObject {
     private var popover: NSPopover?
     private var hostingController: NSHostingController<TaktMenuBarPopoverView>?
     private var refreshTimer: Timer?
-    private var wakeObserver: (any NSObjectProtocol)?
-    private var systemChangeObservers: [any NSObjectProtocol] = []
+    private var observerTokens: [ObserverToken] = []
+    private var isClosingPopover = false
 
     public private(set) var isRunning = false
+
+    private final class ObserverToken: @unchecked Sendable {
+        private let center: NotificationCenter
+        private let token: any NSObjectProtocol
+
+        init(center: NotificationCenter, token: any NSObjectProtocol) {
+            self.center = center
+            self.token = token
+        }
+
+        deinit {
+            center.removeObserver(token)
+        }
+    }
 
     public init(
         state: CalendarAppState,
@@ -65,15 +79,9 @@ public final class TaktMenuBarController: NSObject {
         isRunning = false
         refreshTimer?.invalidate()
         refreshTimer = nil
-        if let wakeObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
-            self.wakeObserver = nil
-        }
-        for observer in systemChangeObservers {
-            NotificationCenter.default.removeObserver(observer)
-        }
-        systemChangeObservers.removeAll()
+        observerTokens.removeAll()
         closePopover()
+        popover?.contentViewController = nil
         popover = nil
         hostingController = nil
         removeStatusItem()
@@ -81,12 +89,14 @@ public final class TaktMenuBarController: NSObject {
 
     /// Refreshes the status item visibility, template icon, countdown title, and open popover content.
     public func refresh(now: Date = Date()) {
+        guard isRunning else { return }
+        let safeNow = now.timeIntervalSinceReferenceDate.isFinite ? now : Date()
         syncStatusItemVisibility()
         guard let button = statusItem?.button else { return }
 
         let content = TaktMenuBarFormatter.statusItemContent(
             occurrences: state.occurrences,
-            now: now,
+            now: safeNow,
             mode: state.preferences.menuBarTitleMode,
             visibleCalendarIDs: state.visibleCalendarIDs
         )
@@ -111,20 +121,21 @@ public final class TaktMenuBarController: NSObject {
         }
 
         if popover?.isShown == true {
-            hostingController?.rootView = makePopoverView(now: now)
+            hostingController?.rootView = makePopoverView(now: safeNow)
         }
     }
 
     /// Applies `NSApplication.ActivationPolicy` per `DockMenuBarMode` while guarding against
     /// hiding both the Dock icon and Menu Bar icon when all windows are closed.
     public func applyDockPolicy(hasVisibleWindows: Bool) {
+        guard let app = NSApp else { return }
         let desired = Self.resolvedActivationPolicy(
             dockMenuBarMode: state.preferences.dockMenuBarMode,
             showMenuBarIcon: state.preferences.showMenuBarIcon,
             hasVisibleWindows: hasVisibleWindows
         )
-        if NSApp.activationPolicy() != desired {
-            NSApp.setActivationPolicy(desired)
+        if app.activationPolicy() != desired {
+            app.setActivationPolicy(desired)
         }
     }
 
@@ -143,6 +154,10 @@ public final class TaktMenuBarController: NSObject {
     // MARK: - Popover Controls
 
     public func togglePopover() {
+        guard isRunning else {
+            closePopover()
+            return
+        }
         if popover?.isShown == true {
             closePopover()
         } else {
@@ -151,16 +166,25 @@ public final class TaktMenuBarController: NSObject {
     }
 
     public func openPopover(now: Date = Date()) {
-        guard let button = statusItem?.button else { return }
-        let popover = ensurePopover(now: now)
-        hostingController?.rootView = makePopoverView(now: now)
+        guard isRunning,
+              let button = statusItem?.button,
+              button.window != nil else { return }
+        let safeNow = now.timeIntervalSinceReferenceDate.isFinite ? now : Date()
+        let popover = ensurePopover(now: safeNow)
+        hostingController?.rootView = makePopoverView(now: safeNow)
+        if popover.isShown {
+            return
+        }
         onPopoverDidOpen?()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
     }
 
     public func closePopover() {
-        popover?.performClose(nil)
+        guard !isClosingPopover, let popover, popover.isShown else { return }
+        isClosingPopover = true
+        defer { isClosingPopover = false }
+        popover.performClose(nil)
     }
 
     @objc private func handleStatusItemClick(_ sender: Any?) {
@@ -170,7 +194,7 @@ public final class TaktMenuBarController: NSObject {
     // MARK: - Private Helpers
 
     private func syncStatusItemVisibility() {
-        if state.preferences.showMenuBarIcon {
+        if isRunning && state.preferences.showMenuBarIcon {
             if statusItem == nil {
                 let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
                 item.button?.target = self
@@ -181,6 +205,7 @@ public final class TaktMenuBarController: NSObject {
             }
         } else {
             closePopover()
+            popover?.contentViewController = nil
             popover = nil
             hostingController = nil
             removeStatusItem()
@@ -189,6 +214,8 @@ public final class TaktMenuBarController: NSObject {
 
     private func removeStatusItem() {
         if let statusItem {
+            statusItem.button?.target = nil
+            statusItem.button?.action = nil
             NSStatusBar.system.removeStatusItem(statusItem)
             self.statusItem = nil
         }
@@ -261,9 +288,28 @@ public final class TaktMenuBarController: NSObject {
     }
 
     private func installWakeObserver() {
-        if wakeObserver == nil {
-            wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
-                forName: NSWorkspace.didWakeNotification,
+        guard observerTokens.isEmpty else { return }
+        let wakeToken = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isRunning else { return }
+                self.refresh(now: Date())
+                self.scheduleNextTick()
+            }
+        }
+        var tokens: [ObserverToken] = [
+            ObserverToken(center: NSWorkspace.shared.notificationCenter, token: wakeToken)
+        ]
+        let names: [Notification.Name] = [
+            .NSSystemTimeZoneDidChange,
+            .NSCalendarDayChanged
+        ]
+        for name in names {
+            let token = NotificationCenter.default.addObserver(
+                forName: name,
                 object: nil,
                 queue: .main
             ) { [weak self] _ in
@@ -273,26 +319,9 @@ public final class TaktMenuBarController: NSObject {
                     self.scheduleNextTick()
                 }
             }
+            tokens.append(ObserverToken(center: NotificationCenter.default, token: token))
         }
-        if systemChangeObservers.isEmpty {
-            let names: [Notification.Name] = [
-                .NSSystemTimeZoneDidChange,
-                .NSCalendarDayChanged
-            ]
-            systemChangeObservers = names.map { name in
-                NotificationCenter.default.addObserver(
-                    forName: name,
-                    object: nil,
-                    queue: .main
-                ) { [weak self] _ in
-                    Task { @MainActor [weak self] in
-                        guard let self, self.isRunning else { return }
-                        self.refresh(now: Date())
-                        self.scheduleNextTick()
-                    }
-                }
-            }
-        }
+        observerTokens = tokens
     }
 
     /// Loads the `14 × 14 pt` template glyph from the Asset Catalog (`MenuBarIcon`), falling back to SF Symbol `calendar`.
