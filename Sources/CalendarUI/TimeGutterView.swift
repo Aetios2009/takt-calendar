@@ -40,13 +40,17 @@ public final class TimeGutterView: NSView {
     }
     public var hourHeight: CGFloat = GridDensity.default.hourHeight {
         didSet {
+            if !hourHeight.isFinite || hourHeight <= 0 {
+                hourHeight = oldValue.isFinite && oldValue > 0 ? oldValue : GridDensity.default.hourHeight
+                return
+            }
             guard oldValue != hourHeight else { return }
             needsDisplay = true
         }
     }
     public var totalHours: Int = 24 {
         didSet {
-            let clamped = max(1, totalHours)
+            let clamped = max(1, min(48, totalHours))
             if totalHours != clamped {
                 totalHours = clamped
                 return
@@ -58,6 +62,10 @@ public final class TimeGutterView: NSView {
     }
     public var scrollOffsetY: CGFloat = 0 {
         didSet {
+            if !scrollOffsetY.isFinite {
+                scrollOffsetY = 0
+                return
+            }
             guard abs(oldValue - scrollOffsetY) > 0.01 else { return }
             needsDisplay = true
         }
@@ -71,6 +79,10 @@ public final class TimeGutterView: NSView {
     }
     public var currentTimeY: CGFloat? {
         didSet {
+            if let y = currentTimeY, !y.isFinite {
+                currentTimeY = nil
+                return
+            }
             guard oldValue != currentTimeY else { return }
             needsDisplay = true
         }
@@ -181,7 +193,13 @@ public final class TimeGutterView: NSView {
             rebuildHourLabelCache()
         }
 
-        let scale = window?.backingScaleFactor ?? 2.0
+        guard bounds.width.isFinite, bounds.height.isFinite,
+              bounds.width > 0, bounds.height > 0,
+              hourHeight.isFinite, hourHeight > 0,
+              scrollOffsetY.isFinite else { return }
+
+        let rawScale = window?.backingScaleFactor ?? 2.0
+        let scale = rawScale.isFinite && rawScale > 0 ? rawScale : 2.0
         let px = TaktMetrics.hairlineWidth(scale: scale)
         let primaryOriginX: CGFloat = secondaryTimeZone == nil ? 0 : Self.secondaryRailWidth
 
@@ -198,34 +216,37 @@ public final class TimeGutterView: NSView {
         NSRect(x: edgeX, y: dirtyRect.minY, width: px, height: dirtyRect.height).fill()
 
         let drawHours = min(totalHours, cachedHourTicks.count)
-        for hour in 1..<drawHours {
-            let entry = cachedHourTicks[hour]
-            let y = entry.elapsedHours * hourHeight - scrollOffsetY
-            if y < dirtyRect.minY - 16 || y > dirtyRect.maxY + 16 { continue }
+        if drawHours > 1 {
+            for hour in 1..<drawHours {
+                let entry = cachedHourTicks[hour]
+                let y = entry.elapsedHours * hourHeight - scrollOffsetY
+                guard y.isFinite else { continue }
+                if y < dirtyRect.minY - 16 || y > dirtyRect.maxY + 16 { continue }
 
-            // Suppress hour label when it would collide with the current-time pill.
-            if let nowY = currentTimeY {
-                let pillY = nowY - scrollOffsetY
-                if abs(y - pillY) < 12 { continue }
-            }
+                // Suppress hour label when it would collide with the current-time pill.
+                if let nowY = currentTimeY {
+                    let pillY = nowY - scrollOffsetY
+                    if pillY.isFinite && abs(y - pillY) < 12 { continue }
+                }
 
-            (entry.primaryLabel as NSString).draw(
-                in: NSRect(x: primaryOriginX + 2, y: y - 7, width: Self.primaryRailWidth - 10, height: 14),
-                withAttributes: primaryAttrs
-            )
-
-            if let secondaryLabel = entry.secondaryLabel {
-                (secondaryLabel as NSString).draw(
-                    in: NSRect(x: 2, y: y - 7, width: Self.secondaryRailWidth - 8, height: 14),
-                    withAttributes: secondaryAttrs
+                (entry.primaryLabel as NSString).draw(
+                    in: NSRect(x: primaryOriginX + 2, y: y - 7, width: Self.primaryRailWidth - 10, height: 14),
+                    withAttributes: primaryAttrs
                 )
+
+                if let secondaryLabel = entry.secondaryLabel {
+                    (secondaryLabel as NSString).draw(
+                        in: NSRect(x: 2, y: y - 7, width: Self.secondaryRailWidth - 8, height: 14),
+                        withAttributes: secondaryAttrs
+                    )
+                }
             }
         }
 
         // Current-time pill badge in primary rail (42 × 16 pt, cornerRadius 4 pt).
         if let nowY = currentTimeY {
             let pillY = nowY - scrollOffsetY
-            if pillY >= dirtyRect.minY - 14 && pillY <= dirtyRect.maxY + 14 {
+            if pillY.isFinite && pillY >= dirtyRect.minY - 14 && pillY <= dirtyRect.maxY + 14 {
                 let nowText = TimeGridRenderCache.nowBadgeLabel(
                     date: currentDate,
                     use24HourTime: use24HourTime,

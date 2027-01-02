@@ -70,6 +70,10 @@ public final class TimeGridCanvasView: NSView {
     }
     public var bufferDayCount: Int = 2 {
         didSet {
+            if bufferDayCount < 0 {
+                bufferDayCount = 0
+                return
+            }
             guard oldValue != bufferDayCount else { return }
             if !isBatchUpdating {
                 recomputeLayout()
@@ -78,6 +82,10 @@ public final class TimeGridCanvasView: NSView {
     }
     public var panOffsetX: CGFloat = 0 {
         didSet {
+            if !panOffsetX.isFinite {
+                panOffsetX = 0
+                return
+            }
             if abs(oldValue - panOffsetX) > 0.01 {
                 updateCurrentTimeLayer()
                 scheduleOverlaySyncIfNeeded()
@@ -116,6 +124,10 @@ public final class TimeGridCanvasView: NSView {
     }
     public var hourHeight: CGFloat = GridDensity.default.hourHeight {
         didSet {
+            if !hourHeight.isFinite || hourHeight <= 0 {
+                hourHeight = oldValue.isFinite && oldValue > 0 ? oldValue : GridDensity.default.hourHeight
+                return
+            }
             guard oldValue != hourHeight else { return }
             invalidateIntrinsicContentSize()
             if !isBatchUpdating {
@@ -173,7 +185,7 @@ public final class TimeGridCanvasView: NSView {
     internal private(set) var canvasHours: CGFloat = 24
     private var lastOverlayPanOffsetX: CGFloat = 0
     private var trackingArea: NSTrackingArea?
-    private var tooltipTags: [NSView.ToolTipTag] = []
+    nonisolated(unsafe) internal private(set) var tooltipTextByTag: [NSView.ToolTipTag: String] = [:]
     private var lastLayoutKey: LayoutKey?
     private var isBatchUpdating = false
     private var didSetNonArrowCursor = false
@@ -207,7 +219,7 @@ public final class TimeGridCanvasView: NSView {
     private let dragPreviewLayer = CALayer()
     private let dragLabelLayer = CATextLayer()
     private let dragGhostLayer = CAShapeLayer()
-    private var multiDayDragLayers: [CALayer] = []
+    nonisolated(unsafe) internal private(set) var multiDayDragLayers: [CALayer] = []
     private var createDragStartPoint: CGPoint?
     private var didDragCreate = false
     private let currentTimeLayer = CALayer()
@@ -215,11 +227,13 @@ public final class TimeGridCanvasView: NSView {
     private var nonTodayNowLayers: [CALayer] = []
 
     internal var contentHeight: CGFloat {
-        canvasHours * hourHeight
+        let raw = canvasHours * hourHeight
+        return raw.isFinite && raw > 0 ? raw : 24 * GridDensity.default.hourHeight
     }
 
     internal var totalHours: Int {
-        max(1, Int(ceil(canvasHours)))
+        let h = canvasHours.isFinite && canvasHours > 0 ? ceil(canvasHours) : 24
+        return max(1, min(48, Int(h)))
     }
 
     internal var isInteracting: Bool {
@@ -240,10 +254,23 @@ public final class TimeGridCanvasView: NSView {
     }
 
     deinit {
-        overlaySyncTimer?.invalidate()
+        if let timer = overlaySyncTimer {
+            if Thread.isMainThread {
+                timer.invalidate()
+            } else {
+                nonisolated(unsafe) let detachedTimer = timer
+                DispatchQueue.main.async {
+                    detachedTimer.invalidate()
+                }
+            }
+            overlaySyncTimer = nil
+        }
         if let observer = resignKeyObserver {
             NotificationCenter.default.removeObserver(observer)
+            resignKeyObserver = nil
         }
+        tooltipTextByTag.removeAll()
+        multiDayDragLayers.removeAll()
     }
 
     public override var isFlipped: Bool { true }
@@ -262,7 +289,9 @@ public final class TimeGridCanvasView: NSView {
         var maxMinutes = 0
         for dayStart in days {
             let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart.addingTimeInterval(86_400)
-            let minutes = max(60, Int(round(dayEnd.timeIntervalSince(dayStart) / 60.0)))
+            let rawMinutes = dayEnd.timeIntervalSince(dayStart) / 60.0
+            let safeMinutes = rawMinutes.isFinite ? max(60.0, min(2880.0, rawMinutes.rounded())) : 1440.0
+            let minutes = Int(safeMinutes)
             if minutes > maxMinutes {
                 maxMinutes = minutes
             }
@@ -363,14 +392,18 @@ public final class TimeGridCanvasView: NSView {
         dayDurationMinutes: Int,
         snap: SnapGranularity
     ) -> Int {
-        let safeHourHeight = max(1, hourHeight)
+        let safeHourHeight = hourHeight.isFinite && hourHeight > 0 ? max(1, hourHeight) : 1
         let safeDuration = max(0, durationMinutes)
         let clampedGrab = max(0, min(safeDuration, grabOffsetMinutes))
         let maxStart = max(0, dayDurationMinutes - safeDuration)
+        guard pointerY.isFinite else { return 0 }
         let adjustedY = pointerY - (CGFloat(clampedGrab) / 60.0) * safeHourHeight
         let rawMinutes = (Double(adjustedY) / Double(safeHourHeight)) * 60.0
-        let step = Double(snap.rawValue)
-        let snapped = Int(round(rawMinutes / step)) * snap.rawValue
+        guard rawMinutes.isFinite else { return 0 }
+        let stepInt = max(1, snap.rawValue)
+        let step = Double(stepInt)
+        let clampedRaw = max(0, min(Double(maxStart), rawMinutes))
+        let snapped = Int((clampedRaw / step).rounded()) * stepInt
         return max(0, min(maxStart, snapped))
     }
 
@@ -434,6 +467,11 @@ public final class TimeGridCanvasView: NSView {
         if newWindow == nil {
             overlaySyncTimer?.invalidate()
             overlaySyncTimer = nil
+            clearTooltips()
+            if let existing = trackingArea {
+                removeTrackingArea(existing)
+                trackingArea = nil
+            }
             cancelActiveInteraction(clearHover: true)
         }
     }
@@ -552,7 +590,8 @@ public final class TimeGridCanvasView: NSView {
     }
 
     private var columnWidth: CGFloat {
-        days.isEmpty ? max(1, bounds.width) : max(1, bounds.width / CGFloat(days.count))
+        let safeWidth = bounds.width.isFinite ? max(1, bounds.width) : 1
+        return days.isEmpty ? safeWidth : max(1, safeWidth / CGFloat(days.count))
     }
 
     private var currentGeometry: TimeGridGeometry {
@@ -566,13 +605,14 @@ public final class TimeGridCanvasView: NSView {
 
     @discardableResult
     internal func recomputeLayout(force: Bool = false) -> Bool {
+        let safeWidth = bounds.width.isFinite ? (bounds.width * 2.0).rounded() / 2.0 : 0
         let key = LayoutKey(
             days: days,
             taktEvents: taktEvents,
             hourHeight: hourHeight,
             primaryTimeZone: primaryTimeZone,
             bufferDayCount: bufferDayCount,
-            width: (bounds.width * 2.0).rounded() / 2.0
+            width: safeWidth
         )
         if !force && key == lastLayoutKey {
             return false
@@ -580,7 +620,9 @@ public final class TimeGridCanvasView: NSView {
         lastLayoutKey = key
         layoutRecomputeCount += 1
 
-        guard !days.isEmpty, bounds.width > 0 else {
+        guard let firstDay = days.first,
+              bounds.width.isFinite, bounds.width > 0,
+              hourHeight.isFinite, hourHeight > 0 else {
             renderDays = []
             renderDayDurationsMinutes = []
             placedByRenderDay = []
@@ -594,19 +636,21 @@ public final class TimeGridCanvasView: NSView {
 
         let cal = cachedCalendar
         let colWidth = columnWidth
-        let firstDay = days[0]
+        let safeBuffer = max(0, bufferDayCount)
 
         var buffered: [Date] = []
         var durations: [Int] = []
-        buffered.reserveCapacity(days.count + bufferDayCount * 2)
-        durations.reserveCapacity(days.count + bufferDayCount * 2)
+        buffered.reserveCapacity(days.count + safeBuffer * 2)
+        durations.reserveCapacity(days.count + safeBuffer * 2)
 
-        for offset in (-bufferDayCount)..<(days.count + bufferDayCount) {
+        for offset in (-safeBuffer)..<(days.count + safeBuffer) {
             let day = cal.date(byAdding: .day, value: offset, to: firstDay)
                 ?? firstDay.addingTimeInterval(Double(offset) * 86_400)
             let dayEnd = cal.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86_400)
+            let rawMinutes = dayEnd.timeIntervalSince(day) / 60.0
+            let safeMinutes = rawMinutes.isFinite ? max(60.0, min(2880.0, rawMinutes.rounded())) : 1440.0
             buffered.append(day)
-            durations.append(max(60, Int(round(dayEnd.timeIntervalSince(day) / 60.0))))
+            durations.append(Int(safeMinutes))
         }
         renderDays = buffered
         renderDayDurationsMinutes = durations
@@ -615,7 +659,7 @@ public final class TimeGridCanvasView: NSView {
         newPlaced.reserveCapacity(buffered.count)
 
         for (renderIdx, dayStart) in buffered.enumerated() {
-            let visibleIdx = renderIdx - bufferDayCount
+            let visibleIdx = renderIdx - safeBuffer
             let dayEnd = cal.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart.addingTimeInterval(86_400)
             let originX = CGFloat(visibleIdx) * colWidth
             let dayPlaced = TaktGridLayoutEngine.layoutDayEvents(
@@ -641,7 +685,9 @@ public final class TimeGridCanvasView: NSView {
     // MARK: - Current-Time Overlay
 
     public func updateCurrentTimeLayer() {
-        guard !days.isEmpty, bounds.width > 0 else {
+        guard !days.isEmpty,
+              bounds.width.isFinite, bounds.width > 0,
+              panOffsetX.isFinite, hourHeight.isFinite, hourHeight > 0 else {
             currentTimeLayer.isHidden = true
             currentTimeDotLayer.isHidden = true
             nonTodayNowLayers.forEach { $0.isHidden = true }
@@ -671,12 +717,20 @@ public final class TimeGridCanvasView: NSView {
         currentTimeDotLayer.backgroundColor = theme.nowLine.cgColor
 
         let dotSize = TaktMetrics.nowDotDiameter
-        let scale = window?.backingScaleFactor ?? 2.0
+        let rawScale = window?.backingScaleFactor ?? 2.0
+        let scale = rawScale.isFinite && rawScale > 0 ? rawScale : 2.0
         let px = TaktMetrics.hairlineWidth(scale: scale)
 
-        if let renderIdx = matchedRenderIdx, let y = matchedY {
+        if let renderIdx = matchedRenderIdx, let y = matchedY, y.isFinite, colWidth.isFinite {
             let visibleIdx = renderIdx - bufferDayCount
             let todayX = CGFloat(visibleIdx) * colWidth - panOffsetX
+            guard todayX.isFinite else {
+                currentTimeLayer.isHidden = true
+                currentTimeDotLayer.isHidden = true
+                nonTodayNowLayers.forEach { $0.isHidden = true }
+                CATransaction.commit()
+                return
+            }
             currentTimeLayer.isHidden = false
             currentTimeDotLayer.isHidden = false
             currentTimeLayer.frame = CGRect(x: todayX, y: y - 0.75, width: colWidth, height: 1.5)
@@ -689,16 +743,18 @@ public final class TimeGridCanvasView: NSView {
 
             // Non-today columns get a faint 1 px hairline at 0.22 opacity, clamped to canvas bounds.
             ensureNonTodayNowLayers(count: 2)
-            let leftWidth = max(0, min(bounds.width, todayX))
-            nonTodayNowLayers[0].isHidden = leftWidth <= 0
-            nonTodayNowLayers[0].backgroundColor = theme.nowLine.withOpacity(0.22).cgColor
-            nonTodayNowLayers[0].frame = CGRect(x: 0, y: y - px / 2, width: leftWidth, height: px)
+            if nonTodayNowLayers.indices.contains(0), nonTodayNowLayers.indices.contains(1) {
+                let leftWidth = max(0, min(bounds.width, todayX))
+                nonTodayNowLayers[0].isHidden = leftWidth <= 0
+                nonTodayNowLayers[0].backgroundColor = theme.nowLine.withOpacity(0.22).cgColor
+                nonTodayNowLayers[0].frame = CGRect(x: 0, y: y - px / 2, width: leftWidth, height: px)
 
-            let rightX = max(0, todayX + colWidth)
-            let rightWidth = max(0, bounds.width - rightX)
-            nonTodayNowLayers[1].isHidden = rightWidth <= 0
-            nonTodayNowLayers[1].backgroundColor = theme.nowLine.withOpacity(0.22).cgColor
-            nonTodayNowLayers[1].frame = CGRect(x: rightX, y: y - px / 2, width: rightWidth, height: px)
+                let rightX = max(0, todayX + colWidth)
+                let rightWidth = max(0, bounds.width - rightX)
+                nonTodayNowLayers[1].isHidden = rightWidth <= 0
+                nonTodayNowLayers[1].backgroundColor = theme.nowLine.withOpacity(0.22).cgColor
+                nonTodayNowLayers[1].frame = CGRect(x: rightX, y: y - px / 2, width: rightWidth, height: px)
+            }
         } else {
             currentTimeLayer.isHidden = true
             currentTimeDotLayer.isHidden = true
@@ -722,9 +778,13 @@ public final class TimeGridCanvasView: NSView {
         super.draw(dirtyRect)
         theme.bgCanvas.nsColor.setFill()
         dirtyRect.fill()
-        guard !days.isEmpty, !renderDays.isEmpty else { return }
+        guard !days.isEmpty, !renderDays.isEmpty,
+              bounds.width.isFinite, bounds.height.isFinite,
+              dirtyRect.width.isFinite, dirtyRect.height.isFinite,
+              panOffsetX.isFinite, hourHeight.isFinite, hourHeight > 0 else { return }
 
-        let scale = window?.backingScaleFactor ?? 2.0
+        let rawScale = window?.backingScaleFactor ?? 2.0
+        let scale = rawScale.isFinite && rawScale > 0 ? rawScale : 2.0
         let px = TaktMetrics.hairlineWidth(scale: scale)
         let colWidth = columnWidth
         let cal = cachedCalendar
@@ -1129,8 +1189,13 @@ public final class TimeGridCanvasView: NSView {
     }
 
     private func drawDiagonalStripes(in rect: NSRect, color: NSColor, stripeWidth: CGFloat, pitch: CGFloat) {
+        guard pitch.isFinite, pitch > 0,
+              rect.width.isFinite, rect.height.isFinite,
+              rect.width > 0, rect.height > 0,
+              rect.origin.x.isFinite, rect.origin.y.isFinite else { return }
         let path = NSBezierPath()
         let span = rect.height + rect.width
+        guard span.isFinite, span / pitch <= 10_000 else { return }
         var offset: CGFloat = -rect.height
         while offset < span {
             path.move(to: NSPoint(x: rect.minX + offset, y: rect.maxY))
@@ -1145,9 +1210,12 @@ public final class TimeGridCanvasView: NSView {
     // MARK: - Pointer, Hover, Context Menu & Direct Manipulation
 
     private func hitTestPlaced(at point: NSPoint) -> (event: TaktPlacedTimedEvent, zone: EventHitZone)? {
-        guard !days.isEmpty, !placedByRenderDay.isEmpty else { return nil }
+        guard !days.isEmpty, !placedByRenderDay.isEmpty,
+              point.x.isFinite, point.y.isFinite, panOffsetX.isFinite else { return nil }
         let canvasPoint = NSPoint(x: point.x + panOffsetX, y: point.y)
-        let visibleCol = Int(floor(canvasPoint.x / columnWidth))
+        let ratio = canvasPoint.x / columnWidth
+        guard ratio.isFinite, abs(ratio) < Double(Int.max / 2) else { return nil }
+        let visibleCol = Int(floor(ratio))
         let renderIdx = visibleCol + bufferDayCount
         guard placedByRenderDay.indices.contains(renderIdx) else { return nil }
         return TaktGridLayoutEngine.hitTest(at: canvasPoint, placedEvents: placedByRenderDay[renderIdx])
@@ -1671,9 +1739,15 @@ public final class TimeGridCanvasView: NSView {
         if spec.startDay < spec.endDay {
             dragPreviewLayer.isHidden = true
             let sliceCount = spec.endDay - spec.startDay + 1
+            guard sliceCount > 0, sliceCount <= 366 else {
+                hideDragPreviewLayer()
+                CATransaction.commit()
+                return
+            }
             let durations = visibleDayDurationsMinutes(geom: geom)
             let radius = TaktMetrics.eventCornerRadius
-            let scale = window?.backingScaleFactor ?? 2.0
+            let rawScale = window?.backingScaleFactor ?? 2.0
+            let scale = rawScale.isFinite && rawScale > 0 ? rawScale : 2.0
 
             while multiDayDragLayers.count < sliceCount {
                 let sliceLayer = CALayer()
@@ -1699,6 +1773,10 @@ public final class TimeGridCanvasView: NSView {
                 let sWidth = max(12, geom.dayColumnWidth - TaktMetrics.eventHorizontalInset * 2)
                 let sy = (CGFloat(sliceStart) / 60.0) * hourHeight
                 let sHeight = max(18, (CGFloat(max(15, sliceEnd - sliceStart)) / 60.0) * hourHeight)
+                guard sx.isFinite, sy.isFinite, sWidth.isFinite, sHeight.isFinite else {
+                    sliceLayer.isHidden = true
+                    continue
+                }
 
                 sliceLayer.isHidden = false
                 sliceLayer.opacity = 0.85
@@ -1723,17 +1801,16 @@ public final class TimeGridCanvasView: NSView {
                 }
             }
         } else {
-            for sliceLayer in multiDayDragLayers {
-                sliceLayer.isHidden = true
-            }
-            if dragLabelLayer.superlayer !== dragPreviewLayer {
-                dragLabelLayer.removeFromSuperlayer()
-                dragPreviewLayer.addSublayer(dragLabelLayer)
-            }
+            clearMultiDayDragLayers()
             let x = CGFloat(spec.startDay) * geom.dayColumnWidth - panOffsetX + TaktMetrics.eventHorizontalInset
             let width = max(12, geom.dayColumnWidth - TaktMetrics.eventHorizontalInset * 2)
             let y = (CGFloat(spec.startMin) / 60.0) * hourHeight
             let height = max(18, (CGFloat(spec.endMin - spec.startMin) / 60.0) * hourHeight)
+            guard x.isFinite, y.isFinite, width.isFinite, height.isFinite else {
+                dragPreviewLayer.isHidden = true
+                CATransaction.commit()
+                return
+            }
 
             dragPreviewLayer.isHidden = false
             dragPreviewLayer.opacity = 0.85
@@ -1747,21 +1824,30 @@ public final class TimeGridCanvasView: NSView {
         CATransaction.commit()
     }
 
-    private func hideDragPreviewLayer() {
+    private func clearMultiDayDragLayers() {
+        if dragLabelLayer.superlayer !== dragPreviewLayer {
+            dragLabelLayer.removeFromSuperlayer()
+            dragPreviewLayer.addSublayer(dragLabelLayer)
+        }
+        for sliceLayer in multiDayDragLayers {
+            sliceLayer.removeFromSuperlayer()
+        }
+        multiDayDragLayers.removeAll()
+    }
+
+    internal func hideDragPreviewLayer() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         dragPreviewLayer.isHidden = true
         dragGhostLayer.isHidden = true
-        for sliceLayer in multiDayDragLayers {
-            sliceLayer.isHidden = true
-        }
+        clearMultiDayDragLayers()
         CATransaction.commit()
     }
 
     // MARK: - Tooltips & Accessibility
 
     private func scheduleOverlaySyncIfNeeded() {
-        guard abs(panOffsetX - lastOverlayPanOffsetX) > 0.5 else { return }
+        guard panOffsetX.isFinite, abs(panOffsetX - lastOverlayPanOffsetX) > 0.5 else { return }
         overlaySyncTimer?.invalidate()
         let timer = Timer(timeInterval: 0.12, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -1775,6 +1861,7 @@ public final class TimeGridCanvasView: NSView {
     internal func syncTooltipsAndAccessibilityIfNeeded(force: Bool = false) {
         overlaySyncTimer?.invalidate()
         overlaySyncTimer = nil
+        guard panOffsetX.isFinite else { return }
         if !force && abs(panOffsetX - lastOverlayPanOffsetX) <= 0.5 {
             return
         }
@@ -1784,17 +1871,28 @@ public final class TimeGridCanvasView: NSView {
         updateAccessibilityChildren()
     }
 
-    private func clearTooltips() {
+    internal func clearTooltips() {
+        guard Thread.isMainThread else { return }
+        tooltipTextByTag.removeAll()
         removeAllToolTips()
-        tooltipTags.removeAll()
     }
 
-    private func rebuildTooltips() {
+    internal func rebuildTooltips() {
         clearTooltips()
+        guard Thread.isMainThread else { return }
+        guard bounds.width.isFinite, bounds.height.isFinite,
+              bounds.width > 0, bounds.height > 0,
+              panOffsetX.isFinite else { return }
         for dayEvents in placedByRenderDay {
             for placed in dayEvents {
                 let rect = placed.frame.offsetBy(dx: -panOffsetX, dy: 0)
-                guard rect.intersects(bounds) else { continue }
+                guard rect.origin.x.isFinite,
+                      rect.origin.y.isFinite,
+                      rect.size.width.isFinite,
+                      rect.size.height.isFinite else { continue }
+                let clippedRect = rect.intersection(bounds)
+                guard !clippedRect.isNull, !clippedRect.isEmpty,
+                      clippedRect.width > 0, clippedRect.height > 0 else { continue }
                 let timeStr = TimeGridRenderCache.timeRange(
                     start: placed.event.startDate,
                     end: placed.event.endDate,
@@ -1802,15 +1900,20 @@ public final class TimeGridCanvasView: NSView {
                     timeZone: primaryTimeZone
                 )
                 let tip = "\(placed.event.title)\n\(timeStr)"
-                let tag = addToolTip(rect, owner: tip as NSString, userData: nil)
-                tooltipTags.append(tag)
+                let tag = addToolTip(clippedRect, owner: self, userData: nil)
+                tooltipTextByTag[tag] = tip
             }
         }
     }
 
     private func updateAccessibilityChildren() {
         let elements: [NSAccessibilityElement] = placedByRenderDay.flatMap { dayEvents in
-            dayEvents.map { placed in
+            dayEvents.compactMap { placed -> NSAccessibilityElement? in
+                let localFrame = placed.frame.offsetBy(dx: -panOffsetX, dy: 0)
+                guard localFrame.origin.x.isFinite,
+                      localFrame.origin.y.isFinite,
+                      localFrame.size.width.isFinite,
+                      localFrame.size.height.isFinite else { return nil }
                 let element = NSAccessibilityElement()
                 element.setAccessibilityParent(self)
                 element.setAccessibilityRole(.button)
@@ -1821,12 +1924,24 @@ public final class TimeGridCanvasView: NSView {
                     timeZone: primaryTimeZone
                 )
                 element.setAccessibilityLabel("\(placed.event.title), \(timeStr)")
-                let localFrame = placed.frame.offsetBy(dx: -panOffsetX, dy: 0)
                 let frameInScreen = window?.convertToScreen(convert(localFrame, to: nil)) ?? localFrame
                 element.setAccessibilityFrame(frameInScreen)
                 return element
             }
         }
         setAccessibilityChildren(elements)
+    }
+}
+
+extension TimeGridCanvasView: NSViewToolTipOwner {
+    @objc(view:stringForToolTip:point:userData:)
+    public func view(
+        _ view: NSView,
+        stringForToolTip tag: NSView.ToolTipTag,
+        point: NSPoint,
+        userData data: UnsafeMutableRawPointer?
+    ) -> String {
+        guard view === self, let text = tooltipTextByTag[tag] else { return "" }
+        return text
     }
 }

@@ -101,6 +101,7 @@ internal enum TimeGridRenderCache {
     }
 
     static func tintedSymbol(name: String, pointSize: CGFloat, color: NSColor) -> NSImage? {
+        guard pointSize.isFinite, pointSize > 0 else { return nil }
         guard let rgba = rgbaKey(for: color) else {
             return renderTintedSymbol(name: name, pointSize: pointSize, color: color)
         }
@@ -119,7 +120,11 @@ internal enum TimeGridRenderCache {
     }
 
     private static func rgbaKey(for color: NSColor) -> UInt32? {
-        guard let srgb = color.usingColorSpace(.sRGB) else { return nil }
+        guard let srgb = color.usingColorSpace(.sRGB),
+              srgb.redComponent.isFinite,
+              srgb.greenComponent.isFinite,
+              srgb.blueComponent.isFinite,
+              srgb.alphaComponent.isFinite else { return nil }
         let r = UInt32(max(0, min(255, Int((srgb.redComponent * 255.0).rounded()))))
         let g = UInt32(max(0, min(255, Int((srgb.greenComponent * 255.0).rounded()))))
         let b = UInt32(max(0, min(255, Int((srgb.blueComponent * 255.0).rounded()))))
@@ -276,18 +281,21 @@ internal enum TimeGridPanPhysics {
         now: CFTimeInterval,
         windowSeconds: CFTimeInterval = 0.10
     ) -> CGFloat {
+        guard now.isFinite, windowSeconds.isFinite, windowSeconds > 0 else { return 0 }
         let cutoff = now - windowSeconds
-        let recent = samples.filter { $0.time >= cutoff && $0.time <= now }
+        let recent = samples.filter { $0.time.isFinite && $0.time >= cutoff && $0.time <= now }
         guard let first = recent.first, let last = recent.last else { return 0 }
         // If the pointer paused before release, treat velocity as zero rather than launching a stale flick.
         guard now - last.time <= 0.05 else { return 0 }
-        let totalDelta = recent.reduce(CGFloat(0)) { $0 + $1.deltaX }
+        let totalDelta = recent.reduce(CGFloat(0)) { $0 + ($1.deltaX.isFinite ? $1.deltaX : 0) }
         let span = max(now - first.time, last.time - first.time)
         if span <= 0.004 {
             // Very short burst fallback using nominal 60Hz frame interval.
-            return totalDelta / CGFloat(1.0 / 60.0)
+            let raw = totalDelta / CGFloat(1.0 / 60.0)
+            return raw.isFinite ? raw : 0
         }
-        return totalDelta / CGFloat(span)
+        let velocity = totalDelta / CGFloat(span)
+        return velocity.isFinite ? velocity : 0
     }
 
     /// Returns the snapped integer day shift (`-maxShift...maxShift`), honoring flick velocity
@@ -300,18 +308,24 @@ internal enum TimeGridPanPhysics {
         flickVelocityThreshold: CGFloat = flickVelocityThreshold,
         velocityProjectionSeconds: CGFloat = velocityProjectionSeconds
     ) -> Int {
-        guard columnWidth > 0, maxShift > 0 else { return 0 }
-        let currentPages = panOffsetX / columnWidth
-        let baseShift = Int(currentPages.rounded())
+        guard columnWidth.isFinite, columnWidth > 0, maxShift > 0,
+              panOffsetX.isFinite, velocityX.isFinite,
+              flickVelocityThreshold.isFinite, velocityProjectionSeconds.isFinite else { return 0 }
+        let currentPages = Double(panOffsetX / columnWidth)
+        guard currentPages.isFinite else { return 0 }
+        let bound = Double(maxShift) + 1.0
+        let clampedCurrentPages = max(-bound, min(bound, currentPages))
+        let baseShift = Int(clampedCurrentPages.rounded())
         let shift: Int
 
         if abs(velocityX) >= flickVelocityThreshold {
-            let projectedPages = (panOffsetX + velocityX * velocityProjectionSeconds) / columnWidth
-            let projectedShift = Int(projectedPages.rounded())
+            let projectedPages = Double((panOffsetX + velocityX * velocityProjectionSeconds) / columnWidth)
+            let clampedProjectedPages = projectedPages.isFinite ? max(-bound, min(bound, projectedPages)) : clampedCurrentPages
+            let projectedShift = Int(clampedProjectedPages.rounded())
             if velocityX > 0 {
-                shift = max(baseShift, projectedShift, Int(floor(currentPages)) + 1)
+                shift = max(baseShift, projectedShift, Int(floor(clampedCurrentPages)) + 1)
             } else {
-                shift = min(baseShift, projectedShift, Int(ceil(currentPages)) - 1)
+                shift = min(baseShift, projectedShift, Int(ceil(clampedCurrentPages)) - 1)
             }
         } else {
             shift = baseShift
@@ -321,11 +335,14 @@ internal enum TimeGridPanPhysics {
     }
 
     static func snapDuration(distance: CGFloat, columnWidth: CGFloat) -> TimeInterval {
+        guard distance.isFinite, columnWidth.isFinite, columnWidth > 0 else { return minSnapDuration }
         let colCount = Double(abs(distance) / max(1, columnWidth))
+        guard colCount.isFinite else { return maxSnapDuration }
         return min(maxSnapDuration, max(minSnapDuration, 0.14 + 0.05 * colCount))
     }
 
     static func easeOutCubic(_ progress: Double) -> Double {
+        guard progress.isFinite else { return 1.0 }
         let clamped = max(0, min(1, progress))
         return 1.0 - pow(1.0 - clamped, 3.0)
     }
@@ -386,7 +403,7 @@ public final class TimeGridContainerView: NSView {
     private var accumulatedPanShift: Int = 0
     private var axisState = TimeGridPanPhysics.AxisState()
     private var velocitySamples: [TimeGridPanPhysics.VelocitySample] = []
-    private var panSnapDisplayLink: CADisplayLink?
+    nonisolated(unsafe) private var panSnapDisplayLink: CADisplayLink?
     private var panSnapStartOffset: CGFloat = 0
     private var panSnapTargetOffset: CGFloat = 0
     private var panSnapTargetShift: Int = 0
@@ -415,15 +432,39 @@ public final class TimeGridContainerView: NSView {
     }
 
     deinit {
-        minuteTimer?.invalidate()
+        if let link = panSnapDisplayLink {
+            if Thread.isMainThread {
+                link.invalidate()
+            } else {
+                nonisolated(unsafe) let detachedLink = link
+                DispatchQueue.main.async {
+                    detachedLink.invalidate()
+                }
+            }
+            panSnapDisplayLink = nil
+        }
+        if let timer = minuteTimer {
+            if Thread.isMainThread {
+                timer.invalidate()
+            } else {
+                nonisolated(unsafe) let detachedTimer = timer
+                DispatchQueue.main.async {
+                    detachedTimer.invalidate()
+                }
+            }
+            minuteTimer = nil
+        }
         if let observer = scrollObserver {
             NotificationCenter.default.removeObserver(observer)
+            scrollObserver = nil
         }
         if let observer = resignKeyObserver {
             NotificationCenter.default.removeObserver(observer)
+            resignKeyObserver = nil
         }
         if let observer = wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            wakeObserver = nil
         }
     }
 
@@ -509,9 +550,11 @@ public final class TimeGridContainerView: NSView {
 
     public override func layout() {
         super.layout()
-        let contentWidth = max(1, scrollView.contentSize.width)
+        let rawWidth = scrollView.contentSize.width
+        let contentWidth = rawWidth.isFinite ? max(1, rawWidth) : 1
         let contentHeight = canvasView.contentHeight
-        if abs(canvasView.frame.width - contentWidth) > 0.5 || abs(canvasView.frame.height - contentHeight) > 0.5 {
+        if contentHeight.isFinite && contentHeight > 0
+            && (abs(canvasView.frame.width - contentWidth) > 0.5 || abs(canvasView.frame.height - contentHeight) > 0.5) {
             canvasView.frame = NSRect(x: 0, y: 0, width: contentWidth, height: contentHeight)
         }
         gutterView.totalHours = canvasView.totalHours
@@ -803,7 +846,8 @@ public final class TimeGridContainerView: NSView {
 
     private func makeBufferedDays(from days: [Date], calendar: Calendar) -> [Date] {
         guard let firstDay = days.first else { return [] }
-        return ((-bufferDayCount)..<(days.count + bufferDayCount)).map { offset in
+        let safeBuffer = max(0, bufferDayCount)
+        return ((-safeBuffer)..<(days.count + safeBuffer)).map { offset in
             calendar.date(byAdding: .day, value: offset, to: firstDay)
                 ?? firstDay.addingTimeInterval(Double(offset) * 86_400)
         }
@@ -816,10 +860,13 @@ public final class TimeGridContainerView: NSView {
     // MARK: - Continuous 1:1 Horizontal Trackpad Panning
 
     private func handleScrollWheel(_ event: NSEvent) -> Bool {
-        guard !currentDays.isEmpty, scrollView.contentSize.width > 10 else { return false }
+        guard !currentDays.isEmpty,
+              scrollView.contentSize.width.isFinite,
+              scrollView.contentSize.width > 10 else { return false }
 
         let dx = event.scrollingDeltaX
         let dy = event.scrollingDeltaY
+        guard dx.isFinite, dy.isFinite else { return false }
 
         // Discrete scroll wheels (e.g. Shift + mouse wheel) step by ±1 day cleanly.
         if !event.hasPreciseScrollingDeltas {
@@ -883,21 +930,26 @@ public final class TimeGridContainerView: NSView {
             velocitySamples.removeAll { $0.time < cutoff }
 
             let nextOffset = panOffsetX + delta
-            let wholeDays = Int((nextOffset / colWidth).rounded(.towardZero))
-            if wholeDays != 0, event.phase != [] || event.momentumPhase != [] {
+            let safeNextOffset = nextOffset.isFinite ? nextOffset : 0
+            let pageRatio = Double(safeNextOffset / colWidth)
+            let safeWholeDays = pageRatio.isFinite && abs(pageRatio) < Double(Int.max / 2)
+                ? Int(pageRatio.rounded(.towardZero))
+                : 0
+            if safeWholeDays != 0, event.phase != [] || event.momentumPhase != [] {
                 let cal = currentCalendar
-                let nextDays = currentDays.compactMap { cal.date(byAdding: .day, value: wholeDays, to: $0) }
+                let nextDays = currentDays.compactMap { cal.date(byAdding: .day, value: safeWholeDays, to: $0) }
                 if nextDays.count == currentDays.count {
-                    applyLocalDayShift(nextDays, shift: wholeDays)
-                    accumulatedPanShift += wholeDays
-                    panOffsetX = nextOffset - CGFloat(wholeDays) * colWidth
+                    applyLocalDayShift(nextDays, shift: safeWholeDays)
+                    accumulatedPanShift += safeWholeDays
+                    let remainder = safeNextOffset - CGFloat(safeWholeDays) * colWidth
+                    panOffsetX = remainder.isFinite ? remainder : 0
                     applyPanOffsetX(panOffsetX)
                 } else {
-                    panOffsetX = max(-maxPan, min(maxPan, nextOffset))
+                    panOffsetX = max(-maxPan, min(maxPan, safeNextOffset))
                     applyPanOffsetX(panOffsetX)
                 }
             } else {
-                panOffsetX = max(-maxPan, min(maxPan, nextOffset))
+                panOffsetX = max(-maxPan, min(maxPan, safeNextOffset))
                 applyPanOffsetX(panOffsetX)
             }
 
@@ -943,10 +995,16 @@ public final class TimeGridContainerView: NSView {
     }
 
     fileprivate func stepPanSnapAnimation(timestamp: CFTimeInterval) {
+        guard timestamp.isFinite, panSnapDuration.isFinite, panSnapDuration > 0 else {
+            cancelPanSnapAnimation()
+            commitPanSnap(targetShift: panSnapTargetShift)
+            return
+        }
         let elapsed = max(0, timestamp - panSnapStartTime)
         let progress = min(1.0, elapsed / max(0.001, panSnapDuration))
         let eased = TimeGridPanPhysics.easeOutCubic(progress)
-        panOffsetX = panSnapStartOffset + (panSnapTargetOffset - panSnapStartOffset) * CGFloat(eased)
+        let interpolated = panSnapStartOffset + (panSnapTargetOffset - panSnapStartOffset) * CGFloat(eased)
+        panOffsetX = interpolated.isFinite ? interpolated : 0
         applyPanOffsetX(panOffsetX)
 
         if progress >= 1.0 {
@@ -1047,7 +1105,9 @@ public final class TimeGridContainerView: NSView {
     // MARK: - Current Time Timer (:00-aligned, wake-aware)
 
     internal static func delayUntilNextMinuteBoundary(from now: Date) -> TimeInterval {
-        let rem = now.timeIntervalSince1970.truncatingRemainder(dividingBy: 60.0)
+        let timestamp = now.timeIntervalSince1970
+        guard timestamp.isFinite else { return 60.0 }
+        let rem = timestamp.truncatingRemainder(dividingBy: 60.0)
         let secondsIntoMinute = rem >= 0 ? rem : rem + 60.0
         return max(0.05, 60.0 - secondsIntoMinute + 0.05)
     }
@@ -1151,8 +1211,10 @@ private final class TimezoneGutterHeaderView: NSView {
             rebuildCachedText()
         }
 
-        let scale = window?.backingScaleFactor ?? 2.0
+        let rawScale = window?.backingScaleFactor ?? 2.0
+        let scale = rawScale.isFinite && rawScale > 0 ? rawScale : 2.0
         let px = TaktMetrics.hairlineWidth(scale: scale)
+        guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0 else { return }
 
         cachedAttributedAcronym?.draw(in: NSRect(x: 4, y: 11, width: max(0, bounds.width - 12), height: 14))
 
@@ -1195,6 +1257,10 @@ private final class DayHeaderRowView: NSView {
     }
     var panOffsetX: CGFloat = 0 {
         didSet {
+            if !panOffsetX.isFinite {
+                panOffsetX = 0
+                return
+            }
             guard abs(oldValue - panOffsetX) > 0.01 else { return }
             needsDisplay = true
         }
@@ -1244,6 +1310,7 @@ private final class DayHeaderRowView: NSView {
     deinit {
         if let observer = resignKeyObserver {
             NotificationCenter.default.removeObserver(observer)
+            resignKeyObserver = nil
         }
     }
 
@@ -1254,6 +1321,10 @@ private final class DayHeaderRowView: NSView {
             resignKeyObserver = nil
         }
         if newWindow == nil {
+            if let existing = trackingArea {
+                removeTrackingArea(existing)
+                trackingArea = nil
+            }
             clearHoverAndCursor()
         }
     }
@@ -1317,7 +1388,10 @@ private final class DayHeaderRowView: NSView {
         theme.bgCanvas.nsColor.setFill()
         dirtyRect.fill()
 
-        guard !days.isEmpty else { return }
+        guard !days.isEmpty,
+              bounds.width.isFinite, bounds.height.isFinite,
+              bounds.width > 0, bounds.height > 0,
+              panOffsetX.isFinite else { return }
 
         if !hasBuiltAttributes {
             rebuildCachedAttributes()
@@ -1328,7 +1402,8 @@ private final class DayHeaderRowView: NSView {
         let weekdayFmt = cachedWeekdayFormatter
         let now = Date()
 
-        let scale = window?.backingScaleFactor ?? 2.0
+        let rawScale = window?.backingScaleFactor ?? 2.0
+        let scale = rawScale.isFinite && rawScale > 0 ? rawScale : 2.0
         let px = TaktMetrics.hairlineWidth(scale: scale)
 
         let drawDays = bufferedDays.isEmpty ? days : bufferedDays
@@ -1490,9 +1565,13 @@ private final class DayHeaderRowView: NSView {
     }
 
     private func bufferedIndex(at x: CGFloat) -> Int? {
-        guard !days.isEmpty else { return nil }
+        guard !days.isEmpty,
+              x.isFinite, panOffsetX.isFinite,
+              bounds.width.isFinite, bounds.width > 0 else { return nil }
         let colWidth = bounds.width / CGFloat(days.count)
-        let visibleIdx = Int(floor((x + panOffsetX) / colWidth))
+        let ratio = Double((x + panOffsetX) / colWidth)
+        guard ratio.isFinite, abs(ratio) < Double(Int.max / 2) else { return nil }
+        let visibleIdx = Int(floor(ratio))
         let drawDays = bufferedDays.isEmpty ? days : bufferedDays
         let offset = bufferedDays.isEmpty ? 0 : bufferDayOffset
         let bufferedIdx = visibleIdx + offset
