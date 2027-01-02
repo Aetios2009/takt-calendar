@@ -32,10 +32,10 @@ public enum TaktMetrics {
     public static let menuBarGlyphSize: CGFloat = 14
 
     // Time grid
-    public static let timeGutterWidth: CGFloat = 54
+    public static let timeGutterWidth: CGFloat = 60
     public static let dayHeaderHeight: CGFloat = 34
     public static let dayHeaderWorkingLocationHeight: CGFloat = 52
-    public static let allDayRowHeight: CGFloat = 24
+    public static let allDayRowHeight: CGFloat = 22
     public static let allDayMaxVisibleRows: Int = 3
     public static let nowDotDiameter: CGFloat = 7
     public static let nowBadgeWidth: CGFloat = 42
@@ -43,7 +43,7 @@ public enum TaktMetrics {
     public static let nowBadgeCornerRadius: CGFloat = 4
 
     // Event card geometry
-    public static let eventCornerRadius: CGFloat = 5
+    public static let eventCornerRadius: CGFloat = 4.5
     public static let eventAccentBarWidth: CGFloat = 3
     public static let eventHorizontalInset: CGFloat = 2
     public static let eventVerticalGap: CGFloat = 1
@@ -115,8 +115,8 @@ public enum TaktTypography {
     @MainActor public static let timeGutterHourNSFont: NSFont = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
     @MainActor public static let timezoneAcronymNSFont: NSFont = .systemFont(ofSize: 10, weight: .semibold)
     @MainActor public static let nowBadgeNSFont: NSFont = .monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
-    @MainActor public static let eventTitleNSFont: NSFont = .systemFont(ofSize: 12, weight: .semibold)
-    @MainActor public static let eventTimeNSFont: NSFont = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
-    @MainActor public static let eventCompactTitleNSFont: NSFont = .systemFont(ofSize: 11.5, weight: .semibold)
-    @MainActor public static let allDayPillNSFont: NSFont = .systemFont(ofSize: 11.5, weight: .medium)
+    @MainActor public static let eventTitleNSFont: NSFont = .systemFont(ofSize: 11.5, weight: .medium)
+    @MainActor public static let eventTimeNSFont: NSFont = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+    @MainActor public static let eventCompactTitleNSFont: NSFont = .systemFont(ofSize: 11, weight: .medium)
+    @MainActor public static let allDayPillNSFont: NSFont = .systemFont(ofSize: 11, weight: .medium)
 }

@@ -256,7 +256,7 @@ public struct TaktEventCardPresentation: Equatable, Sendable {
             isCompact: isCompact,
             showVideoBadge: canShowBadges && event.meetingURL != nil,
             showPrivateBadge: canShowBadges && event.isPrivate,
-            showRecurringBadge: canShowBadges && event.isRecurring,
+            showRecurringBadge: false,
             showFocusGlyph: event.isFocusTime,
             showOutOfOfficeGlyph: event.isOutOfOffice,
             useDashedBorder: event.isFocusTime,

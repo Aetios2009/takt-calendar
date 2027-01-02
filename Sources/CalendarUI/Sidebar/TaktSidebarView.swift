@@ -74,13 +74,6 @@ public struct TaktSidebarView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         ForEach(groupedAccounts, id: \.header) { group in
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(group.header)
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                    .tracking(0.8)
-                                    .foregroundStyle(theme.textMuted.color.opacity(0.75))
-                                    .padding(.horizontal, 12)
-                                    .padding(.bottom, 2)
-
                                 ForEach(group.accounts) { account in
                                     accountSection(account)
                                 }
@@ -300,17 +293,12 @@ private struct SidebarAccountHeaderRow: View {
     var body: some View {
         HStack(spacing: 4) {
             Button(action: onToggleCollapse) {
-                HStack(spacing: 6) {
-                    AccountInitialsAvatar(
-                        name: account.displayName,
-                        email: account.emailOrHandle
-                    )
-
+                HStack(spacing: 4) {
                     Text(account.emailOrHandle ?? account.displayName)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 11.5, weight: .regular))
                         .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textMuted.color)
                         .lineLimit(1)
-                        .truncationMode(.middle)
+                        .truncationMode(.tail)
 
                     if needsReauth || hasError {
                         Circle()
@@ -475,21 +463,14 @@ private struct SidebarCalendarRowView: View {
                     }
                 } label: {
                     HStack(spacing: 8) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                                .fill(isVisible ? swatchColor : Color.clear)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                                        .strokeBorder(swatchColor.opacity(isVisible ? 0 : 0.65), lineWidth: 1.5)
-                                )
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 7.5, weight: .bold))
-                                .foregroundStyle(Color.white)
-                                .scaleEffect(isVisible ? 1 : 0.5)
-                                .opacity(isVisible ? 1 : 0)
-                        }
-                        .frame(width: 12, height: 12)
-                        .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.78), value: isVisible)
+                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                            .fill(isVisible ? swatchColor : Color.clear)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                    .strokeBorder(swatchColor.opacity(isVisible ? 0 : 0.72), lineWidth: 1.5)
+                            )
+                            .frame(width: 12, height: 12)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isVisible)
 
                         Text(calendar.title)
                             .font(.system(size: 12.5, weight: .regular))

@@ -52,76 +52,64 @@ struct GeneralSettingsTab: View {
     private var calendarSection: some View {
         SettingsSectionGroup(title: "Calendar") {
             labeledRow("Start week on") {
-                Picker("Start week on", selection: binding(
-                    get: { state.preferences.weekStartsOn },
-                    set: { newValue in
-                        state.preferences.weekStartsOn = newValue
-                        state.recomputeVisibleDateRange()
-                        notifyPreferencesChanged()
-                    }
-                )) {
-                    ForEach(WeekdayStart.allCases) { option in
-                        Text(option.displayName).tag(option)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 170)
+                NotionSegmentedControl(
+                    selection: binding(
+                        get: { state.preferences.weekStartsOn },
+                        set: { newValue in
+                            state.preferences.weekStartsOn = newValue
+                            state.recomputeVisibleDateRange()
+                            notifyPreferencesChanged()
+                        }
+                    ),
+                    options: WeekdayStart.allCases.map { ($0, $0.displayName) }
+                )
             }
 
             SettingsRowDivider()
 
             labeledRow("Default view") {
-                Picker("Default view", selection: binding(
-                    get: { state.preferences.defaultViewMode },
-                    set: { newValue in
-                        state.preferences.defaultViewMode = newValue
-                        notifyPreferencesChanged()
-                    }
-                )) {
-                    ForEach(CalendarViewMode.menuCases, id: \.self) { mode in
-                        Text(mode.dropdownTitle).tag(mode)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 140)
+                NotionSelectMenu(
+                    selection: binding(
+                        get: { state.preferences.defaultViewMode },
+                        set: { newValue in
+                            state.preferences.defaultViewMode = newValue
+                            notifyPreferencesChanged()
+                        }
+                    ),
+                    options: CalendarViewMode.menuCases.map { ($0, $0.dropdownTitle) },
+                    width: 140
+                )
             }
 
             SettingsRowDivider()
 
             labeledRow("Default event duration") {
-                Picker("Default event duration", selection: binding(
-                    get: { state.preferences.defaultEventDurationMinutes },
-                    set: { newValue in
-                        state.preferences.defaultEventDurationMinutes = newValue
-                        notifyPreferencesChanged()
-                    }
-                )) {
-                    Text("30 min").tag(30)
-                    Text("45 min").tag(45)
-                    Text("60 min").tag(60)
-                }
-                .labelsHidden()
-                .frame(width: 140)
+                NotionSelectMenu(
+                    selection: binding(
+                        get: { state.preferences.defaultEventDurationMinutes },
+                        set: { newValue in
+                            state.preferences.defaultEventDurationMinutes = newValue
+                            notifyPreferencesChanged()
+                        }
+                    ),
+                    options: [(30, "30 min"), (45, "45 min"), (60, "60 min")],
+                    width: 140
+                )
             }
 
             SettingsRowDivider()
 
             labeledRow("Time format") {
-                Picker("Time format", selection: binding(
-                    get: { state.preferences.timeFormat },
-                    set: { newValue in
-                        state.preferences.timeFormat = newValue
-                        notifyPreferencesChanged()
-                    }
-                )) {
-                    ForEach(TimeFormatPreference.allCases) { format in
-                        Text(format.displayName).tag(format)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 210)
+                NotionSegmentedControl(
+                    selection: binding(
+                        get: { state.preferences.timeFormat },
+                        set: { newValue in
+                            state.preferences.timeFormat = newValue
+                            notifyPreferencesChanged()
+                        }
+                    ),
+                    options: TimeFormatPreference.allCases.map { ($0, $0.displayName) }
+                )
             }
 
             SettingsRowDivider()
@@ -131,66 +119,58 @@ struct GeneralSettingsTab: View {
                     .font(.system(size: 12.5))
                     .foregroundStyle(theme.textPrimary.color)
                 Spacer()
-                Picker("Start hour", selection: binding(
-                    get: { state.preferences.workingHoursStart },
-                    set: { newStart in
-                        let clampedStart = min(max(newStart, 0), 22)
-                        state.preferences.workingHoursStart = clampedStart
-                        if state.preferences.workingHoursEnd <= clampedStart {
-                            state.preferences.workingHoursEnd = min(clampedStart + 1, 23)
+                NotionSelectMenu(
+                    selection: binding(
+                        get: { state.preferences.workingHoursStart },
+                        set: { newStart in
+                            let clampedStart = min(max(newStart, 0), 22)
+                            state.preferences.workingHoursStart = clampedStart
+                            if state.preferences.workingHoursEnd <= clampedStart {
+                                state.preferences.workingHoursEnd = min(clampedStart + 1, 23)
+                            }
+                            notifyPreferencesChanged()
                         }
-                        notifyPreferencesChanged()
-                    }
-                )) {
-                    ForEach(0..<23, id: \.self) { hour in
-                        Text(formatHour(hour)).tag(hour)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 84)
+                    ),
+                    options: (0..<23).map { ($0, formatHour($0)) },
+                    width: 92
+                )
 
                 Text("–")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(theme.textMuted.color)
 
-                Picker("End hour", selection: binding(
-                    get: { state.preferences.workingHoursEnd },
-                    set: { newEnd in
-                        let clampedEnd = min(max(newEnd, 1), 23)
-                        state.preferences.workingHoursEnd = clampedEnd
-                        if state.preferences.workingHoursStart >= clampedEnd {
-                            state.preferences.workingHoursStart = max(clampedEnd - 1, 0)
+                NotionSelectMenu(
+                    selection: binding(
+                        get: { state.preferences.workingHoursEnd },
+                        set: { newEnd in
+                            let clampedEnd = min(max(newEnd, 1), 23)
+                            state.preferences.workingHoursEnd = clampedEnd
+                            if state.preferences.workingHoursStart >= clampedEnd {
+                                state.preferences.workingHoursStart = max(clampedEnd - 1, 0)
+                            }
+                            notifyPreferencesChanged()
                         }
-                        notifyPreferencesChanged()
-                    }
-                )) {
-                    ForEach(1..<24, id: \.self) { hour in
-                        Text(formatHour(hour)).tag(hour)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 84)
+                    ),
+                    options: (1..<24).map { ($0, formatHour($0)) },
+                    width: 92
+                )
             }
             .padding(.vertical, 9)
 
             SettingsRowDivider()
 
             labeledRow("Default reminder") {
-                Picker("Default reminder", selection: binding(
-                    get: { state.preferences.defaultReminderMinutes },
-                    set: { newValue in
-                        state.preferences.defaultReminderMinutes = newValue
-                        notifyPreferencesChanged()
-                    }
-                )) {
-                    Text("None").tag(0)
-                    Text("5 min").tag(5)
-                    Text("10 min").tag(10)
-                    Text("15 min").tag(15)
-                    Text("30 min").tag(30)
-                }
-                .labelsHidden()
-                .frame(width: 140)
+                NotionSelectMenu(
+                    selection: binding(
+                        get: { state.preferences.defaultReminderMinutes },
+                        set: { newValue in
+                            state.preferences.defaultReminderMinutes = newValue
+                            notifyPreferencesChanged()
+                        }
+                    ),
+                    options: [(0, "None"), (5, "5 min"), (10, "10 min"), (15, "15 min"), (30, "30 min")],
+                    width: 140
+                )
             }
         }
     }
@@ -205,24 +185,23 @@ struct GeneralSettingsTab: View {
                     .foregroundStyle(theme.textPrimary.color)
                 Spacer()
                 menuBarPreviewPill
-                Picker("Menu bar title", selection: binding(
-                    get: { state.preferences.menuBarTitleMode.isCountdownEnabled },
-                    set: { useCountdown in
-                        if useCountdown {
-                            let existing = state.preferences.menuBarTitleMode.lookaheadMinutes
-                                ?? MenuBarTitleMode.defaultLookaheadMinutes
-                            state.preferences.menuBarTitleMode = .countdown(lookaheadMinutes: existing)
-                        } else {
-                            state.preferences.menuBarTitleMode = .iconOnly
+                NotionSelectMenu(
+                    selection: binding(
+                        get: { state.preferences.menuBarTitleMode.isCountdownEnabled },
+                        set: { useCountdown in
+                            if useCountdown {
+                                let existing = state.preferences.menuBarTitleMode.lookaheadMinutes
+                                    ?? MenuBarTitleMode.defaultLookaheadMinutes
+                                state.preferences.menuBarTitleMode = .countdown(lookaheadMinutes: existing)
+                            } else {
+                                state.preferences.menuBarTitleMode = .iconOnly
+                            }
+                            notifyPreferencesChanged()
                         }
-                        notifyPreferencesChanged()
-                    }
-                )) {
-                    Text("Icon + Countdown").tag(true)
-                    Text("Icon only").tag(false)
-                }
-                .labelsHidden()
-                .frame(width: 148)
+                    ),
+                    options: [(true, "Icon + Countdown"), (false, "Icon only")],
+                    width: 158
+                )
             }
             .padding(.vertical, 9)
 
@@ -230,23 +209,19 @@ struct GeneralSettingsTab: View {
                 SettingsRowDivider()
 
                 labeledRow("Lookahead window") {
-                    Picker("Lookahead window", selection: binding(
-                        get: {
-                            state.preferences.menuBarTitleMode.lookaheadMinutes
-                                ?? MenuBarTitleMode.defaultLookaheadMinutes
-                        },
-                        set: { minutes in
-                            state.preferences.menuBarTitleMode = .countdown(lookaheadMinutes: minutes)
-                            notifyPreferencesChanged()
-                        }
-                    )) {
-                        Text("30 min").tag(30)
-                        Text("1 hour").tag(60)
-                        Text("2 hours").tag(120)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(width: 210)
+                    NotionSegmentedControl(
+                        selection: binding(
+                            get: {
+                                state.preferences.menuBarTitleMode.lookaheadMinutes
+                                    ?? MenuBarTitleMode.defaultLookaheadMinutes
+                            },
+                            set: { minutes in
+                                state.preferences.menuBarTitleMode = .countdown(lookaheadMinutes: minutes)
+                                notifyPreferencesChanged()
+                            }
+                        ),
+                        options: [(30, "30 min"), (60, "1 hour"), (120, "2 hours")]
+                    )
                 }
             }
 
@@ -278,20 +253,18 @@ struct GeneralSettingsTab: View {
                         .font(.system(size: 12.5))
                         .foregroundStyle(theme.textPrimary.color)
                     Spacer()
-                    Picker("Dock & Menu Bar", selection: binding(
-                        get: { state.preferences.dockMenuBarMode },
-                        set: { newValue in
-                            state.preferences.dockMenuBarMode = newValue
-                            notifyPreferencesChanged()
-                        }
-                    )) {
-                        ForEach(DockMenuBarMode.allCases) { mode in
-                            Text(mode.displayName).tag(mode)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 224)
-                    .disabled(!state.preferences.showMenuBarIcon)
+                    NotionSelectMenu(
+                        selection: binding(
+                            get: { state.preferences.dockMenuBarMode },
+                            set: { newValue in
+                                state.preferences.dockMenuBarMode = newValue
+                                notifyPreferencesChanged()
+                            }
+                        ),
+                        options: DockMenuBarMode.allCases.map { ($0, $0.displayName) },
+                        width: 240,
+                        disabled: !state.preferences.showMenuBarIcon
+                    )
                 }
 
                 if !state.preferences.showMenuBarIcon {
@@ -576,19 +549,17 @@ struct AppearanceSettingsTab: View {
                     .font(.system(size: 12.5))
                     .foregroundStyle(theme.textPrimary.color)
                 Spacer()
-                Picker("Grid density", selection: binding(
-                    get: { state.preferences.gridDensity },
-                    set: { newValue in
-                        state.preferences.gridDensity = newValue
-                        notifyPreferencesChanged()
-                    }
-                )) {
-                    ForEach(GridDensity.allCases) { density in
-                        Text("\(density.displayName) (\(density.subtitle))").tag(density)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 170)
+                NotionSelectMenu(
+                    selection: binding(
+                        get: { state.preferences.gridDensity },
+                        set: { newValue in
+                            state.preferences.gridDensity = newValue
+                            notifyPreferencesChanged()
+                        }
+                    ),
+                    options: GridDensity.allCases.map { ($0, "\($0.displayName) (\($0.subtitle))") },
+                    width: 175
+                )
             }
             .padding(.vertical, 9)
 
@@ -599,20 +570,16 @@ struct AppearanceSettingsTab: View {
                     .font(.system(size: 12.5))
                     .foregroundStyle(theme.textPrimary.color)
                 Spacer()
-                Picker("Grid line contrast", selection: binding(
-                    get: { state.preferences.gridLineContrast },
-                    set: { newValue in
-                        state.preferences.gridLineContrast = newValue
-                        notifyPreferencesChanged()
-                    }
-                )) {
-                    ForEach(GridLineContrast.allCases) { contrast in
-                        Text(contrast.displayName).tag(contrast)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 220)
+                NotionSegmentedControl(
+                    selection: binding(
+                        get: { state.preferences.gridLineContrast },
+                        set: { newValue in
+                            state.preferences.gridLineContrast = newValue
+                            notifyPreferencesChanged()
+                        }
+                    ),
+                    options: GridLineContrast.allCases.map { ($0, $0.displayName) }
+                )
             }
             .padding(.vertical, 9)
 
@@ -764,19 +731,16 @@ struct AppearanceSettingsTab: View {
                         .font(.system(size: 12.5))
                         .foregroundStyle(theme.textPrimary.color)
                     Spacer()
-                    Picker("Temperature unit", selection: binding(
-                        get: { state.preferences.weatherUseCelsius },
-                        set: { newValue in
-                            state.preferences.weatherUseCelsius = newValue
-                            notifyPreferencesChanged()
-                        }
-                    )) {
-                        Text("°F").tag(false)
-                        Text("°C").tag(true)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(width: 96)
+                    NotionSegmentedControl(
+                        selection: binding(
+                            get: { state.preferences.weatherUseCelsius },
+                            set: { newValue in
+                                state.preferences.weatherUseCelsius = newValue
+                                notifyPreferencesChanged()
+                            }
+                        ),
+                        options: [(false, "°F"), (true, "°C")]
+                    )
                 }
                 .padding(.vertical, 9)
 

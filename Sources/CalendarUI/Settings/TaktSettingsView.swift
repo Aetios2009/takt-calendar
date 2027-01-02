@@ -102,6 +102,8 @@ public struct TaktSettingsView: View {
     private let onSelectBYOOAuthFile: (() -> Void)?
     private let onResetBYOClient: (() -> Void)?
     private let onCancelGoogleSignIn: (() -> Void)?
+    private let isEmbeddedModal: Bool
+    private let onDismiss: (() -> Void)?
     @State private var hostingWindowRef = SettingsHostingWindowRef()
 
     public init(
@@ -112,7 +114,9 @@ public struct TaktSettingsView: View {
         oauthClientSourceLabel: String? = nil,
         onSelectBYOOAuthFile: (() -> Void)? = nil,
         onResetBYOClient: (() -> Void)? = nil,
-        onCancelGoogleSignIn: (() -> Void)? = nil
+        onCancelGoogleSignIn: (() -> Void)? = nil,
+        isEmbeddedModal: Bool = false,
+        onDismiss: (() -> Void)? = nil
     ) {
         self.state = state
         self.actionDelegate = actionDelegate
@@ -122,6 +126,8 @@ public struct TaktSettingsView: View {
         self.onSelectBYOOAuthFile = onSelectBYOOAuthFile
         self.onResetBYOClient = onResetBYOClient
         self.onCancelGoogleSignIn = onCancelGoogleSignIn
+        self.isEmbeddedModal = isEmbeddedModal
+        self.onDismiss = onDismiss
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -142,9 +148,13 @@ public struct TaktSettingsView: View {
 
             settingsDetailPane(theme: currentTheme)
         }
-        .frame(width: 680, height: 520)
+        .frame(width: 760, height: 540)
         .background(currentTheme.bgCanvas.color)
-        .background(SettingsWindowAppearanceConfigurator(theme: currentTheme, windowRef: hostingWindowRef))
+        .background {
+            if !isEmbeddedModal {
+                SettingsWindowAppearanceConfigurator(theme: currentTheme, windowRef: hostingWindowRef)
+            }
+        }
         .taktTheme(currentTheme)
         .preferredColorScheme(currentTheme.colorScheme)
         .accessibilityIdentifier(TaktAccessibilityID.Settings.root)
@@ -257,7 +267,11 @@ public struct TaktSettingsView: View {
     }
 
     private func closeSettings() {
-        if let window = hostingWindowRef.window {
+        if let onDismiss {
+            onDismiss()
+        } else if isEmbeddedModal {
+            state.isSettingsModalVisible = false
+        } else if let window = hostingWindowRef.window {
             window.close()
         } else {
             dismiss()
@@ -423,6 +437,116 @@ struct SettingsRowDivider: View {
         Rectangle()
             .fill(theme.borderSubtle.color.opacity(0.55))
             .frame(height: 1)
+    }
+}
+
+struct NotionSelectMenu<Value: Hashable>: View {
+    @Environment(\.taktTheme) private var theme
+    let selection: Binding<Value>
+    let options: [(value: Value, label: String)]
+    var width: CGFloat? = nil
+    var disabled: Bool = false
+    @State private var isHovered = false
+
+    private var selectedLabel: String {
+        options.first(where: { $0.value == selection.wrappedValue })?.label ?? ""
+    }
+
+    var body: some View {
+        Menu {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                Button {
+                    selection.wrappedValue = option.value
+                } label: {
+                    HStack {
+                        Text(option.label)
+                        if option.value == selection.wrappedValue {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(selectedLabel)
+                    .font(.system(size: 12.5, weight: .regular))
+                    .foregroundStyle(disabled ? theme.textMuted.color : theme.textPrimary.color)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9.5, weight: .regular))
+                    .foregroundStyle(theme.textMuted.color)
+            }
+            .padding(.horizontal, 10)
+            .frame(width: width, height: 28)
+            .background(
+                isHovered && !disabled
+                    ? theme.bgHover.color
+                    : (theme.isDark ? theme.bgElevated.color : theme.bgCanvas.color)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(
+                        theme.borderStrong.color.opacity(theme.isDark ? 0.65 : 0.90),
+                        lineWidth: 0.75
+                    )
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .disabled(disabled)
+        .onHover { isHovered = $0 }
+    }
+}
+
+struct NotionSegmentedControl<Value: Hashable>: View {
+    @Environment(\.taktTheme) private var theme
+    let selection: Binding<Value>
+    let options: [(value: Value, label: String)]
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                let isSelected = option.value == selection.wrappedValue
+                Button {
+                    selection.wrappedValue = option.value
+                } label: {
+                    Text(option.label)
+                        .font(.system(size: 11.5, weight: isSelected ? .medium : .regular))
+                        .foregroundStyle(isSelected ? theme.textPrimary.color : theme.textSecondary.color)
+                        .padding(.horizontal, 10)
+                        .frame(height: 22)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                .fill(
+                                    isSelected
+                                        ? (theme.isDark ? theme.bgSegmentActive.color : theme.bgCanvas.color)
+                                        : Color.clear
+                                )
+                                .shadow(
+                                    color: isSelected && !theme.isDark ? Color.black.opacity(0.06) : .clear,
+                                    radius: 1.5,
+                                    y: 1
+                                )
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                .strokeBorder(
+                                    isSelected ? theme.borderSubtle.color.opacity(theme.isDark ? 0.4 : 0.8) : .clear,
+                                    lineWidth: 0.5
+                                )
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(theme.bgElevated.color)
+        )
     }
 }
 

@@ -195,7 +195,7 @@ public struct TaktEventEditorView: View {
                 emptyInspectorState
             }
         }
-        .background(theme.bgSidebar.color)
+        .background(theme.bgCanvas.color)
         .onAppear {
             loadActiveDraft()
         }
@@ -348,12 +348,7 @@ public struct TaktEventEditorView: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 36)
-        .background(theme.bgSidebar.color)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(theme.borderSubtle.color.opacity(0.55))
-                .frame(height: TaktMetrics.hairlineWidth())
-        }
+        .background(theme.bgCanvas.color)
     }
 
     private func calendarPickerPill(draft: Binding<EventDraft>) -> some View {
@@ -380,10 +375,8 @@ public struct TaktEventEditorView: View {
                             .foregroundStyle(theme.textMuted.color)
                     }
                 }
-                .padding(.horizontal, 7)
+                .padding(.horizontal, 6)
                 .frame(height: 24)
-                .background(theme.bgElevated.color)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             } else {
                 Menu {
                     ForEach(writableCalendars) { candidate in
@@ -401,22 +394,20 @@ public struct TaktEventEditorView: View {
                         }
                     }
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 6) {
                         RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                             .fill(swatch)
                             .frame(width: 9, height: 9)
                         Text(cal?.title ?? "Calendar")
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(theme.textPrimary.color)
                             .lineLimit(1)
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 8.5, weight: .semibold))
+                            .font(.system(size: 8.5, weight: .regular))
                             .foregroundStyle(theme.textMuted.color)
                     }
-                    .padding(.horizontal, 7)
+                    .padding(.horizontal, 4)
                     .frame(height: 24)
-                    .background(theme.bgElevated.color)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
@@ -494,12 +485,12 @@ public struct TaktEventEditorView: View {
         Button(action: action) {
             Circle()
                 .fill(color)
-                .frame(width: 11, height: 11)
+                .frame(width: 10, height: 10)
                 .padding(2)
                 .overlay {
                     if isSelected {
                         Circle()
-                            .strokeBorder(theme.textPrimary.color.opacity(0.85), lineWidth: 1.5)
+                            .strokeBorder(theme.textPrimary.color.opacity(0.65), lineWidth: 1.25)
                     }
                 }
                 .scaleEffect(isSelected ? 1.15 : 1.0)
@@ -589,12 +580,10 @@ public struct TaktEventEditorView: View {
                     isShowingDatePicker.toggle()
                 } label: {
                     Text(formatShortDate(draft.wrappedValue.startDate, timeZone: tz))
-                        .font(.system(size: 12.5, weight: .medium).monospacedDigit())
+                        .font(.system(size: 12.5, weight: .regular).monospacedDigit())
                         .foregroundStyle(theme.textPrimary.color)
-                        .padding(.horizontal, 6)
-                        .frame(height: 24)
-                        .background(theme.bgElevated.color)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .padding(.horizontal, 4)
+                        .frame(height: 22)
                 }
                 .buttonStyle(.plain)
                 .disabled(isReadOnly)
@@ -737,12 +726,10 @@ public struct TaktEventEditorView: View {
                     isShowingTimeZonePicker.toggle()
                 } label: {
                     Text(tz.abbreviation(for: draft.wrappedValue.startDate) ?? "UTC")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(theme.textSecondary.color)
-                        .padding(.horizontal, 6)
+                        .font(.system(size: 11, weight: .regular))
+                        .foregroundStyle(theme.textMuted.color)
+                        .padding(.horizontal, 4)
                         .frame(height: 20)
-                        .background(theme.bgElevated.color)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .disabled(isReadOnly)
@@ -1241,28 +1228,22 @@ public struct TaktEventEditorView: View {
     }
 
     private func inspectorMenuPill(text: String, swatchColor: Color? = nil) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 4) {
             if let swatchColor {
                 Circle()
                     .fill(swatchColor)
                     .frame(width: 8, height: 8)
             }
             Text(text)
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.system(size: 12, weight: .regular))
                 .foregroundStyle(theme.textPrimary.color)
                 .lineLimit(1)
-            Image(systemName: "chevron.up.chevron.down")
-                .font(.system(size: 8.5, weight: .semibold))
+            Image(systemName: "chevron.down")
+                .font(.system(size: 8.5, weight: .regular))
                 .foregroundStyle(theme.textMuted.color)
         }
-        .padding(.horizontal, 8)
-        .frame(height: 24)
-        .background(theme.bgElevated.color)
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(theme.borderSubtle.color.opacity(0.55), lineWidth: TaktMetrics.hairlineWidth())
-        }
+        .padding(.horizontal, 6)
+        .frame(height: 22)
     }
 
     private func menuOptionLabel(_ title: String, isSelected: Bool) -> some View {
@@ -1289,11 +1270,15 @@ public struct TaktEventEditorView: View {
                 handleClose()
             }
             .buttonStyle(.plain)
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(theme.textSecondary.color)
-            .padding(.horizontal, 10)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(theme.textPrimary.color)
+            .padding(.horizontal, 11)
             .frame(height: 26)
-            .background(theme.bgElevated.color)
+            .background(theme.isDark ? theme.bgElevated.color : theme.bgCanvas.color)
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(theme.borderStrong.color.opacity(theme.isDark ? 0.55 : 0.90), lineWidth: 0.75)
+            )
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
             Spacer()
@@ -1302,17 +1287,17 @@ public struct TaktEventEditorView: View {
                 beginSave()
             }
             .buttonStyle(.plain)
-            .font(.system(size: 12.5, weight: .semibold))
-            .foregroundStyle(primaryCTAForeground)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(theme.isDark ? theme.todayText.color : Color.white)
             .padding(.horizontal, 14)
             .frame(height: 26)
-            .background(theme.accent.color)
+            .background(theme.textPrimary.color)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .keyboardShortcut(.return, modifiers: .command)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(theme.bgSidebar.color)
+        .background(theme.bgCanvas.color)
         .overlay(alignment: .top) {
             Rectangle()
                 .fill(theme.borderSubtle.color.opacity(0.55))

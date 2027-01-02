@@ -222,13 +222,19 @@ public final class TimeGridCanvasView: NSView {
     nonisolated(unsafe) private var overlaySyncTimer: Timer?
     nonisolated(unsafe) private var resignKeyObserver: NSObjectProtocol?
 
-    private static let eventCardCornerRadius: CGFloat = 6
+    private static let eventCardCornerRadius: CGFloat = TaktMetrics.eventCornerRadius
     private static func lineHeight(for font: NSFont) -> CGFloat {
         ceil(font.ascender - font.descender)
     }
     private static let wrappingStyle: NSParagraphStyle = {
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byWordWrapping
+        style.lineBreakStrategy = []
+        return style
+    }()
+    private static let charWrappingStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byCharWrapping
         style.lineBreakStrategy = []
         return style
     }()
@@ -940,7 +946,10 @@ public final class TimeGridCanvasView: NSView {
 
     public override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        theme.bgCanvas.nsColor.setFill()
+        let cellCanvas = theme.isDark
+            ? theme.bgCanvas.nsColor
+            : NSColor(srgbRed: 252.0 / 255.0, green: 252.0 / 255.0, blue: 252.0 / 255.0, alpha: 1.0)
+        cellCanvas.setFill()
         bounds.fill()
         guard !days.isEmpty, !renderDays.isEmpty,
               bounds.width.isFinite, bounds.height.isFinite,
@@ -1002,8 +1011,8 @@ public final class TimeGridCanvasView: NSView {
             }
         }
 
-        // 2. Ultra-quiet hour hairlines; half-hour guides appear faintly only near active drag/create/resize.
-        let effectiveHourOpacity = Double(hourLineOpacity ?? (theme.isDark ? 0.06 : 0.32))
+        // 2. Crisp uniform hour hairlines; half-hour guides appear faintly only near active drag/create/resize.
+        let effectiveHourOpacity = Double(hourLineOpacity ?? (theme.isDark ? 0.06 : 0.90))
         let hourLineColor = theme.borderGridHour.withOpacity(effectiveHourOpacity).nsColor
         let activeHalfHourRange = activeInteractionHalfHourRange()
         let halfHourPath = NSBezierPath()
@@ -1032,8 +1041,9 @@ public final class TimeGridCanvasView: NSView {
             halfHourPath.stroke()
         }
 
-        // 3. Softened vertical day column dividers aligned with panOffsetX.
-        theme.borderGridVertical.nsColor.withAlphaComponent(theme.borderGridVertical.alpha * 0.40).setFill()
+        // 3. Crisp vertical day column dividers aligned with panOffsetX.
+        let vAlpha: CGFloat = theme.isDark ? theme.borderGridVertical.alpha * 0.45 : theme.borderGridVertical.alpha
+        theme.borderGridVertical.nsColor.withAlphaComponent(vAlpha).setFill()
         for renderIdx in 0...renderDays.count {
             let visibleIdx = renderIdx - bufferDayCount
             let x = floor((CGFloat(visibleIdx) * colWidth - panOffsetX) * scale) / scale
@@ -1192,10 +1202,13 @@ public final class TimeGridCanvasView: NSView {
             ? min(Self.eventCardCornerRadius, max(3, rect.height / 3))
             : Self.eventCardCornerRadius
 
-        // Cutout border for Notion hybrid stagger overlay card.
-        if placed.isStaggeredOverlay {
+        // Cutout border separating overlapping / staggered cards crisply (Notion Calendar style).
+        if placed.isStaggeredOverlay || placed.zIndex > 0 {
             let cutoutRect = rect.insetBy(dx: -1.5, dy: -1.5)
-            theme.bgCanvas.nsColor.setFill()
+            let cutoutColor = theme.isDark
+                ? theme.bgCanvas.nsColor
+                : NSColor(srgbRed: 252.0 / 255.0, green: 252.0 / 255.0, blue: 252.0 / 255.0, alpha: 1.0)
+            cutoutColor.setFill()
             NSBezierPath(roundedRect: cutoutRect, xRadius: radius + 1.5, yRadius: radius + 1.5).fill()
         }
 
@@ -1255,9 +1268,12 @@ public final class TimeGridCanvasView: NSView {
 
         // Flush 3 pt left accent bar clipped directly inside `cardPath` matching rounded left corners.
         if !event.isDeclined {
-            let accentBarToken = event.hasEventColorOverride
+            let barBaseToken = event.hasEventColorOverride
                 ? theme.eventCardTokens(forBaseColor: event.calendarColor).bar
                 : tokens.bar
+            let accentBarToken = theme.isDark
+                ? barBaseToken
+                : barBaseToken.mixed(with: .white, amount: 0.42)
             let barColor: NSColor
             if event.isOutOfOffice {
                 barColor = tokens.outOfOfficeBar.nsColor.withAlphaComponent(alpha)
@@ -1316,23 +1332,22 @@ public final class TimeGridCanvasView: NSView {
             : tokens.textMeta.nsColor.withAlphaComponent(alpha)
 
         let isBusyMultiDay = days.count > 9
-        let isNarrow = rect.width < 52 || (isBusyMultiDay && rect.width < 88)
         let leftPadding: CGFloat
         let rightPadding: CGFloat
         if rect.width < 52 {
             leftPadding = TaktMetrics.eventAccentBarWidth + 3
             rightPadding = 2
         } else if isBusyMultiDay && rect.width < 88 {
-            leftPadding = TaktMetrics.eventAccentBarWidth + 4
+            leftPadding = TaktMetrics.eventAccentBarWidth + 3.5
             rightPadding = 3
         } else if isUltraShort {
             leftPadding = TaktMetrics.eventAccentBarWidth + 4
             rightPadding = 3
         } else {
             leftPadding = presentation.isCompact
-                ? (TaktMetrics.eventAccentBarWidth + 5)
-                : (TaktMetrics.eventAccentBarWidth + 8)
-            rightPadding = 6
+                ? (TaktMetrics.eventAccentBarWidth + 4.5)
+                : (TaktMetrics.eventAccentBarWidth + 5)
+            rightPadding = 4
         }
         var contentX = rect.minX + leftPadding
         var availableWidth = max(0, rect.maxX - rightPadding - contentX)
@@ -1359,7 +1374,7 @@ public final class TimeGridCanvasView: NSView {
 
         let strikeRaw = presentation.useStrikethrough ? NSUnderlineStyle.single.rawValue : 0
 
-        if presentation.isCompact || isUltraShort {
+        if (presentation.isCompact || isUltraShort) && !(rect.width < 48 && rect.height >= 42) {
             // Strictly single-line `Title` + start time; ultra-short cards use tight centered typography.
             let startText = TimeGridRenderCache.compactStartTime(
                 date: event.startDate,
@@ -1437,16 +1452,14 @@ public final class TimeGridCanvasView: NSView {
             let titleWidth = max(0, availableWidth - trailingWidth)
             let titleLineHeight = Self.lineHeight(for: TaktTypography.eventTitleNSFont)
             let timeLineHeight = Self.lineHeight(for: TaktTypography.eventTimeNSFont)
-            let topPad: CGFloat = 5
-            let bottomPad: CGFloat = 3
-            let lineGap: CGFloat = 1
+            let topPad: CGFloat = 3.5
+            let bottomPad: CGFloat = 2.5
+            let lineGap: CGFloat = 0
             let titleDrawHeight: CGFloat
-            let longestWordWidth = event.title
-                .split(whereSeparator: { $0.isWhitespace })
-                .map { (String($0) as NSString).size(withAttributes: titleAttrs).width }
-                .max() ?? 0
-            let canWordWrap = rect.height >= 42 && !isNarrow && longestWordWidth <= titleWidth
-            if canWordWrap {
+            let canWordWrap = rect.height >= 36 && rect.width >= 48
+            let canCharWrap = rect.height >= 42 && rect.width < 48
+            if canWordWrap || canCharWrap {
+                wrappingTitleAttrs[.paragraphStyle] = canCharWrap ? Self.charWrappingStyle : Self.wrappingStyle
                 wrappingTitleAttrs[.foregroundColor] = titleColor
                 wrappingTitleAttrs[.strikethroughStyle] = strikeRaw
                 let maxTitleHeight = max(titleLineHeight, rect.height - topPad - bottomPad - timeLineHeight - lineGap)

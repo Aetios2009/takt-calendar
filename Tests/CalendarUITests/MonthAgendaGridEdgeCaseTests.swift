@@ -225,7 +225,8 @@ final class MonthAgendaGridEdgeCaseTests: XCTestCase {
             hourHeight: 52
         )
         XCTAssertEqual(placedClose.count, 2)
-        XCTAssertTrue(placedClose.allSatisfy { !$0.isStaggeredOverlay })
+        XCTAssertFalse(placedClose[0].isStaggeredOverlay)
+        XCTAssertTrue(placedClose[1].isStaggeredOverlay) // Cutout separator on right peer
         XCTAssertTrue(placedClose.allSatisfy { $0.totalColumns == 2 })
         XCTAssertFalse(placedClose[0].frame.intersects(placedClose[1].frame))
 
@@ -244,7 +245,8 @@ final class MonthAgendaGridEdgeCaseTests: XCTestCase {
             hourHeight: 52
         )
         XCTAssertEqual(placedTight15.count, 2)
-        XCTAssertTrue(placedTight15.allSatisfy { !$0.isStaggeredOverlay })
+        XCTAssertFalse(placedTight15[0].isStaggeredOverlay)
+        XCTAssertTrue(placedTight15[1].isStaggeredOverlay) // Cutout separator on right peer
         XCTAssertTrue(placedTight15.allSatisfy { $0.totalColumns == 2 })
 
         // 30-min delta at 52 pt/hr (26 pt >= 22 pt clearance) uses Notion-style stagger.
@@ -290,18 +292,13 @@ final class MonthAgendaGridEdgeCaseTests: XCTestCase {
         )
 
         let byID = Dictionary(uniqueKeysWithValues: placed.map { ($0.event.id, $0) })
-        XCTAssertEqual(byID["A"]?.totalColumns, 3)
-        XCTAssertEqual(byID["E"]?.columnIndex, 1)
-        // E spans columns 1 and 2 with 3pt horizontal padding and 1.5pt inner gutter.
-        XCTAssertEqual(byID["E"]!.frame.width, 199.17, accuracy: 0.5)
-        XCTAssertEqual(byID["A"]!.frame.width, 98.83, accuracy: 0.5)
-
-        // Verify zero pairwise frame overlap.
-        for i in 0..<placed.count {
-            for j in (i + 1)..<placed.count {
-                XCTAssertFalse(placed[i].frame.intersects(placed[j].frame), "Overlap between \(placed[i].event.id) and \(placed[j].event.id)")
-            }
-        }
+        // Notion Calendar hybrid anchor layout: A is long background anchor, E nests cleanly over A at ~5.5% indent.
+        XCTAssertEqual(byID["A"]?.zIndex, 0)
+        XCTAssertEqual(byID["E"]?.zIndex, 1)
+        XCTAssertTrue(byID["E"]!.isStaggeredOverlay)
+        XCTAssertGreaterThan(byID["E"]!.frame.width, 280)
+        XCTAssertGreaterThan(byID["A"]!.frame.width, 190)
+        XCTAssertEqual(byID["E"]!.frame.minX, byID["A"]!.frame.minX + 14, accuracy: 0.5)
     }
 
     func testWorkingLocationNormalizedAcrossNonMidnightDayArray() {

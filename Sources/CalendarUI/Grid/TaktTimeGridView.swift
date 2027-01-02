@@ -172,8 +172,18 @@ public struct TaktTimeGridView: NSViewRepresentable {
                 guard next != current else { return }
                 let targetMode: CalendarViewMode = next == 1 ? .day : (next == 7 ? .week : .customDays(next))
                 state.selectViewMode(targetMode, calendar: calendar)
+            },
+            onChangeSecondaryTimeZone: { newTimeZone in
+                var updated = state.preferences
+                updated.secondaryTimeZoneID = newTimeZone?.identifier
+                state.preferences = updated
+                actionDelegate?.updatePreferences(updated)
             }
         )
+
+        let resolvedSecondaryTimeZone: TimeZone? = state.preferences.secondaryTimeZoneID
+            .flatMap { TimeZone(identifier: $0) }
+            ?? secondaryTimeZone
 
         view.applyTakt(
             days: days,
@@ -184,7 +194,7 @@ public struct TaktTimeGridView: NSViewRepresentable {
             theme: state.resolvedTheme,
             preferences: state.preferences,
             primaryTimeZone: primaryTimeZone,
-            secondaryTimeZone: secondaryTimeZone,
+            secondaryTimeZone: resolvedSecondaryTimeZone,
             availableCalendars: state.calendars,
             weatherByDayKey: state.preferences.showWeatherInHeaders ? weatherByDayKey : [:],
             weatherUseCelsius: state.preferences.weatherUseCelsius,

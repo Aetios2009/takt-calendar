@@ -264,7 +264,8 @@ public final class TimeGutterView: NSView {
         let primaryOriginX: CGFloat = secondaryTimeZone == nil ? 0 : Self.secondaryRailWidth
 
         // Subtle vertical divider between secondary and primary rails.
-        let dividerColor = theme.borderGridVertical.nsColor.withAlphaComponent(theme.borderGridVertical.alpha * 0.40)
+        let dividerAlpha: CGFloat = theme.isDark ? theme.borderGridVertical.alpha * 0.45 : theme.borderGridVertical.alpha
+        let dividerColor = theme.borderGridVertical.nsColor.withAlphaComponent(dividerAlpha)
         if secondaryTimeZone != nil {
             dividerColor.setFill()
             let dividerX = floor(Self.secondaryRailWidth * scale) / scale

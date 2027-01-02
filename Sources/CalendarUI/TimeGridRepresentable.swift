@@ -19,6 +19,7 @@ public struct TimeGridCallbacks {
     public var onSelectDate: ((Date) -> Void)?
     public var onDrillDownDay: ((Date) -> Void)?
     public var onChangeDayCount: ((Int) -> Void)?
+    public var onChangeSecondaryTimeZone: ((TimeZone?) -> Void)?
 
     public init(
         onSelectEvent: ((TimeGridEvent?) -> Void)? = nil,
@@ -34,7 +35,8 @@ public struct TimeGridCallbacks {
         onPanAnchorChanged: ((Date) -> Void)? = nil,
         onSelectDate: ((Date) -> Void)? = nil,
         onDrillDownDay: ((Date) -> Void)? = nil,
-        onChangeDayCount: ((Int) -> Void)? = nil
+        onChangeDayCount: ((Int) -> Void)? = nil,
+        onChangeSecondaryTimeZone: ((TimeZone?) -> Void)? = nil
     ) {
         self.onSelectEvent = onSelectEvent
         self.onSelectTaktEvent = onSelectTaktEvent
@@ -50,6 +52,7 @@ public struct TimeGridCallbacks {
         self.onSelectDate = onSelectDate
         self.onDrillDownDay = onDrillDownDay
         self.onChangeDayCount = onChangeDayCount
+        self.onChangeSecondaryTimeZone = onChangeSecondaryTimeZone
     }
 }
 

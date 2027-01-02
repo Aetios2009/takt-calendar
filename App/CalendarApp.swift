@@ -167,7 +167,33 @@ private struct TaktPrimaryRootView: View {
                 .taktTheme(theme)
                 .preferredColorScheme(theme.colorScheme)
             } else {
-                TaktMainShellView(state: state, actionDelegate: controller) {
+                TaktMainShellView(
+                    state: state,
+                    actionDelegate: controller,
+                    settingsModalContent: {
+                        AnyView(
+                            TaktSettingsView(
+                                state: state,
+                                actionDelegate: controller,
+                                authState: controller.welcomeAuthState,
+                                oauthClientSourceLabel: controller.oauthClientSourceLabel,
+                                onSelectBYOOAuthFile: {
+                                    controller.selectBYOOAuthFileWithPanel()
+                                },
+                                onResetBYOClient: {
+                                    controller.clearBYOClientConfig()
+                                },
+                                onCancelGoogleSignIn: {
+                                    controller.cancelGoogleSignIn()
+                                },
+                                isEmbeddedModal: true,
+                                onDismiss: {
+                                    state.isSettingsModalVisible = false
+                                }
+                            )
+                        )
+                    }
+                ) {
                     activeCalendarCanvas
                 }
             }
@@ -177,7 +203,8 @@ private struct TaktPrimaryRootView: View {
                 openWindow(id: "main")
             }
             controller.openSettingsHandler = {
-                openSettings()
+                openWindow(id: "main")
+                state.isSettingsModalVisible = true
             }
         }
         .onChange(of: state.visibleDateRange) { _, _ in
@@ -218,6 +245,13 @@ private struct TaktCommands: Commands {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") {
+                controller.openSettings(tab: controller.state.activeSettingsTab)
+            }
+            .keyboardShortcut(",", modifiers: .command)
+        }
+
         CommandGroup(after: .newItem) {
             Button("New Event") {
                 guard let draft = EventEditorLogic.makeNewDraft(

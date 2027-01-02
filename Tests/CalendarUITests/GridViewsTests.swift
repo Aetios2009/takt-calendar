@@ -53,7 +53,7 @@ final class GridViewsTests: XCTestCase {
 
         XCTAssertEqual(later.zIndex, 1)
         XCTAssertTrue(later.isStaggeredOverlay)
-        let expectedIndent = (201 * TaktMetrics.eventOverlapIndentFraction).rounded()
+        let expectedIndent = max(7, min(14, (201 * 0.055).rounded()))
         XCTAssertEqual(later.frame.minX, earlier.frame.minX + expectedIndent, accuracy: 0.5)
         XCTAssertEqual(later.frame.width, 201 - expectedIndent, accuracy: 0.5)
     }
@@ -78,20 +78,63 @@ final class GridViewsTests: XCTestCase {
         )
 
         XCTAssertEqual(placed.count, 2)
-        XCTAssertTrue(placed.allSatisfy { !$0.isStaggeredOverlay })
+        XCTAssertEqual(placed[0].zIndex, 0)
+        XCTAssertEqual(placed[1].zIndex, 1)
+        XCTAssertTrue(placed[1].isStaggeredOverlay) // Gets crisp white cutout divider
         XCTAssertTrue(placed.allSatisfy { $0.totalColumns == 2 })
         XCTAssertEqual(placed[0].frame.width, placed[1].frame.width, accuracy: 0.5)
         XCTAssertFalse(placed[0].frame.intersects(placed[1].frame))
     }
 
-    func testThreeWayConcurrentClusterUsesEqualColumns() {
+    func testLongAnchorWithNestedSequentialAndFloatingOverlayMatchesNotionLayout() {
+        let dayStart = date(2026, 12, 14, 0, 0)
+        let dayEnd = date(2026, 12, 15, 0, 0)
+
+        // Mirrors Mon 14: Excused (8:00–5:15) behind Musik, Asse, sequential nested classes, and Final Exam floating right.
+        let events = [
+            TaktGridEventItem(id: "excused", title: "Excused", startDate: date(2026, 12, 14, 8, 0), endDate: date(2026, 12, 14, 17, 15)),
+            TaktGridEventItem(id: "musik", title: "Musik", startDate: date(2026, 12, 14, 8, 0), endDate: date(2026, 12, 14, 9, 35)),
+            TaktGridEventItem(id: "asse", title: "Asse", startDate: date(2026, 12, 14, 8, 0), endDate: date(2026, 12, 14, 8, 15)),
+            TaktGridEventItem(id: "info", title: "Informatik", startDate: date(2026, 12, 14, 14, 0), endDate: date(2026, 12, 14, 15, 35)),
+            TaktGridEventItem(id: "final", title: "Final Exam", startDate: date(2026, 12, 14, 14, 45), endDate: date(2026, 12, 14, 16, 45)),
+            TaktGridEventItem(id: "calc", title: "AP Calculus", startDate: date(2026, 12, 14, 15, 40), endDate: date(2026, 12, 14, 17, 10))
+        ]
+
+        let placed = TaktGridLayoutEngine.layoutDayEvents(
+            events,
+            dayStart: dayStart,
+            dayEnd: dayEnd,
+            dayIndex: 0,
+            dayOriginX: 0,
+            dayWidth: 204,
+            hourHeight: 52
+        )
+
+        let byID = Dictionary(uniqueKeysWithValues: placed.map { ($0.event.id, $0) })
+        let excused = byID["excused"]!
+        let info = byID["info"]!
+        let final = byID["final"]!
+        let calc = byID["calc"]!
+
+        XCTAssertEqual(excused.zIndex, 0)
+        // Nested sequential events indent ~5.5% from anchor and span cleanly to right edge.
+        XCTAssertGreaterThan(info.frame.minX, excused.frame.minX)
+        XCTAssertEqual(info.frame.width, calc.frame.width, accuracy: 0.5)
+        XCTAssertGreaterThan(info.frame.width, 180)
+        // Final Exam overlaps Informatik & AP Calculus so it floats on top on the right third.
+        XCTAssertGreaterThan(final.zIndex, info.zIndex)
+        XCTAssertGreaterThan(final.zIndex, calc.zIndex)
+        XCTAssertGreaterThan(final.frame.minX, info.frame.midX)
+    }
+
+    func testThreeWayConcurrentClusterUsesCascadingColumns() {
         let dayStart = date(2026, 12, 31, 0, 0)
         let dayEnd = date(2027, 1, 1, 0, 0)
 
         let events = [
-            TaktGridEventItem(id: "1", title: "E1", startDate: date(2026, 12, 31, 9, 0), endDate: date(2026, 12, 31, 11, 0)),
-            TaktGridEventItem(id: "2", title: "E2", startDate: date(2026, 12, 31, 9, 15), endDate: date(2026, 12, 31, 10, 30)),
-            TaktGridEventItem(id: "3", title: "E3", startDate: date(2026, 12, 31, 9, 30), endDate: date(2026, 12, 31, 10, 45))
+            TaktGridEventItem(id: "1", title: "E1", startDate: date(2026, 12, 31, 11, 30), endDate: date(2026, 12, 31, 12, 15)),
+            TaktGridEventItem(id: "2", title: "E2", startDate: date(2026, 12, 31, 11, 30), endDate: date(2026, 12, 31, 12, 15)),
+            TaktGridEventItem(id: "3", title: "E3", startDate: date(2026, 12, 31, 11, 30), endDate: date(2026, 12, 31, 12, 15))
         ]
 
         let placed = TaktGridLayoutEngine.layoutDayEvents(
@@ -105,10 +148,12 @@ final class GridViewsTests: XCTestCase {
         )
 
         XCTAssertEqual(placed.count, 3)
-        XCTAssertTrue(placed.allSatisfy { !$0.isStaggeredOverlay })
         XCTAssertTrue(placed.allSatisfy { $0.totalColumns == 3 })
         let colIndices = Set(placed.map(\.columnIndex))
         XCTAssertEqual(colIndices, [0, 1, 2])
+        XCTAssertFalse(placed[0].isStaggeredOverlay)
+        XCTAssertTrue(placed[1].isStaggeredOverlay)
+        XCTAssertTrue(placed[2].isStaggeredOverlay)
     }
 
     // MARK: - Card Micro-Badge Policy & Special Event Types

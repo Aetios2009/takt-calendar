@@ -79,9 +79,13 @@ internal enum TimeGridRenderCache {
     }
 
     static func compactStartTime(date: Date, use24HourTime: Bool, timeZone: TimeZone) -> String {
-        dateFormatter(format: use24HourTime ? "HH:mm" : "h:mm a", timeZone: timeZone)
-            .string(from: date)
-            .uppercased()
+        if use24HourTime {
+            return dateFormatter(format: "HH:mm", timeZone: timeZone).string(from: date)
+        }
+        let cal = gregorianCalendar(for: timeZone)
+        let mins = cal.component(.minute, from: date)
+        let fmt = mins == 0 ? "h a" : "h:mm a"
+        return dateFormatter(format: fmt, timeZone: timeZone).string(from: date).uppercased()
     }
 
     static func nowBadgeLabel(date: Date, use24HourTime: Bool, timeZone: TimeZone) -> String {
@@ -526,6 +530,7 @@ public final class TimeGridContainerView: NSView {
         }
         allDayStripView.onExpandedChanged = { [weak self] newHeight in
             guard let self, let constraint = self.allDayHeightConstraint else { return }
+            self.timezoneHeaderView.isAllDayCollapsed = self.allDayStripView.isCollapsed
             if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 NSAnimationContext.runAnimationGroup { ctx in
                     ctx.duration = 0.18
@@ -567,7 +572,7 @@ public final class TimeGridContainerView: NSView {
             headerHeight,
 
             dayCountStepperView.trailingAnchor.constraint(equalTo: dayHeaderView.trailingAnchor, constant: -6),
-            dayCountStepperView.topAnchor.constraint(equalTo: dayHeaderView.topAnchor, constant: 7),
+            dayCountStepperView.topAnchor.constraint(equalTo: dayHeaderView.topAnchor, constant: 5),
             dayCountStepperView.widthAnchor.constraint(equalToConstant: DayCountStepperView.preferredWidth),
             dayCountStepperView.heightAnchor.constraint(equalToConstant: DayCountStepperView.preferredHeight),
 
@@ -797,7 +802,14 @@ public final class TimeGridContainerView: NSView {
 
         timezoneHeaderView.theme = theme
         timezoneHeaderView.primaryTimeZone = primaryTimeZone
+        timezoneHeaderView.secondaryTimeZone = secondaryTimeZone
         timezoneHeaderView.anchorDate = days.first ?? Date()
+        timezoneHeaderView.onChangeSecondaryTimeZone = callbacks.onChangeSecondaryTimeZone
+        timezoneHeaderView.onToggleAllDayCollapse = { [weak self] in
+            guard let self else { return }
+            self.allDayStripView.isCollapsed.toggle()
+            self.timezoneHeaderView.isAllDayCollapsed = self.allDayStripView.isCollapsed
+        }
 
         dayHeaderView.theme = theme
         dayHeaderView.bufferDayOffset = bufferDayCount
@@ -843,6 +855,7 @@ public final class TimeGridContainerView: NSView {
             if dayHeaderHeightConstraint?.constant != headerHeight {
                 dayHeaderHeightConstraint?.constant = headerHeight
             }
+            timezoneHeaderView.dayHeaderHeight = headerHeight
 
             dayHeaderView.days = days
             dayHeaderView.bufferedDays = bufferedDays
@@ -854,6 +867,8 @@ public final class TimeGridContainerView: NSView {
                 calendar: cal
             )
             allDayStripView.taktPlacedEvents = placedAllDay
+            timezoneHeaderView.hasAllDayEvents = !placedAllDay.isEmpty
+            timezoneHeaderView.isAllDayCollapsed = allDayStripView.isCollapsed
             let requiredAllDay = allDayStripView.requiredHeight
             if allDayHeightConstraint?.constant != requiredAllDay {
                 allDayHeightConstraint?.constant = requiredAllDay
@@ -1284,19 +1299,30 @@ private final class HorizontalPanInterceptingScrollView: NSScrollView {
     }
 }
 
-/// Pinned top-left cell above `TimeGutterView` showing the primary timezone acronym (`PST`).
+/// Pinned top-left cell above `TimeGutterView` showing:
+/// - Left `+` button opening a searchable secondary time zone picker popover
+/// - Right-aligned primary timezone acronym (`PST`)
+/// - Opposing chevron collapse/expand toggle aligned with the All-Day strip row.
 @MainActor
 private final class TimezoneGutterHeaderView: NSView {
     var theme: TaktTheme = .taktDark {
         didSet {
             guard oldValue != theme else { return }
             rebuildCachedText()
+            applyAddButtonStyle()
             needsDisplay = true
         }
     }
     var primaryTimeZone: TimeZone = .current {
         didSet {
             guard oldValue != primaryTimeZone else { return }
+            rebuildCachedText()
+            needsDisplay = true
+        }
+    }
+    var secondaryTimeZone: TimeZone? {
+        didSet {
+            guard oldValue != secondaryTimeZone else { return }
             rebuildCachedText()
             needsDisplay = true
         }
@@ -1308,19 +1334,188 @@ private final class TimezoneGutterHeaderView: NSView {
             needsDisplay = true
         }
     }
+    var dayHeaderHeight: CGFloat = TaktMetrics.dayHeaderHeight {
+        didSet {
+            guard oldValue != dayHeaderHeight else { return }
+            needsDisplay = true
+        }
+    }
+    var hasAllDayEvents: Bool = false {
+        didSet {
+            guard oldValue != hasAllDayEvents else { return }
+            needsDisplay = true
+        }
+    }
+    var isAllDayCollapsed: Bool = false {
+        didSet {
+            guard oldValue != isAllDayCollapsed else { return }
+            needsDisplay = true
+        }
+    }
+    var onChangeSecondaryTimeZone: ((TimeZone?) -> Void)?
+    var onToggleAllDayCollapse: (() -> Void)?
 
     private var cachedAttributedAcronym: NSAttributedString?
+    private var cachedSecondaryAcronym: NSAttributedString?
+    private let addButton = NSButton()
+    private var trackingArea: NSTrackingArea?
+    private var hoveredAdd = false
+    private var hoveredCollapse = false
+    private var tzPopover: NSPopover?
 
     override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setupAddButton()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        setupAddButton()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            tzPopover?.performClose(nil)
+            tzPopover = nil
+        }
+    }
+
+    private func setupAddButton() {
+        addButton.translatesAutoresizingMaskIntoConstraints = false
+        addButton.isBordered = false
+        addButton.wantsLayer = true
+        addButton.layer?.cornerRadius = 4
+        addButton.imagePosition = .imageOnly
+        addButton.setButtonType(.momentaryChange)
+        addButton.image = NSImage(
+            systemSymbolName: "plus",
+            accessibilityDescription: "Add secondary time zone"
+        )?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10.5, weight: .regular))
+        addButton.toolTip = "Add secondary time zone"
+        addButton.target = self
+        addButton.action = #selector(openTimeZonePicker)
+        addSubview(addButton)
+
+        NSLayoutConstraint.activate([
+            addButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            addButton.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            addButton.widthAnchor.constraint(equalToConstant: 18),
+            addButton.heightAnchor.constraint(equalToConstant: 18)
+        ])
+        applyAddButtonStyle()
+    }
+
+    private func applyAddButtonStyle() {
+        let isOpen = tzPopover?.isShown == true
+        addButton.layer?.backgroundColor = (hoveredAdd || isOpen) ? theme.bgHover.cgColor : NSColor.clear.cgColor
+        addButton.contentTintColor = (hoveredAdd || isOpen) ? theme.textPrimary.nsColor : theme.textMuted.nsColor
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    private func collapseToggleRect() -> NSRect {
+        NSRect(
+            x: max(0, bounds.width - 28),
+            y: dayHeaderHeight + 1,
+            width: 22,
+            height: 20
+        )
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let nextAdd = addButton.frame.insetBy(dx: -2, dy: -2).contains(point)
+        let nextCollapse = hasAllDayEvents && collapseToggleRect().contains(point)
+        if nextAdd != hoveredAdd {
+            hoveredAdd = nextAdd
+            applyAddButtonStyle()
+        }
+        if nextCollapse != hoveredCollapse {
+            hoveredCollapse = nextCollapse
+            needsDisplay = true
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if hoveredAdd {
+            hoveredAdd = false
+            applyAddButtonStyle()
+        }
+        if hoveredCollapse {
+            hoveredCollapse = false
+            needsDisplay = true
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if hasAllDayEvents && collapseToggleRect().contains(point) {
+            onToggleAllDayCollapse?()
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    @objc private func openTimeZonePicker() {
+        if let tzPopover, tzPopover.isShown {
+            tzPopover.performClose(nil)
+            applyAddButtonStyle()
+            return
+        }
+        let controller = SecondaryTimeZonePickerController(
+            theme: theme,
+            currentSecondary: secondaryTimeZone,
+            onSelect: { [weak self] selected in
+                self?.tzPopover?.performClose(nil)
+                self?.applyAddButtonStyle()
+                self?.onChangeSecondaryTimeZone?(selected)
+            }
+        )
+        let next = NSPopover()
+        next.behavior = .transient
+        next.animates = true
+        next.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+        next.contentViewController = controller
+        tzPopover = next
+        next.show(relativeTo: addButton.bounds, of: addButton, preferredEdge: .maxY)
+        applyAddButtonStyle()
+    }
 
     private func rebuildCachedText() {
         let acronym = TimeGridRenderCache.timezoneAcronym(for: primaryTimeZone, at: anchorDate)
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: TaktTypography.timezoneAcronymNSFont,
+            .font: NSFont.systemFont(ofSize: 10, weight: .regular),
             .foregroundColor: theme.textMuted.nsColor,
             .paragraphStyle: TimeGridRenderCache.rightAlignedStyle
         ]
         cachedAttributedAcronym = NSAttributedString(string: acronym, attributes: attrs)
+        if let sec = secondaryTimeZone {
+            let secAcronym = TimeGridRenderCache.timezoneAcronym(for: sec, at: anchorDate)
+            let secAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 10, weight: .regular),
+                .foregroundColor: theme.textMuted.withOpacity(0.75).nsColor,
+                .paragraphStyle: TimeGridRenderCache.rightAlignedStyle
+            ]
+            cachedSecondaryAcronym = NSAttributedString(string: secAcronym, attributes: secAttrs)
+        } else {
+            cachedSecondaryAcronym = nil
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -1337,24 +1532,233 @@ private final class TimezoneGutterHeaderView: NSView {
         let px = TaktMetrics.hairlineWidth(scale: scale)
         guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0 else { return }
 
-        cachedAttributedAcronym?.draw(in: NSRect(x: 4, y: 11, width: max(0, bounds.width - 12), height: 14))
+        let labelY = (dayHeaderHeight - 13) / 2
+        if let secText = cachedSecondaryAcronym, bounds.width > TimeGutterView.primaryRailWidth + 10 {
+            secText.draw(in: NSRect(x: 24, y: labelY, width: max(0, TimeGutterView.secondaryRailWidth - 26), height: 14))
+        }
+        cachedAttributedAcronym?.draw(in: NSRect(x: 22, y: labelY, width: max(0, bounds.width - 30), height: 14))
 
-        // Right & bottom hairlines.
-        theme.borderGridVertical.nsColor.withAlphaComponent(theme.borderGridVertical.alpha * 0.40).setFill()
+        // Horizontal divider under the Day Header row (separating PST row from All-Day toggle area).
+        if hasAllDayEvents {
+            theme.borderSubtle.nsColor.setFill()
+            let midY = floor((dayHeaderHeight - px) * scale) / scale
+            NSRect(x: 0, y: midY, width: bounds.width, height: px).fill()
+
+            // Opposing collapse/expand chevrons (Notion Calendar's v/^ toggle icon).
+            let toggleRect = collapseToggleRect()
+            if hoveredCollapse {
+                theme.bgHover.nsColor.setFill()
+                NSBezierPath(roundedRect: toggleRect, xRadius: 4, yRadius: 4).fill()
+            }
+            let cx = toggleRect.midX
+            let cy = toggleRect.midY
+            let chevronColor = hoveredCollapse ? theme.textPrimary.nsColor : theme.textMuted.nsColor
+            chevronColor.setStroke()
+            let path = NSBezierPath()
+            path.lineWidth = 1.15
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            if isAllDayCollapsed {
+                // Expand icon: ^ over v
+                path.move(to: NSPoint(x: cx - 3.5, y: cy - 2))
+                path.line(to: NSPoint(x: cx, y: cy - 5.2))
+                path.line(to: NSPoint(x: cx + 3.5, y: cy - 2))
+                path.move(to: NSPoint(x: cx - 3.5, y: cy + 2))
+                path.line(to: NSPoint(x: cx, y: cy + 5.2))
+                path.line(to: NSPoint(x: cx + 3.5, y: cy + 2))
+            } else {
+                // Collapse icon: v over ^
+                path.move(to: NSPoint(x: cx - 3.5, y: cy - 4.8))
+                path.line(to: NSPoint(x: cx, y: cy - 1.6))
+                path.line(to: NSPoint(x: cx + 3.5, y: cy - 4.8))
+                path.move(to: NSPoint(x: cx - 3.5, y: cy + 4.8))
+                path.line(to: NSPoint(x: cx, y: cy + 1.6))
+                path.line(to: NSPoint(x: cx + 3.5, y: cy + 4.8))
+            }
+            path.stroke()
+        }
+
+        // Right hairline (starts below day header row when clean light mode, matching Notion Calendar).
+        let vAlpha: CGFloat = theme.isDark ? theme.borderGridVertical.alpha * 0.45 : theme.borderGridVertical.alpha
+        theme.borderGridVertical.nsColor.withAlphaComponent(vAlpha).setFill()
         let edgeX = floor((bounds.width - px) * scale) / scale
-        NSRect(x: edgeX, y: 0, width: px, height: bounds.height).fill()
+        let vStartY = hasAllDayEvents ? dayHeaderHeight : bounds.height
+        if vStartY < bounds.height {
+            NSRect(x: edgeX, y: vStartY, width: px, height: bounds.height - vStartY).fill()
+        }
         theme.borderSubtle.nsColor.setFill()
         let bottomY = floor((bounds.height - px) * scale) / scale
         NSRect(x: 0, y: bottomY, width: bounds.width, height: px).fill()
     }
 }
 
-/// Whisper-quiet `±` button overlaid on the far-right edge of the Day Header row.
-/// Opens a compact theme-matched popover with `−` / `N days` / `+` controls and quick presets.
+@MainActor
+private final class SecondaryTimeZonePickerController: NSViewController, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
+    private let theme: TaktTheme
+    private let currentSecondary: TimeZone?
+    private let onSelect: (TimeZone?) -> Void
+
+    private let searchField = NSTextField()
+    private let tableView = NSTableView()
+    private var filteredIDs: [String] = []
+    private static let commonIDs: [String] = [
+        "America/Los_Angeles",
+        "America/Denver",
+        "America/Chicago",
+        "America/New_York",
+        "Europe/London",
+        "Europe/Berlin",
+        "Europe/Paris",
+        "Asia/Dubai",
+        "Asia/Tokyo",
+        "Asia/Singapore",
+        "Australia/Sydney",
+        "UTC"
+    ]
+
+    init(theme: TaktTheme, currentSecondary: TimeZone?, onSelect: @escaping (TimeZone?) -> Void) {
+        self.theme = theme
+        self.currentSecondary = currentSecondary
+        self.onSelect = onSelect
+        self.filteredIDs = Self.commonIDs
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func loadView() {
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 248, height: 280))
+        root.wantsLayer = true
+        root.layer?.backgroundColor = theme.bgElevated.cgColor
+        view = root
+
+        searchField.translatesAutoresizingMaskIntoConstraints = false
+        searchField.placeholderString = "Add time zone..."
+        searchField.font = .systemFont(ofSize: 12)
+        searchField.focusRingType = .none
+        searchField.delegate = self
+
+        let scroll = NSScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+
+        let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("tz"))
+        col.width = 228
+        tableView.addTableColumn(col)
+        tableView.headerView = nil
+        tableView.backgroundColor = .clear
+        tableView.rowHeight = 26
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.target = self
+        tableView.action = #selector(rowClicked)
+        scroll.documentView = tableView
+
+        root.addSubview(searchField)
+        root.addSubview(scroll)
+
+        var constraints: [NSLayoutConstraint] = [
+            root.widthAnchor.constraint(equalToConstant: 248),
+            root.heightAnchor.constraint(equalToConstant: currentSecondary == nil ? 256 : 288),
+            searchField.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
+            searchField.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
+            searchField.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            scroll.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 8),
+            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 6),
+            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -6)
+        ]
+
+        if currentSecondary != nil {
+            let removeButton = NSButton(title: "Remove secondary time zone", target: self, action: #selector(removeSecondary))
+            removeButton.translatesAutoresizingMaskIntoConstraints = false
+            removeButton.isBordered = false
+            removeButton.contentTintColor = theme.nowLine.nsColor
+            removeButton.font = .systemFont(ofSize: 11.5, weight: .medium)
+            root.addSubview(removeButton)
+            constraints.append(contentsOf: [
+                scroll.bottomAnchor.constraint(equalTo: removeButton.topAnchor, constant: -6),
+                removeButton.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
+                removeButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+                removeButton.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
+                removeButton.heightAnchor.constraint(equalToConstant: 22)
+            ])
+        } else {
+            constraints.append(scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8))
+        }
+
+        NSLayoutConstraint.activate(constraints)
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        let query = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if query.isEmpty {
+            filteredIDs = Self.commonIDs
+        } else {
+            filteredIDs = TimeZone.knownTimeZoneIdentifiers
+                .filter { $0.lowercased().replacingOccurrences(of: "_", with: " ").contains(query) }
+                .prefix(40)
+                .map { $0 }
+        }
+        tableView.reloadData()
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        filteredIDs.count
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard filteredIDs.indices.contains(row) else { return nil }
+        let id = filteredIDs[row]
+        let tz = TimeZone(identifier: id)
+        let abbr = tz?.abbreviation() ?? ""
+        let city = id.split(separator: "/").last.map { String($0).replacingOccurrences(of: "_", with: " ") } ?? id
+
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 228, height: 26))
+        let label = NSTextField(labelWithString: city)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.font = .systemFont(ofSize: 12, weight: id == currentSecondary?.identifier ? .semibold : .regular)
+        label.textColor = id == currentSecondary?.identifier ? theme.accent.nsColor : theme.textPrimary.nsColor
+        label.lineBreakMode = .byTruncatingTail
+
+        let badge = NSTextField(labelWithString: abbr)
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        badge.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+        badge.textColor = theme.textMuted.nsColor
+
+        container.addSubview(label)
+        container.addSubview(badge)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 8),
+            label.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: badge.leadingAnchor, constant: -6),
+            badge.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -8),
+            badge.centerYAnchor.constraint(equalTo: container.centerYAnchor)
+        ])
+        return container
+    }
+
+    @objc private func rowClicked() {
+        let row = tableView.clickedRow
+        guard filteredIDs.indices.contains(row), let tz = TimeZone(identifier: filteredIDs[row]) else { return }
+        onSelect(tz)
+    }
+
+    @objc private func removeSecondary() {
+        onSelect(nil)
+    }
+}
+
+/// Whisper-quiet `±` icon at rest that expands into Notion Calendar's sleek dark
+/// `− | ± | +` floating pill on hover. Clicking `−`/`+` steps day count immediately;
+/// clicking `±` opens a crisp monochrome preset popover (`1–31` days).
 @MainActor
 private final class DayCountStepperView: NSView {
-    static let preferredWidth: CGFloat = 20
-    static let preferredHeight: CGFloat = 20
+    static let preferredWidth: CGFloat = 68
+    static let preferredHeight: CGFloat = 24
     static let presets: [Int] = [1, 2, 3, 4, 5, 7, 9, 10, 14, 21, 31]
 
     var theme: TaktTheme = .taktDark {
@@ -1370,12 +1774,15 @@ private final class DayCountStepperView: NSView {
     var dayCount: Int = 7 {
         didSet {
             guard oldValue != dayCount else { return }
+            applyStyle()
             popoverController?.update(theme: theme, dayCount: dayCount)
         }
     }
     var onStep: ((Int) -> Void)?
 
+    private let minusButton = NSButton()
     private let toggleButton = NSButton()
+    private let plusButton = NSButton()
     private var trackingArea: NSTrackingArea?
     private var isHovered = false
     private var popover: NSPopover?
@@ -1402,27 +1809,43 @@ private final class DayCountStepperView: NSView {
 
     private func setup() {
         wantsLayer = true
-        layer?.cornerRadius = 5
-        layer?.masksToBounds = true
+        layer?.cornerRadius = 6
+        layer?.masksToBounds = false
 
-        toggleButton.translatesAutoresizingMaskIntoConstraints = false
-        toggleButton.isBordered = false
-        toggleButton.imagePosition = .imageOnly
-        toggleButton.setButtonType(.momentaryChange)
-        toggleButton.image = NSImage(
-            systemSymbolName: "plusminus",
-            accessibilityDescription: "Number of displayed days"
-        )?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium))
-        toggleButton.toolTip = "Number of displayed days"
-        toggleButton.target = self
-        toggleButton.action = #selector(togglePopover)
-        addSubview(toggleButton)
+        let configureBtn: (NSButton, String, String, Selector, CGFloat) -> Void = { btn, symbol, tip, action, size in
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            btn.isBordered = false
+            btn.imagePosition = .imageOnly
+            btn.setButtonType(.momentaryChange)
+            btn.image = NSImage(
+                systemSymbolName: symbol,
+                accessibilityDescription: tip
+            )?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: size, weight: .medium))
+            btn.toolTip = tip
+            btn.target = self
+            btn.action = action
+            self.addSubview(btn)
+        }
+
+        configureBtn(minusButton, "minus", "Fewer days", #selector(decrementClicked), 9.5)
+        configureBtn(toggleButton, "plusminus", "Number of displayed days", #selector(togglePopover), 10.5)
+        configureBtn(plusButton, "plus", "More days", #selector(incrementClicked), 9.5)
 
         NSLayoutConstraint.activate([
-            toggleButton.leadingAnchor.constraint(equalTo: leadingAnchor),
-            toggleButton.trailingAnchor.constraint(equalTo: trailingAnchor),
+            minusButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            minusButton.topAnchor.constraint(equalTo: topAnchor),
+            minusButton.bottomAnchor.constraint(equalTo: bottomAnchor),
+            minusButton.widthAnchor.constraint(equalToConstant: 20),
+
+            toggleButton.centerXAnchor.constraint(equalTo: centerXAnchor),
             toggleButton.topAnchor.constraint(equalTo: topAnchor),
-            toggleButton.bottomAnchor.constraint(equalTo: bottomAnchor)
+            toggleButton.bottomAnchor.constraint(equalTo: bottomAnchor),
+            toggleButton.widthAnchor.constraint(equalToConstant: 22),
+
+            plusButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            plusButton.topAnchor.constraint(equalTo: topAnchor),
+            plusButton.bottomAnchor.constraint(equalTo: bottomAnchor),
+            plusButton.widthAnchor.constraint(equalToConstant: 20)
         ])
 
         applyStyle()
@@ -1457,10 +1880,40 @@ private final class DayCountStepperView: NSView {
 
     private func applyStyle() {
         let isOpen = popover?.isShown == true
-        layer?.backgroundColor = (isHovered || isOpen) ? theme.bgHover.cgColor : NSColor.clear.cgColor
-        toggleButton.contentTintColor = (isHovered || isOpen)
-            ? theme.textPrimary.nsColor
-            : theme.textMuted.nsColor
+        let expanded = isHovered || isOpen
+        minusButton.isHidden = !expanded
+        plusButton.isHidden = !expanded
+        minusButton.isEnabled = dayCount > 1
+        plusButton.isEnabled = dayCount < 31
+
+        if expanded {
+            let pillBg = theme.isDark
+                ? NSColor(srgbRed: 50 / 255, green: 50 / 255, blue: 52 / 255, alpha: 1.0)
+                : NSColor(srgbRed: 38 / 255, green: 37 / 255, blue: 35 / 255, alpha: 1.0)
+            layer?.backgroundColor = pillBg.cgColor
+            layer?.borderWidth = theme.isDark ? 0.75 : 0
+            layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
+            layer?.shadowColor = NSColor.black.cgColor
+            layer?.shadowOpacity = theme.isDark ? 0.35 : 0.18
+            layer?.shadowRadius = 6
+            layer?.shadowOffset = NSSize(width: 0, height: -2)
+            minusButton.contentTintColor = dayCount > 1 ? .white : NSColor.white.withAlphaComponent(0.35)
+            toggleButton.contentTintColor = .white
+            plusButton.contentTintColor = dayCount < 31 ? .white : NSColor.white.withAlphaComponent(0.35)
+        } else {
+            layer?.backgroundColor = NSColor.clear.cgColor
+            layer?.borderWidth = 0
+            layer?.shadowOpacity = 0
+            toggleButton.contentTintColor = theme.textMuted.nsColor
+        }
+    }
+
+    @objc private func decrementClicked() {
+        if dayCount > 1 { onStep?(-1) }
+    }
+
+    @objc private func incrementClicked() {
+        if dayCount < 31 { onStep?(1) }
     }
 
     @objc private func togglePopover() {
@@ -1651,7 +2104,8 @@ private final class DayCountPopoverContentViewController: NSViewController {
     }
 
     private func applyAppearance() {
-        view.layer?.backgroundColor = theme.bgElevated.cgColor
+        let surface = theme.isDark ? theme.bgElevated : theme.bgCanvas
+        view.layer?.backgroundColor = surface.cgColor
         dividerView.layer?.backgroundColor = theme.borderSubtle.cgColor
 
         countLabel.stringValue = dayCount == 1 ? "1 day" : "\(dayCount) days"
@@ -1661,23 +2115,30 @@ private final class DayCountPopoverContentViewController: NSViewController {
         let canInc = dayCount < 31
         minusButton.isEnabled = canDec
         plusButton.isEnabled = canInc
-        minusButton.layer?.backgroundColor = theme.bgHover.withOpacity(0.65).cgColor
-        plusButton.layer?.backgroundColor = theme.bgHover.withOpacity(0.65).cgColor
+        let controlBg = theme.isDark ? theme.bgHover.withOpacity(0.85) : theme.bgElevated
+        minusButton.layer?.backgroundColor = controlBg.cgColor
+        plusButton.layer?.backgroundColor = controlBg.cgColor
         minusButton.contentTintColor = canDec ? theme.textPrimary.nsColor : theme.textMuted.withOpacity(0.35).nsColor
         plusButton.contentTintColor = canInc ? theme.textPrimary.nsColor : theme.textMuted.withOpacity(0.35).nsColor
 
         for (value, button) in presetButtons {
             let isActive = value == dayCount
-            button.layer?.backgroundColor = isActive
-                ? theme.accent.withOpacity(0.18).cgColor
-                : theme.bgHover.withOpacity(0.35).cgColor
-            button.layer?.borderWidth = isActive ? 0.75 : 0
-            button.layer?.borderColor = isActive ? theme.accent.withOpacity(0.55).cgColor : NSColor.clear.cgColor
-            let textColor = isActive ? theme.accent.nsColor : theme.textSecondary.nsColor
+            if isActive {
+                button.layer?.backgroundColor = theme.textPrimary.cgColor
+                button.layer?.borderWidth = 0
+                button.layer?.borderColor = NSColor.clear.cgColor
+            } else {
+                button.layer?.backgroundColor = theme.isDark
+                    ? theme.bgHover.withOpacity(0.55).cgColor
+                    : theme.bgElevated.withOpacity(0.75).cgColor
+                button.layer?.borderWidth = 0.5
+                button.layer?.borderColor = theme.borderSubtle.cgColor
+            }
+            let textColor = isActive ? (theme.isDark ? theme.todayText.nsColor : NSColor.white) : theme.textPrimary.nsColor
             button.attributedTitle = NSAttributedString(
                 string: "\(value)",
                 attributes: [
-                    .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: isActive ? .semibold : .medium),
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: isActive ? .semibold : .regular),
                     .foregroundColor: textColor
                 ]
             )
@@ -1846,20 +2307,21 @@ private final class DayHeaderRowView: NSView {
     }
 
     private func rebuildCachedAttributes() {
+        let unifiedHeaderFont = NSFont.systemFont(ofSize: 11.5, weight: .regular)
         weekdayMutedAttrs = [
-            .font: TaktTypography.dayHeaderWeekdayNSFont,
+            .font: unifiedHeaderFont,
             .foregroundColor: theme.textMuted.nsColor
         ]
         weekdayTodayAttrs = [
-            .font: TaktTypography.dayHeaderWeekdayNSFont,
+            .font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
             .foregroundColor: theme.textPrimary.nsColor
         ]
         numberPrimaryAttrs = [
-            .font: TaktTypography.dayHeaderNumberNSFont,
-            .foregroundColor: theme.textPrimary.nsColor
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .regular),
+            .foregroundColor: theme.textMuted.nsColor
         ]
         numberTodayAttrs = [
-            .font: TaktTypography.dayHeaderNumberNSFont,
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold),
             .foregroundColor: theme.todayText.nsColor
         ]
         chipAttrs = [
@@ -2004,12 +2466,7 @@ private final class DayHeaderRowView: NSView {
                 (workingLoc.title as NSString).draw(in: labelRect, withAttributes: chipAttrs)
             }
 
-            // Vertical column separator (softened to recede behind event cards).
-            if visibleIdx > 0 || panOffsetX != 0 {
-                theme.borderGridVertical.nsColor.withAlphaComponent(theme.borderGridVertical.alpha * 0.40).setFill()
-                let dividerX = floor(x * scale) / scale
-                NSRect(x: dividerX, y: 0, width: px, height: max(0, bounds.height - px)).fill()
-            }
+            // Vertical dividers omitted in the day header row (they begin cleanly in the all-day strip below).
         }
 
         // Bottom hairline divider.

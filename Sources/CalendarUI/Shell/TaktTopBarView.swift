@@ -1,9 +1,10 @@
 import CalendarCore
 import SwiftUI
 
-/// Aligned Top Bar matching macOS hidden-titlebar traffic light midline (`42 pt`).
+/// Seamless two-row Top Chrome matching Notion Calendar (`Row 1`: toolbar icons + pfp + outlined pills; `Row 2`: bold Month Year + plain Week N).
 public struct TaktTopBarView: View {
-    private static let alignedTopBarHeight: CGFloat = 42
+    private static let toolbarRowHeight: CGFloat = 38
+    private static let titleRowHeight: CGFloat = 34
 
     @Bindable private var state: CalendarAppState
     private let actionDelegate: any CalendarUIActionDelegate
@@ -27,90 +28,114 @@ public struct TaktTopBarView: View {
     public var body: some View {
         let inactiveOpacity: Double = controlActiveState == .inactive ? 0.62 : 1.0
 
-        HStack(spacing: 8) {
-            // Left cluster
-            HStack(spacing: 4) {
-                TopBarIconButton(
-                    systemImage: "sidebar.left",
-                    helpText: "Toggle Sidebar ([ or ⌘⌥S)",
-                    isActive: state.isSidebarVisible
-                ) {
-                    withAnimation(paneAnimation) {
-                        state.toggleSidebar()
+        VStack(alignment: .leading, spacing: 0) {
+            // Row 1: thin toolbar icons on left; pfp avatar, outlined pills, nav arrows, right sidebar on right.
+            HStack(spacing: 8) {
+                HStack(spacing: 4) {
+                    TopBarIconButton(
+                        systemImage: "sidebar.left",
+                        symbolSize: 13.5,
+                        helpText: "Toggle Sidebar ([ or ⌘⌥S)",
+                        isActive: state.isSidebarVisible
+                    ) {
+                        withAnimation(paneAnimation) {
+                            state.toggleSidebar()
+                        }
+                    }
+
+                    TopBarSearchButton {
+                        onOpenCommandMenu?()
+                    }
+
+                    TopBarIconButton(
+                        systemImage: "square.and.pencil",
+                        symbolSize: 13.5,
+                        helpText: "New Event (C or ⌘N)",
+                        isActive: false
+                    ) {
+                        onCreateEvent()
                     }
                 }
-
-                TopBarSearchButton {
-                    onOpenCommandMenu?()
-                }
-
-                TopBarIconButton(
-                    systemImage: "square.and.pencil",
-                    helpText: "New Event (C or ⌘N)",
-                    isActive: false
-                ) {
-                    onCreateEvent()
-                }
-
-                dateHeader
-                    .padding(.leading, 8)
-            }
-            .padding(.leading, state.isSidebarVisible ? 12 : TaktMetrics.trafficLightCollapsedClearance)
-            .opacity(inactiveOpacity)
-
-            Spacer(minLength: 8)
-
-            // Restrained sync status indicator (hidden when idle/healthy)
-            statusChip
+                .padding(.leading, state.isSidebarVisible ? 12 : TaktMetrics.trafficLightCollapsedClearance)
                 .opacity(inactiveOpacity)
 
-            // Right cluster
-            HStack(spacing: 4) {
-                viewSwitcherMenu
+                Spacer(minLength: 8)
 
-                TopBarTextButton(title: "Today", helpText: "Jump to Today (T)") {
-                    state.jumpToToday()
-                }
+                // Restrained sync status indicator (hidden when idle/healthy)
+                statusChip
+                    .opacity(inactiveOpacity)
 
-                HStack(spacing: 2) {
+                // Right cluster
+                HStack(spacing: 6) {
+                    profileAvatarButton
+
+                    viewSwitcherMenu
+
+                    TopBarTextButton(title: "Today", helpText: "Jump to Today (T)") {
+                        state.jumpToToday()
+                    }
+
+                    HStack(spacing: 2) {
+                        TopBarIconButton(
+                            systemImage: "chevron.left",
+                            symbolSize: 12,
+                            helpText: "Previous Period (←)",
+                            isActive: false
+                        ) {
+                            state.stepPeriod(by: -1)
+                        }
+
+                        TopBarIconButton(
+                            systemImage: "chevron.right",
+                            symbolSize: 12,
+                            helpText: "Next Period (→)",
+                            isActive: false
+                        ) {
+                            state.stepPeriod(by: 1)
+                        }
+                    }
+                    .padding(.leading, 2)
+
                     TopBarIconButton(
-                        systemImage: "chevron.left",
-                        helpText: "Previous Period (←)",
-                        isActive: false
+                        systemImage: "sidebar.right",
+                        symbolSize: 13.5,
+                        helpText: "Toggle Inspector (] or ⌘⌥I)",
+                        isActive: state.isInspectorVisible
                     ) {
-                        state.stepPeriod(by: -1)
-                    }
-
-                    TopBarIconButton(
-                        systemImage: "chevron.right",
-                        helpText: "Next Period (→)",
-                        isActive: false
-                    ) {
-                        state.stepPeriod(by: 1)
+                        withAnimation(paneAnimation) {
+                            state.toggleInspector()
+                        }
                     }
                 }
-                .padding(.horizontal, 2)
-
-                TopBarIconButton(
-                    systemImage: "sidebar.right",
-                    helpText: "Toggle Inspector (] or ⌘⌥I)",
-                    isActive: state.isInspectorVisible
-                ) {
-                    withAnimation(paneAnimation) {
-                        state.toggleInspector()
-                    }
-                }
+                .padding(.trailing, 12)
+                .opacity(inactiveOpacity)
             }
-            .padding(.trailing, 12)
-            .opacity(inactiveOpacity)
+            .frame(height: Self.toolbarRowHeight)
+
+            // Row 2: bold Month Year + plain unboxed "Week N" text (seamless into day header row).
+            HStack(spacing: 0) {
+                dateHeader
+                    .padding(.leading, 14)
+                    .opacity(inactiveOpacity)
+                Spacer(minLength: 8)
+            }
+            .frame(height: Self.titleRowHeight)
         }
-        .frame(height: Self.alignedTopBarHeight)
         .frame(maxWidth: .infinity)
         .background(theme.bgCanvas.color)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(theme.borderSubtle.color.opacity(0.55))
-                .frame(height: TaktMetrics.hairlineWidth(scale: displayScale))
+    }
+
+    private var primaryAccount: Account? {
+        state.accounts.first(where: { $0.provider == .google }) ?? state.accounts.first
+    }
+
+    private var profileAvatarButton: some View {
+        TopBarAvatarButton(
+            url: primaryAccount?.avatarURL,
+            displayName: primaryAccount?.displayName ?? primaryAccount?.emailOrHandle ?? "Settings",
+            helpText: "Settings (⌘,)"
+        ) {
+            actionDelegate.openSettings(tab: .general)
         }
     }
 
@@ -128,36 +153,25 @@ public struct TaktTopBarView: View {
         let weekNumber = Int(header.weekBadge.dropFirst()) ?? 1
         let weekTooltip = Self.isoWeekTooltip(for: state.selectedDate)
         return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Text(header.month)
-                        .font(TaktTypography.topBarMonthFont)
-                        .tracking(-0.5)
+                        .font(.system(size: 20.5, weight: .bold))
+                        .tracking(-0.45)
                         .foregroundStyle(theme.textPrimary.color)
                         .lineLimit(1)
 
                     Text(header.year)
-                        .font(TaktTypography.topBarMonthFont)
-                        .tracking(-0.5)
-                        .foregroundStyle(theme.textPrimary.color.opacity(0.86))
+                        .font(.system(size: 20.5, weight: .bold).monospacedDigit())
+                        .tracking(-0.45)
+                        .foregroundStyle(theme.textPrimary.color)
                         .lineLimit(1)
                 }
 
                 if state.preferences.showWeekNumbers {
                     Text("Week \(weekNumber)")
-                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                        .font(.system(size: 11.5, weight: .regular).monospacedDigit())
                         .foregroundStyle(theme.textMuted.color)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(theme.bgElevated.color.opacity(0.75))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .strokeBorder(
-                                    theme.borderSubtle.color.opacity(0.55),
-                                    lineWidth: TaktMetrics.hairlineWidth(scale: displayScale)
-                                )
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                         .lineLimit(1)
                         .help(weekTooltip)
                 }
@@ -289,18 +303,31 @@ public struct TaktTopBarView: View {
                 }
             }
         } label: {
-            HStack(spacing: 5) {
-                Text(state.viewMode.dropdownTitle)
+            let labelText: String = {
+                if case let .customDays(count) = state.viewMode {
+                    return "\(min(max(count, 2), 31)) days"
+                }
+                return state.viewMode.dropdownTitle
+            }()
+            HStack(spacing: 6) {
+                Text(labelText)
                     .font(TaktTypography.topBarControlFont.monospacedDigit())
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(theme.textMuted.color)
+                    .font(.system(size: 9.5, weight: .regular))
+                    .foregroundStyle(theme.textSecondary.color)
             }
             .padding(.horizontal, 10)
             .frame(height: TaktMetrics.controlHeight)
-            .background(theme.bgElevated.color)
+            .background(theme.isDark ? theme.bgElevated.color : theme.bgCanvas.color)
+            .overlay(
+                RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous)
+                    .strokeBorder(
+                        theme.borderStrong.color.opacity(theme.isDark ? 0.55 : 0.85),
+                        lineWidth: 0.75
+                    )
+            )
             .clipShape(RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous))
         }
         .menuStyle(.borderlessButton)
@@ -399,9 +426,9 @@ private struct TopBarIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: symbolSize, weight: .medium))
-                .foregroundStyle(isActive ? theme.textPrimary.color : theme.textSecondary.color)
-                .frame(width: 28, height: 28)
+                .font(.system(size: symbolSize, weight: .light))
+                .foregroundStyle(isActive ? theme.textPrimary.color : theme.textSecondary.color.opacity(0.85))
+                .frame(width: 26, height: 26)
                 .background(backgroundColor)
                 .clipShape(RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous))
         }
@@ -447,13 +474,85 @@ private struct TopBarTextButton: View {
                 .foregroundStyle(theme.textPrimary.color)
                 .padding(.horizontal, 11)
                 .frame(height: TaktMetrics.controlHeight)
-                .background(isHovered ? theme.bgSegmentActive.color : theme.bgElevated.color)
+                .background(
+                    isHovered
+                        ? theme.bgHover.color
+                        : (theme.isDark ? theme.bgElevated.color : theme.bgCanvas.color)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous)
+                        .strokeBorder(
+                            theme.borderStrong.color.opacity(theme.isDark ? 0.55 : 0.85),
+                            lineWidth: 0.75
+                        )
+                )
                 .clipShape(RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous))
         }
         .buttonStyle(TopBarPressScaleStyle(reduceMotion: reduceMotion))
         .help(helpText)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
         .onHover { isHovered = $0 }
+    }
+}
+
+private struct TopBarAvatarButton: View {
+    @Environment(\.taktTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let url: URL?
+    let displayName: String
+    let helpText: String
+    let action: () -> Void
+    @State private var isHovered = false
+
+    private var initial: String {
+        let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.first.map { String($0).uppercased() } ?? "S"
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if let url {
+                    AsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image
+                                .resizable()
+                                .scaledToFill()
+                        default:
+                            fallbackAvatar
+                        }
+                    }
+                } else {
+                    fallbackAvatar
+                }
+            }
+            .frame(width: 24, height: 24)
+            .clipShape(Circle())
+            .overlay(
+                Circle()
+                    .strokeBorder(
+                        isHovered ? theme.borderStrong.color : theme.borderSubtle.color.opacity(0.6),
+                        lineWidth: isHovered ? 1.5 : 0.5
+                    )
+            )
+            .padding(2)
+        }
+        .buttonStyle(TopBarPressScaleStyle(reduceMotion: reduceMotion))
+        .help(helpText)
+        .accessibilityLabel("Open Settings")
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
+        .onHover { isHovered = $0 }
+    }
+
+    private var fallbackAvatar: some View {
+        ZStack {
+            Circle()
+                .fill(theme.accent.withOpacity(0.18).color)
+            Text(initial)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(theme.accent.color)
+        }
     }
 }
 

@@ -1799,13 +1799,8 @@ final class TaktAppController: CalendarUIActionDelegate {
     func openSettings(tab: SettingsTab) {
         guard !isTerminating else { return }
         state.activeSettingsTab = tab
-        NSApp?.setActivationPolicy(.regular)
-        NSApp?.activate(ignoringOtherApps: true)
-        if let openSettingsHandler {
-            openSettingsHandler()
-        } else {
-            NSApp?.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-        }
+        state.isSettingsModalVisible = true
+        openMainWindow()
     }
 
     func quitApp() {

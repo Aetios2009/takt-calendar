@@ -179,31 +179,50 @@ public enum TaktGridLayoutEngine {
         result.reserveCapacity(slices.count)
 
         let effectiveStaggerMinutes = effectiveMinimumStaggerMinutes(forHourHeight: hourHeight)
+        let nestedIndent = max(7, min(14, (usableWidth * 0.055).rounded()))
+
+        struct PlacedRecord {
+            let slice: TimedSlice
+            let colIndex: Int
+            let totalColumns: Int
+            let zIndex: Int
+            let depth: Int // 0 = base/column, 1 = nested stacked card, 2 = right floating overlay
+            let isStaggeredOverlay: Bool
+            let x: CGFloat
+            let width: CGFloat
+            let y: CGFloat
+            let height: CGFloat
+        }
 
         for cluster in clusters {
+            if cluster.count == 1 {
+                let only = cluster[0]
+                let y = (CGFloat(only.startMinute) / 60.0) * hourHeight
+                let h = visualHeightFor(only)
+                result.append(
+                    TaktPlacedTimedEvent(
+                        event: only.event,
+                        dayIndex: dayIndex,
+                        startMinute: only.startMinute,
+                        endMinute: only.endMinute,
+                        columnIndex: 0,
+                        totalColumns: 1,
+                        zIndex: 0,
+                        isStaggeredOverlay: false,
+                        frame: CGRect(x: baseOriginX, y: y, width: max(4, usableWidth), height: h)
+                    )
+                )
+                continue
+            }
+
             if cluster.count == 2 && (cluster[1].startMinute - cluster[0].startMinute) >= effectiveStaggerMinutes {
-                // Hybrid Notion stagger for 2 overlapping events with sufficient vertical clearance.
+                // Notion Calendar 2-event stagger: earlier spans full width, later indents ~5.5% left on top.
                 let earlier = cluster[0]
                 let later = cluster[1]
 
                 let fullWidth = max(4, usableWidth)
                 let earlierY = (CGFloat(earlier.startMinute) / 60.0) * hourHeight
-                let earlierFrame = CGRect(
-                    x: baseOriginX,
-                    y: earlierY,
-                    width: fullWidth,
-                    height: visualHeightFor(earlier)
-                )
-
-                let indent = (usableWidth * TaktMetrics.eventOverlapIndentFraction).rounded()
                 let laterY = (CGFloat(later.startMinute) / 60.0) * hourHeight
-                let laterFrame = CGRect(
-                    x: baseOriginX + indent,
-                    y: laterY,
-                    width: max(12, fullWidth - indent),
-                    height: visualHeightFor(later)
-                )
-
                 result.append(
                     TaktPlacedTimedEvent(
                         event: earlier.event,
@@ -214,7 +233,7 @@ public enum TaktGridLayoutEngine {
                         totalColumns: 2,
                         zIndex: 0,
                         isStaggeredOverlay: false,
-                        frame: earlierFrame
+                        frame: CGRect(x: baseOriginX, y: earlierY, width: fullWidth, height: visualHeightFor(earlier))
                     )
                 )
                 result.append(
@@ -227,77 +246,254 @@ public enum TaktGridLayoutEngine {
                         totalColumns: 2,
                         zIndex: 1,
                         isStaggeredOverlay: true,
-                        frame: laterFrame
+                        frame: CGRect(
+                            x: baseOriginX + nestedIndent,
+                            y: laterY,
+                            width: max(12, fullWidth - nestedIndent),
+                            height: visualHeightFor(later)
+                        )
                     )
                 )
-            } else {
-                // Single event, close 2-event start (< minimumStaggerMinutes -> 50/50), or 3+ concurrent cluster.
-                var columnEnds: [Int] = []
-                var assignedColumns: [Int] = []
-                var slicesByColumn: [[TimedSlice]] = []
-                assignedColumns.reserveCapacity(cluster.count)
+                continue
+            }
 
-                for slice in cluster {
-                    var chosenColumn: Int?
-                    for col in 0..<columnEnds.count where columnEnds[col] <= slice.startMinute {
-                        chosenColumn = col
-                        columnEnds[col] = slice.collisionEndMinute
-                        slicesByColumn[col].append(slice)
-                        break
-                    }
-                    let resolvedColumn: Int
-                    if let existingColumn = chosenColumn {
-                        resolvedColumn = existingColumn
-                    } else {
-                        resolvedColumn = columnEnds.count
-                        columnEnds.append(slice.collisionEndMinute)
-                        slicesByColumn.append([slice])
-                    }
-                    assignedColumns.append(resolvedColumn)
-                }
+            // Detect whether this cluster has a long background "anchor" event (Notion Calendar pattern):
+            // e.g. Mon 14 `Excused (8:00–5:15)` hosting `Pause`, `Change: Deutsch`, `Informatik`, `AP Calc`, etc.,
+            // OR Wed 16 `Sport (12:15–3:30)` hosting `Change: Mathematik` & `Break`,
+            // OR Fri 18 `Change: Weihnacht (8:00–11:30)` hosting `Cancelled: Deutsch`.
+            let anchor = cluster[0]
+            let anchorChildren = cluster.dropFirst().filter {
+                ($0.startMinute - anchor.startMinute) >= effectiveStaggerMinutes
+                    && $0.startMinute < anchor.collisionEndMinute
+            }
+            let hasLongAnchor = !anchorChildren.isEmpty
+                && (anchor.collisionEndMinute - anchor.startMinute) >= 90
 
-                let totalColumns = max(1, columnEnds.count)
-                let colWidth = usableWidth / CGFloat(totalColumns)
+            if hasLongAnchor {
+                var records: [PlacedRecord] = []
+                records.reserveCapacity(cluster.count)
 
-                for (idx, slice) in cluster.enumerated() {
-                    let colIndex = assignedColumns[idx]
-                    // Rightward column-span expansion (`swift-agenda-grid-kit` pattern):
-                    // widen into contiguous free columns to the right while guaranteeing zero overlap.
-                    var colSpan = 1
-                    while colIndex + colSpan < totalColumns {
-                        let nextCol = colIndex + colSpan
-                        let collides = slicesByColumn[nextCol].contains { other in
-                            slice.startMinute < other.collisionEndMinute
-                                && other.startMinute < slice.collisionEndMinute
-                        }
-                        if collides { break }
-                        colSpan += 1
-                    }
-                    if colSpan > 1 {
-                        for targetCol in (colIndex + 1)..<(colIndex + colSpan) {
-                            slicesByColumn[targetCol].append(slice)
-                        }
-                    }
+                // Separate top-level concurrent events that start alongside the anchor (`delta < stagger`)
+                let topConcurrent = cluster.filter { ($0.startMinute - anchor.startMinute) < effectiveStaggerMinutes }
+                let topCols = max(1, topConcurrent.count)
+                let topSlotWidth = usableWidth / CGFloat(topCols)
 
-                    let x = baseOriginX + CGFloat(colIndex) * colWidth + (totalColumns > 1 ? innerGutter / 2 : 0)
-                    let width = max(4, totalColumns > 1 ? CGFloat(colSpan) * colWidth - innerGutter : colWidth)
+                for (colIdx, slice) in topConcurrent.enumerated() {
                     let y = (CGFloat(slice.startMinute) / 60.0) * hourHeight
-                    let height = visualHeightFor(slice)
-
-                    result.append(
-                        TaktPlacedTimedEvent(
-                            event: slice.event,
-                            dayIndex: dayIndex,
-                            startMinute: slice.startMinute,
-                            endMinute: slice.endMinute,
-                            columnIndex: colIndex,
-                            totalColumns: totalColumns,
-                            zIndex: colIndex,
-                            isStaggeredOverlay: false,
-                            frame: CGRect(x: x, y: y, width: width, height: height)
+                    let h = visualHeightFor(slice)
+                    let x: CGFloat
+                    let width: CGFloat
+                    if colIdx == 0 {
+                        x = baseOriginX
+                        if topCols == 1 {
+                            width = max(4, usableWidth)
+                        } else if topCols == 2 {
+                            // Anchor behind a single concurrent peer peeks wider beneath it (~70% width).
+                            width = max(12, (usableWidth * 0.72).rounded())
+                        } else {
+                            width = max(12, (usableWidth * 0.68).rounded())
+                        }
+                    } else {
+                        let rawX = baseOriginX + CGFloat(colIdx) * topSlotWidth
+                        x = rawX
+                        let baseW = colIdx == topCols - 1
+                            ? max(12, baseOriginX + usableWidth - rawX)
+                            : max(12, min(baseOriginX + usableWidth - rawX, topSlotWidth * 1.18))
+                        width = baseW
+                    }
+                    records.append(
+                        PlacedRecord(
+                            slice: slice,
+                            colIndex: colIdx,
+                            totalColumns: topCols,
+                            zIndex: colIdx,
+                            depth: 0,
+                            isStaggeredOverlay: colIdx > 0,
+                            x: x,
+                            width: width,
+                            y: y,
+                            height: h
                         )
                     )
                 }
+
+                // Place every subsequent event (`delta >= stagger` from anchor) using Notion's nested-stacking rule:
+                // - If it only overlaps `depth == 0` (the anchor), or `depth == 1` is free at its start:
+                //   indent ~5.5% from left edge and span cleanly to `usableWidth` (`z = 1`).
+                // - If `depth == 1` is already occupied by an earlier nested event at its start:
+                //   float cleanly on the right third (`66.7% .. 100%`) at `z = 2` so both stay legible!
+                let remaining = cluster.filter { ($0.startMinute - anchor.startMinute) >= effectiveStaggerMinutes }
+                for slice in remaining {
+                    let overlapping = records.filter { rec in
+                        rec.slice.startMinute < slice.collisionEndMinute
+                            && slice.startMinute < rec.slice.collisionEndMinute
+                    }
+                    let overlapsDepth1 = overlapping.contains { $0.depth == 1 }
+                    let overlapsAnchorOnly = !overlapping.isEmpty && overlapping.allSatisfy { $0.depth == 0 && $0.colIndex == 0 }
+                    let y = (CGFloat(slice.startMinute) / 60.0) * hourHeight
+                    let h = visualHeightFor(slice)
+
+                    if overlapsDepth1 {
+                        // Right-side floating overlay (e.g. `Final Exam` 2:45–4:45 over `Informatik` & `AP Calculus`).
+                        let floatX = baseOriginX + (usableWidth * 0.667).rounded()
+                        let floatW = max(16, baseOriginX + usableWidth - floatX)
+                        let maxZ = overlapping.map(\.zIndex).max() ?? 1
+                        records.append(
+                            PlacedRecord(
+                                slice: slice,
+                                colIndex: 2,
+                                totalColumns: 3,
+                                zIndex: maxZ + 1,
+                                depth: 2,
+                                isStaggeredOverlay: true,
+                                x: floatX,
+                                width: floatW,
+                                y: y,
+                                height: h
+                            )
+                        )
+                    } else if overlapsAnchorOnly || overlapping.allSatisfy({ $0.depth != 1 }) {
+                        // Check if a concurrent peer from `topConcurrent` (col > 0) overlaps this slice.
+                        let overlappingRightPeer = overlapping.first { $0.depth == 0 && $0.colIndex > 0 }
+                        if let peer = overlappingRightPeer,
+                           (slice.startMinute - peer.slice.startMinute) < effectiveStaggerMinutes {
+                            let peerW = max(12, peer.x - baseOriginX - innerGutter)
+                            records.append(
+                                PlacedRecord(
+                                    slice: slice,
+                                    colIndex: 0,
+                                    totalColumns: 2,
+                                    zIndex: 1,
+                                    depth: 1,
+                                    isStaggeredOverlay: true,
+                                    x: baseOriginX + nestedIndent,
+                                    width: max(12, peerW - nestedIndent),
+                                    y: y,
+                                    height: h
+                                )
+                            )
+                        } else {
+                            // Standard Notion nested child: crisp 5.5% left indent, full width to right edge!
+                            records.append(
+                                PlacedRecord(
+                                    slice: slice,
+                                    colIndex: 1,
+                                    totalColumns: 2,
+                                    zIndex: 1,
+                                    depth: 1,
+                                    isStaggeredOverlay: true,
+                                    x: baseOriginX + nestedIndent,
+                                    width: max(12, usableWidth - nestedIndent),
+                                    y: y,
+                                    height: h
+                                )
+                            )
+                        }
+                    }
+                }
+
+                for rec in records {
+                    result.append(
+                        TaktPlacedTimedEvent(
+                            event: rec.slice.event,
+                            dayIndex: dayIndex,
+                            startMinute: rec.slice.startMinute,
+                            endMinute: rec.slice.endMinute,
+                            columnIndex: rec.colIndex,
+                            totalColumns: rec.totalColumns,
+                            zIndex: rec.zIndex,
+                            isStaggeredOverlay: rec.isStaggeredOverlay,
+                            frame: CGRect(x: rec.x, y: rec.y, width: rec.width, height: rec.height)
+                        )
+                    )
+                }
+                continue
+            }
+
+            // General concurrent cluster (e.g., 2 simultaneous starts, Wed `Chamber|Chess|Mittag`,
+            // Tue `U.S. History|vs. Summit|Geschichte`, Fri `Debate|Mittag|Join|Jazz|Drafts Tylar`):
+            // Greedy interval coloring with Notion-style cascading overhang width & cutout borders.
+            var columnEnds: [Int] = []
+            var assignedColumns: [Int] = []
+            var slicesByColumn: [[TimedSlice]] = []
+            assignedColumns.reserveCapacity(cluster.count)
+
+            for slice in cluster {
+                var chosenColumn: Int?
+                for col in 0..<columnEnds.count where columnEnds[col] <= slice.startMinute {
+                    chosenColumn = col
+                    columnEnds[col] = slice.collisionEndMinute
+                    slicesByColumn[col].append(slice)
+                    break
+                }
+                let resolvedColumn: Int
+                if let existingColumn = chosenColumn {
+                    resolvedColumn = existingColumn
+                } else {
+                    resolvedColumn = columnEnds.count
+                    columnEnds.append(slice.collisionEndMinute)
+                    slicesByColumn.append([slice])
+                }
+                assignedColumns.append(resolvedColumn)
+            }
+
+            let totalColumns = max(1, columnEnds.count)
+            let colWidth = usableWidth / CGFloat(totalColumns)
+
+            for (idx, slice) in cluster.enumerated() {
+                let colIndex = assignedColumns[idx]
+                var colSpan = 1
+                while colIndex + colSpan < totalColumns {
+                    let nextCol = colIndex + colSpan
+                    let collides = slicesByColumn[nextCol].contains { other in
+                        slice.startMinute < other.collisionEndMinute
+                            && other.startMinute < slice.collisionEndMinute
+                    }
+                    if collides { break }
+                    colSpan += 1
+                }
+                if colSpan > 1 {
+                    for targetCol in (colIndex + 1)..<(colIndex + colSpan) {
+                        slicesByColumn[targetCol].append(slice)
+                    }
+                }
+
+                let x = baseOriginX + CGFloat(colIndex) * colWidth
+                let maxRemainingWidth = max(4, baseOriginX + usableWidth - x)
+                let baseSlotSpanWidth = CGFloat(colSpan) * colWidth
+                let isLastCol = (colIndex + colSpan) >= totalColumns
+                let adjustedX: CGFloat
+                let width: CGFloat
+                if totalColumns >= 3 && !isLastCol {
+                    // Cascading overhang: widen card slightly underneath its right neighbor so titles remain readable!
+                    adjustedX = x
+                    let overhang = totalColumns >= 4 ? colWidth * 0.45 : colWidth * 0.20
+                    width = max(4, min(maxRemainingWidth, baseSlotSpanWidth + overhang))
+                } else if totalColumns > 1 {
+                    let leadGap = colIndex > 0 ? innerGutter / 2 : 0
+                    let trailGap = isLastCol ? 0 : innerGutter / 2
+                    adjustedX = x + leadGap
+                    width = max(4, min(baseOriginX + usableWidth - adjustedX, baseSlotSpanWidth - leadGap - trailGap))
+                } else {
+                    adjustedX = x
+                    width = max(4, maxRemainingWidth)
+                }
+                let y = (CGFloat(slice.startMinute) / 60.0) * hourHeight
+                let height = visualHeightFor(slice)
+
+                result.append(
+                    TaktPlacedTimedEvent(
+                        event: slice.event,
+                        dayIndex: dayIndex,
+                        startMinute: slice.startMinute,
+                        endMinute: slice.endMinute,
+                        columnIndex: colIndex,
+                        totalColumns: totalColumns,
+                        zIndex: colIndex,
+                        isStaggeredOverlay: colIndex > 0,
+                        frame: CGRect(x: adjustedX, y: y, width: width, height: height)
+                    )
+                )
             }
         }
 
@@ -353,6 +549,7 @@ public enum TaktGridLayoutEngine {
             let lhsSpan = lhs.endDay - lhs.startDay
             let rhsSpan = rhs.endDay - rhs.startDay
             if lhsSpan != rhsSpan { return lhsSpan > rhsSpan }
+            if lhs.event.title != rhs.event.title { return lhs.event.title < rhs.event.title }
             return lhs.event.id < rhs.event.id
         }
 

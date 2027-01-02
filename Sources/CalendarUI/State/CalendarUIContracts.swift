@@ -337,9 +337,9 @@ public enum GridLineContrast: String, CaseIterable, Identifiable, Codable, Senda
 
     public func hourLineOpacity(isDark: Bool) -> Double {
         switch self {
-        case .whisper: return isDark ? 0.035 : 0.16
-        case .subtle: return isDark ? 0.06 : 0.30
-        case .standard: return isDark ? 0.11 : 0.48
+        case .whisper: return isDark ? 0.035 : 0.45
+        case .subtle: return isDark ? 0.06 : 0.90
+        case .standard: return isDark ? 0.11 : 1.0
         }
     }
 }
@@ -389,6 +389,8 @@ public struct TaktPreferences: Codable, Sendable, Equatable {
     public var weatherLatitude: Double
     public var weatherLongitude: Double
     public var weatherUseCelsius: Bool
+    /// Optional secondary timezone identifier displayed in a left rail beside the primary gutter.
+    public var secondaryTimeZoneID: String?
 
     public init(
         themePreset: ThemePreset = .taktDark,
@@ -403,7 +405,7 @@ public struct TaktPreferences: Codable, Sendable, Equatable {
         hourHeightScale: CGFloat = 1.0,
         showDeclinedEvents: Bool = true,
         showWeekNumbers: Bool = true,
-        showWeekendShading: Bool = true,
+        showWeekendShading: Bool = false,
         gridLineContrast: GridLineContrast = .subtle,
         eventRightGutterFraction: CGFloat = 0.06,
         sidebarWidth: CGFloat = 220,
@@ -422,7 +424,8 @@ public struct TaktPreferences: Codable, Sendable, Equatable {
         weatherCityName: String = "San Francisco",
         weatherLatitude: Double = 37.7749,
         weatherLongitude: Double = -122.4194,
-        weatherUseCelsius: Bool = false
+        weatherUseCelsius: Bool = false,
+        secondaryTimeZoneID: String? = nil
     ) {
         self.themePreset = themePreset
         self.matchSystemAppearance = matchSystemAppearance
@@ -456,6 +459,7 @@ public struct TaktPreferences: Codable, Sendable, Equatable {
         self.weatherLatitude = weatherLatitude.isFinite ? weatherLatitude : 37.7749
         self.weatherLongitude = weatherLongitude.isFinite ? weatherLongitude : -122.4194
         self.weatherUseCelsius = weatherUseCelsius
+        self.secondaryTimeZoneID = secondaryTimeZoneID
     }
 
     public static let `default` = TaktPreferences()
@@ -502,7 +506,7 @@ public struct TaktPreferences: Codable, Sendable, Equatable {
         hourHeightScale = Self.clampedHourHeightScale(decodedScale)
         showDeclinedEvents = try container.decode(Bool.self, forKey: .showDeclinedEvents)
         showWeekNumbers = try container.decodeIfPresent(Bool.self, forKey: .showWeekNumbers) ?? true
-        showWeekendShading = try container.decodeIfPresent(Bool.self, forKey: .showWeekendShading) ?? true
+        showWeekendShading = try container.decodeIfPresent(Bool.self, forKey: .showWeekendShading) ?? false
         gridLineContrast = try container.decodeIfPresent(GridLineContrast.self, forKey: .gridLineContrast) ?? .subtle
         let decodedGutter = try container.decodeIfPresent(CGFloat.self, forKey: .eventRightGutterFraction) ?? 0.06
         eventRightGutterFraction = Self.clampedRightGutterFraction(decodedGutter)
@@ -527,6 +531,7 @@ public struct TaktPreferences: Codable, Sendable, Equatable {
         weatherLatitude = lat.isFinite ? lat : 37.7749
         weatherLongitude = lon.isFinite ? lon : -122.4194
         weatherUseCelsius = try container.decodeIfPresent(Bool.self, forKey: .weatherUseCelsius) ?? false
+        secondaryTimeZoneID = try container.decodeIfPresent(String.self, forKey: .secondaryTimeZoneID)
     }
 
     /// Computes the initial grid scroll hour (`now - 2h`, clamped to `07:00...15:00`).
@@ -807,6 +812,7 @@ public final class CalendarAppState {
     public var syncStatus: CalendarSyncStatus
 
     public var activeSettingsTab: SettingsTab
+    public var isSettingsModalVisible: Bool
     public var systemColorSchemeIsDark: Bool
     public var activeDraft: EventDraft?
     private var preIsolationVisibleCalendarIDs: Set<UUID>?
@@ -833,6 +839,7 @@ public final class CalendarAppState {
         accountSyncSummaries: [UUID: AccountSyncSummary] = [:],
         syncStatus: CalendarSyncStatus = .idle,
         activeSettingsTab: SettingsTab = .general,
+        isSettingsModalVisible: Bool = false,
         systemColorSchemeIsDark: Bool = true,
         activeDraft: EventDraft? = nil
     ) {
@@ -862,6 +869,7 @@ public final class CalendarAppState {
         self.accountSyncSummaries = accountSyncSummaries
         self.syncStatus = syncStatus
         self.activeSettingsTab = activeSettingsTab
+        self.isSettingsModalVisible = isSettingsModalVisible
         self.systemColorSchemeIsDark = systemColorSchemeIsDark
         self.activeDraft = activeDraft
     }

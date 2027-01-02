@@ -9,6 +9,7 @@ public struct TaktMainShellView<Canvas: View>: View {
     private let actionDelegate: any CalendarUIActionDelegate
     private let onRequestFocusGrid: (() -> Void)?
     private let centerCanvas: () -> Canvas
+    private let settingsModalContent: (() -> AnyView)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
@@ -37,11 +38,13 @@ public struct TaktMainShellView<Canvas: View>: View {
         state: CalendarAppState,
         actionDelegate: any CalendarUIActionDelegate,
         onRequestFocusGrid: (() -> Void)? = nil,
+        settingsModalContent: (() -> AnyView)? = nil,
         @ViewBuilder centerCanvas: @escaping () -> Canvas
     ) {
         self.state = state
         self.actionDelegate = actionDelegate
         self.onRequestFocusGrid = onRequestFocusGrid
+        self.settingsModalContent = settingsModalContent
         self.centerCanvas = centerCanvas
     }
 
@@ -75,6 +78,12 @@ public struct TaktMainShellView<Canvas: View>: View {
                 )
                 .transition(modalTransition)
             }
+
+            if state.isSettingsModalVisible {
+                settingsModalOverlay
+                    .transition(modalTransition)
+                    .zIndex(50)
+            }
         }
         .frame(minWidth: TaktMetrics.mainMinWidth, minHeight: TaktMetrics.mainMinHeight)
         .background(theme.bgCanvas.color)
@@ -88,6 +97,7 @@ public struct TaktMainShellView<Canvas: View>: View {
         .animation(paneAnimation, value: state.isInspectorVisible)
         .animation(popoverAnimation, value: state.editorPresentation)
         .animation(popoverAnimation, value: isCommandMenuVisible)
+        .animation(popoverAnimation, value: state.isSettingsModalVisible)
         .animation(popoverAnimation, value: isShortcutsHelpVisible)
         .ignoresSafeArea(.container, edges: .top)
         .background(TaktWindowChromeConfigurator(theme: theme))
@@ -272,6 +282,46 @@ public struct TaktMainShellView<Canvas: View>: View {
                 .frame(maxHeight: .infinity)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             }
+        }
+    }
+
+    private var settingsModalOverlay: some View {
+        ZStack {
+            Color.black.opacity(theme.isDark ? 0.45 : 0.16)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    state.isSettingsModalVisible = false
+                }
+
+            Group {
+                if let settingsModalContent {
+                    settingsModalContent()
+                } else {
+                    TaktSettingsView(
+                        state: state,
+                        actionDelegate: actionDelegate,
+                        isEmbeddedModal: true,
+                        onDismiss: {
+                            state.isSettingsModalVisible = false
+                        }
+                    )
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(
+                        theme.borderSubtle.color.opacity(theme.isDark ? 0.9 : 1.0),
+                        lineWidth: 1
+                    )
+            )
+            .shadow(
+                color: Color.black.opacity(theme.isDark ? 0.50 : 0.14),
+                radius: 28,
+                x: 0,
+                y: 12
+            )
+            .padding(24)
         }
     }
 
@@ -659,6 +709,18 @@ public struct TaktMainShellView<Canvas: View>: View {
         let isTextFocused = TaktKeyboardMonitorView.Coordinator.isFirstResponderTextInput(in: NSApp?.keyWindow)
         let lower = keyEvent.key.lowercased()
 
+        if state.isSettingsModalVisible {
+            if lower == "escape" || keyEvent.keyCode == 53 {
+                state.isSettingsModalVisible = false
+                return true
+            }
+            if keyEvent.command && lower == "," {
+                state.isSettingsModalVisible = false
+                return true
+            }
+            return false
+        }
+
         if isShortcutsHelpVisible || isCommandMenuVisible {
             lastEKeyTimestamp = nil
             guard let action = TaktKeyboardRouter.resolve(
@@ -849,6 +911,10 @@ public struct TaktMainShellView<Canvas: View>: View {
         case .openSettings:
             actionDelegate.openSettings(tab: state.activeSettingsTab)
         case .escape:
+            if state.isSettingsModalVisible {
+                state.isSettingsModalVisible = false
+                return true
+            }
             if isShortcutsHelpVisible {
                 isShortcutsHelpVisible = false
                 return true

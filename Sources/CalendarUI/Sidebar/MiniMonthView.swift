@@ -312,17 +312,19 @@ public struct MiniMonthView: View {
             .onHover { isHeaderHovered = $0 }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isViewingCurrentMonth)
 
-            // Weekday strip (20 pt)
+            // Weekday strip (20 pt) — calm two-letter abbreviations matching Notion Calendar
             HStack(spacing: 0) {
                 if showWeekNumbers {
                     Color.clear
                         .frame(width: weekNumberColumnWidth, height: 20)
                 }
-                ForEach(Array(MiniMonthGridBuilder.weekdaySymbols(weekStartsOn: weekStartsOn).enumerated()), id: \.offset) { _, symbol in
+                let twoLetterSymbols = weekStartsOn == .monday
+                    ? ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+                    : ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
+                ForEach(Array(twoLetterSymbols.enumerated()), id: \.offset) { _, symbol in
                     Text(symbol)
-                        .font(TaktTypography.sidebarWeekdayFont)
-                        .tracking(0.21)
-                        .foregroundStyle(theme.textMuted.color.opacity(0.75))
+                        .font(.system(size: 10, weight: .regular))
+                        .foregroundStyle(theme.textMuted.color.opacity(0.85))
                         .frame(maxWidth: .infinity)
                         .frame(height: 20)
                 }
@@ -501,8 +503,8 @@ private struct MiniMonthDayCell: View {
                 }
 
                 if day.isToday {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(theme.nowLine.color)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color(red: 220.0 / 255.0, green: 76.0 / 255.0, blue: 65.0 / 255.0))
                         .frame(width: 20, height: 20)
                 } else if showFocusRing {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)

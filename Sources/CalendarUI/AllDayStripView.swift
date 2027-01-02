@@ -56,6 +56,15 @@ public final class AllDayStripView: NSView {
             onExpandedChanged?(requiredHeight)
         }
     }
+    public var isCollapsed: Bool = false {
+        didSet {
+            guard oldValue != isCollapsed else { return }
+            recomputeHeightCache()
+            invalidateIntrinsicContentSize()
+            needsDisplay = true
+            onExpandedChanged?(requiredHeight)
+        }
+    }
     public var onExpandedChanged: ((CGFloat) -> Void)?
     var onScrollWheel: ((NSEvent) -> Bool)?
 
@@ -84,9 +93,9 @@ public final class AllDayStripView: NSView {
     public var onSelectEvent: ((TimeGridEvent) -> Void)?
     public var onSelectTaktEvent: ((TaktGridEventItem) -> Void)?
 
-    private let pillHeight: CGFloat = 18
-    private let rowHeight: CGFloat = 20
-    private let verticalPadding: CGFloat = 4
+    private let pillHeight: CGFloat = 19
+    private let rowHeight: CGFloat = 22
+    private let verticalPadding: CGFloat = 3
     private let maxVisibleRows = TaktMetrics.allDayMaxVisibleRows
 
     private var hoveredEventID: String?
@@ -185,6 +194,10 @@ public final class AllDayStripView: NSView {
         }
         let maxRow = (taktPlacedEvents.map(\.rowIndex).max() ?? 0) + 1
         cachedMaxRowCount = maxRow
+        if isCollapsed {
+            cachedRequiredHeight = 20
+            return
+        }
         let hasOverflow = maxRow > maxVisibleRows
         let visibleRowCount: Int
         if isExpanded && hasOverflow {
@@ -308,8 +321,9 @@ public final class AllDayStripView: NSView {
         let scale = rawScale.isFinite && rawScale > 0 ? rawScale : 2.0
         let px = TaktMetrics.hairlineWidth(scale: scale)
 
-        // Vertical day separators aligned with panned grid (softened to recede behind cards).
-        theme.borderGridVertical.nsColor.withAlphaComponent(theme.borderGridVertical.alpha * 0.40).setFill()
+        // Vertical day separators aligned with panned grid.
+        let vAlpha: CGFloat = theme.isDark ? theme.borderGridVertical.alpha * 0.45 : theme.borderGridVertical.alpha
+        theme.borderGridVertical.nsColor.withAlphaComponent(vAlpha).setFill()
         let firstVisibleRatio = Double((panOffsetX - 2) / colWidth)
         let lastVisibleRatio = Double((panOffsetX + bounds.width + 2) / colWidth)
         if firstVisibleRatio.isFinite, lastVisibleRatio.isFinite,
@@ -324,6 +338,20 @@ public final class AllDayStripView: NSView {
                     }
                 }
             }
+        }
+
+        if isCollapsed {
+            // Subtle collapsed summary label; clicking anywhere expands all-day rows again.
+            let count = taktPlacedEvents.count
+            let label = count == 1 ? "1 all-day event" : "\(count) all-day events"
+            (label as NSString).draw(
+                in: NSRect(x: 8, y: 3, width: max(0, bounds.width - 16), height: 14),
+                withAttributes: overflowAttrs
+            )
+            theme.borderSubtle.nsColor.setFill()
+            let bottomY = floor((bounds.height - px) * scale) / scale
+            NSRect(x: 0, y: bottomY, width: bounds.width, height: px).fill()
+            return
         }
 
         for item in taktPlacedEvents where isExpanded || item.rowIndex < maxVisibleRows {
@@ -369,14 +397,17 @@ public final class AllDayStripView: NSView {
             fillColor.withAlphaComponent(fillColor.alphaComponent * alpha).setFill()
             path.fill()
 
-            // Left 3 pt accent bar clipped to left corners (omitted when bar continues from off-screen left).
+            // Left 3 pt accent bar clipped to left corners (softened in light mode to match Notion Calendar).
             if !clipped.flatLeft {
                 NSGraphicsContext.saveGraphicsState()
                 path.addClip()
                 let accentBarToken = event.hasEventColorOverride
                     ? theme.eventCardTokens(forBaseColor: event.calendarColor).bar
                     : tokens.bar
-                accentBarToken.nsColor.withAlphaComponent(alpha).setFill()
+                let renderedBar = theme.isDark
+                    ? accentBarToken
+                    : accentBarToken.mixed(with: .white, amount: 0.42)
+                renderedBar.nsColor.withAlphaComponent(alpha).setFill()
                 NSRect(x: rect.minX, y: rect.minY, width: TaktMetrics.eventAccentBarWidth, height: rect.height).fill()
                 NSGraphicsContext.restoreGraphicsState()
             }
@@ -486,6 +517,10 @@ public final class AllDayStripView: NSView {
     }
 
     public override func mouseDown(with event: NSEvent) {
+        if isCollapsed {
+            isCollapsed = false
+            return
+        }
         let point = convert(event.locationInWindow, from: nil)
         if let item = hitEvent(at: point) {
             onSelectTaktEvent?(item.event)

@@ -86,16 +86,17 @@ public struct TaktEventCardTokens: Sendable, Hashable {
             self.borderHover = baseAccent.withOpacity(0.28)
             self.textTitle = baseAccent.mixed(with: .white, amount: 0.82)
         } else {
-            self.fillDefault = baseAccent.withOpacity(0.16).composited(over: canvas)
-            self.fillHover = baseAccent.withOpacity(0.22).composited(over: canvas)
-            self.fillSelected = baseAccent.withOpacity(0.28).composited(over: canvas)
-            self.borderDefault = baseAccent.withOpacity(0.08)
-            self.borderHover = baseAccent.withOpacity(0.45)
-            self.textTitle = baseAccent.mixed(with: TaktColor(hex: "#111214", fallback: .black), amount: 0.72)
+            // Luminous pastel card fills + hue-matched titles matching Notion Calendar light aesthetic.
+            self.fillDefault = baseAccent.withOpacity(0.14).composited(over: canvas)
+            self.fillHover = baseAccent.withOpacity(0.20).composited(over: canvas)
+            self.fillSelected = baseAccent.withOpacity(0.26).composited(over: canvas)
+            self.borderDefault = baseAccent.withOpacity(0.10)
+            self.borderHover = baseAccent.withOpacity(0.38)
+            self.textTitle = baseAccent.mixed(with: TaktColor(hex: "#262523", fallback: .black), amount: 0.34)
         }
 
         self.borderSelected = baseAccent
-        self.textMeta = textTitle.withOpacity(0.76)
+        self.textMeta = textTitle.withOpacity(theme.isDark ? 0.76 : 0.68)
         self.tentativeStripe = baseAccent.withOpacity(0.08)
         self.focusFill = baseAccent.withOpacity(0.10).composited(over: canvas)
         self.outOfOfficeFill = theme.bgElevated.withOpacity(0.65).composited(over: canvas)
@@ -278,30 +279,30 @@ public struct TaktTheme: Sendable, Hashable, Identifiable {
         preset: .taktLight,
         isDark: false,
         bgCanvas: TaktColor(hex: "#FFFFFF", fallback: .white),
-        bgSidebar: TaktColor(hex: "#F5F5F7", fallback: .white),
-        bgElevated: TaktColor(hex: "#EBEBED", fallback: .white),
+        bgSidebar: TaktColor(hex: "#F7F7F5", fallback: .white),
+        bgElevated: TaktColor(hex: "#F1F1EF", fallback: .white),
         bgSegmentActive: TaktColor(hex: "#FFFFFF", fallback: .white),
         bgHover: TaktColor(hex: "#0000000A", fallback: .clear),
-        bgOffHours: TaktColor(hex: "#00000006", fallback: .clear),
-        borderSubtle: TaktColor(hex: "#00000012", fallback: .clear),
-        borderStrong: TaktColor(hex: "#0000001F", fallback: .clear),
-        borderGridHour: TaktColor(hex: "#E5E7EB", fallback: .clear).withOpacity(0.72),
-        borderGridHalfHour: TaktColor(hex: "#F3F4F6", fallback: .clear).withOpacity(0.72),
-        borderGridVertical: TaktColor(hex: "#EAECEF", fallback: .clear),
-        textPrimary: TaktColor(hex: "#111214", fallback: .black),
-        textSecondary: TaktColor(hex: "#52525B", fallback: .black),
-        textMeta: TaktColor(hex: "#76767B", fallback: .black),
+        bgOffHours: TaktColor(hex: "#00000000", fallback: .clear),
+        borderSubtle: TaktColor(hex: "#EBEBEB", fallback: .clear),
+        borderStrong: TaktColor(hex: "#DFDFDD", fallback: .clear),
+        borderGridHour: TaktColor(hex: "#EDEDEB", fallback: .clear),
+        borderGridHalfHour: TaktColor(hex: "#F3F3F1", fallback: .clear),
+        borderGridVertical: TaktColor(hex: "#EDEDEB", fallback: .clear),
+        textPrimary: TaktColor(hex: "#32302D", fallback: .black),
+        textSecondary: TaktColor(hex: "#61605E", fallback: .black),
+        textMeta: TaktColor(hex: "#7D7C7A", fallback: .black),
         accent: TaktColor(hex: "#2383E2", fallback: .black),
-        todayPill: TaktColor(hex: "#1D1D1F", fallback: .black),
+        todayPill: TaktColor(hex: "#32302D", fallback: .black),
         todayText: TaktColor(hex: "#FFFFFF", fallback: .white),
         nowLine: TaktColor(hex: "#E5484D", fallback: .black),
         eventPalette: TaktEventPalette(
-            blue: TaktColor(hex: "#2B6CB0", fallback: .black),
-            purple: TaktColor(hex: "#6B46C1", fallback: .black),
-            green: TaktColor(hex: "#2F855A", fallback: .black),
-            amber: TaktColor(hex: "#C05621", fallback: .black),
-            red: TaktColor(hex: "#C53030", fallback: .black),
-            teal: TaktColor(hex: "#2C7A7B", fallback: .black)
+            blue: TaktColor(hex: "#5A92D6", fallback: .black),
+            purple: TaktColor(hex: "#9B7BD8", fallback: .black),
+            green: TaktColor(hex: "#45B562", fallback: .black),
+            amber: TaktColor(hex: "#DF8549", fallback: .black),
+            red: TaktColor(hex: "#D46A7E", fallback: .black),
+            teal: TaktColor(hex: "#4FA19E", fallback: .black)
         )
     )
 
