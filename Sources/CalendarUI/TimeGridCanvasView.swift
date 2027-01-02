@@ -896,7 +896,7 @@ public final class TimeGridCanvasView: NSView {
         for hour in 0..<drawHours {
             let y = floor(CGFloat(hour) * hourHeight * scale) / scale
             if y >= dirtyRect.minY - 2 && y <= dirtyRect.maxY + 2 {
-                theme.borderGridHour.nsColor.setFill()
+                theme.borderGridHour.withOpacity(0.65).nsColor.setFill()
                 NSRect(x: dirtyRect.minX, y: y, width: dirtyRect.width, height: px).fill()
             }
 
@@ -909,7 +909,7 @@ public final class TimeGridCanvasView: NSView {
         if !halfHourPath.isEmpty {
             halfHourPath.lineWidth = px
             halfHourPath.setLineDash([2, 3], count: 2, phase: max(0, dirtyRect.minX).truncatingRemainder(dividingBy: 5))
-            theme.borderGridHalfHour.nsColor.setStroke()
+            theme.borderGridHalfHour.withOpacity(0.40).nsColor.setStroke()
             halfHourPath.stroke()
         }
 
@@ -928,9 +928,11 @@ public final class TimeGridCanvasView: NSView {
             for placed in dayEvents {
                 let drawRect = placed.frame.offsetBy(dx: -panOffsetX, dy: 0)
                 guard drawRect.insetBy(dx: -6, dy: -6).intersects(dirtyRect) else { continue }
+                let airyRect = drawRect.insetBy(dx: 0.5, dy: 0.5)
+                guard airyRect.width > 2, airyRect.height > 2 else { continue }
                 drawEventCard(
                     placed: placed,
-                    rect: drawRect,
+                    rect: airyRect,
                     now: now,
                     px: px
                 )

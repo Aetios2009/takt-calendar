@@ -66,6 +66,9 @@ public enum TaktKeyAction: Equatable, Sendable {
     case openTimeZoneMenu
     case toggleSidebar
     case toggleInspector
+    case zoomIn
+    case zoomOut
+    case resetZoom
     case syncNow
     case openSettings
     case openCommandMenu
@@ -116,10 +119,19 @@ public enum TaktKeyboardRouter {
 
         // Command shortcuts
         if event.command && !event.control {
+            if !event.option {
+                switch lower {
+                case "=", "+": return .zoomIn
+                case "-" where !event.shift: return .zoomOut
+                default: break
+                }
+            }
             guard !event.isRepeat else { return nil }
             if !event.option && !event.shift {
                 switch lower {
                 case "k": return .openCommandMenu
+                case "f": return isTextInputFocused ? nil : .openCommandMenu
+                case "0": return .resetZoom
                 case "n": return .createEvent
                 case "\\": return .toggleSidebar
                 case "r": return .syncNow

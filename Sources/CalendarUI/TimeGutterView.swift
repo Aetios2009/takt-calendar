@@ -227,7 +227,8 @@ public final class TimeGutterView: NSView {
 
         let drawHours = min(totalHours, cachedHourTicks.count)
         if drawHours > 1 {
-            for hour in 1..<drawHours {
+            let labelStride = hourHeight < 30 ? 2 : 1
+            for hour in 1..<drawHours where hour % labelStride == 0 {
                 let entry = cachedHourTicks[hour]
                 let y = entry.elapsedHours * hourHeight - scrollOffsetY
                 guard y.isFinite else { continue }

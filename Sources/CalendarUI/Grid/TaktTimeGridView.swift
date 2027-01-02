@@ -90,8 +90,15 @@ public struct TaktTimeGridView: NSViewRepresentable {
 
         let callbacks = TimeGridCallbacks(
             onSelectTaktEvent: { item in
-                state.selectedOccurrenceID = item?.id
-                state.presentEvent(id: item?.masterEventID)
+                if let item {
+                    state.selectedOccurrenceID = item.id
+                    state.presentEvent(id: item.masterEventID)
+                } else {
+                    state.activeDraft = nil
+                    state.selectedOccurrenceID = nil
+                    state.selectedEventID = nil
+                    state.dismissEditor()
+                }
             },
             onCreateEvent: { startDate, endDate in
                 guard let targetCalID = state.preferredNewEventCalendar()?.id else {

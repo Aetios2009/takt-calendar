@@ -628,6 +628,10 @@ public final class TimeGridContainerView: NSView {
     ) {
         let filteredEvents = TaktGridLayoutEngine.filterEvents(events, showDeclinedEvents: preferences.showDeclinedEvents)
         let density = preferences.gridDensity
+        let rawHourHeight = density.hourHeight * preferences.hourHeightScale
+        let scaledHourHeight: CGFloat = rawHourHeight.isFinite
+            ? min(max(rawHourHeight, 22), 140)
+            : density.hourHeight
         let use24HourTime = preferences.timeFormat.uses24HourTime()
         currentLaunchAnchorHour = preferences.launchScrollAnchorHour()
 
@@ -637,7 +641,7 @@ public final class TimeGridContainerView: NSView {
             selectedDate: selectedDate,
             selectedEventID: selectedEventID,
             draftEvent: draftEvent,
-            hourHeight: density.hourHeight,
+            hourHeight: scaledHourHeight,
             primaryTimeZone: primaryTimeZone,
             secondaryTimeZone: secondaryTimeZone,
             workingHoursStart: preferences.workingHoursStart,
@@ -778,6 +782,10 @@ public final class TimeGridContainerView: NSView {
             }
         }
 
+        let previousHourHeight = canvasView.hourHeight
+        let previousScrollY = scrollView.contentView.bounds.origin.y
+        let viewportHeight = scrollView.contentSize.height
+
         canvasView.applyBatch(
             theme: theme,
             primaryTimeZone: primaryTimeZone,
@@ -807,6 +815,27 @@ public final class TimeGridContainerView: NSView {
         let requiredGutter = gutterView.requiredWidth
         if gutterWidthConstraint?.constant != requiredGutter {
             gutterWidthConstraint?.constant = requiredGutter
+        }
+
+        if didPerformInitialScroll,
+           previousHourHeight.isFinite,
+           previousHourHeight > 0,
+           hourHeight.isFinite,
+           hourHeight > 0,
+           abs(previousHourHeight - hourHeight) > 0.01,
+           viewportHeight > 10 {
+            let contentWidth = scrollView.contentSize.width.isFinite ? max(1, scrollView.contentSize.width) : 1
+            let newContentHeight = canvasView.contentHeight
+            if newContentHeight.isFinite && newContentHeight > 0 {
+                canvasView.frame = NSRect(x: 0, y: 0, width: contentWidth, height: newContentHeight)
+                let anchorHour = (previousScrollY + viewportHeight * 0.5) / previousHourHeight
+                let targetCenterY = anchorHour * hourHeight
+                let maxScrollY = max(0, newContentHeight - viewportHeight)
+                let newScrollY = min(maxScrollY, max(0, targetCenterY - viewportHeight * 0.5))
+                scrollView.contentView.scroll(to: NSPoint(x: 0, y: newScrollY))
+                scrollView.reflectScrolledClipView(scrollView.contentView)
+                syncGutterScroll()
+            }
         }
 
         refreshCurrentTime()

@@ -148,6 +148,22 @@ public struct TaktMainShellView<Canvas: View>: View {
             initialQuery: commandMenuInitialQuery,
             hasSelectedEvent: state.selectedEventID != nil,
             selectedEventTitle: selectedEvent?.title,
+            occurrences: state.occurrences,
+            calendarColorProvider: { eventID in
+                if let event = state.occurrences.first(where: { $0.masterEvent.id == eventID })?.masterEvent {
+                    return state.color(for: event).color
+                }
+                if let calendar = state.calendar(forID: eventID) {
+                    return state.color(for: calendar).color
+                }
+                return theme.accent.color
+            },
+            onSelectOccurrence: { occ in
+                state.selectedDate = occ.occurrenceStart
+                state.recomputeVisibleDateRange()
+                state.selectedOccurrenceID = occ.id
+                state.presentEvent(id: occ.masterEvent.id)
+            },
             onDismiss: dismissCommandMenu,
             onJumpToToday: { state.jumpToToday() },
             onSelectView: { state.selectViewMode($0) },
@@ -162,6 +178,9 @@ public struct TaktMainShellView<Canvas: View>: View {
                     state.toggleInspector()
                 }
             },
+            onZoomIn: { state.zoomGrid(by: 1.15) },
+            onZoomOut: { state.zoomGrid(by: 1.0 / 1.15) },
+            onResetZoom: { state.resetGridZoom() },
             onSyncNow: { actionDelegate.syncAllNow() },
             onOpenSettings: { actionDelegate.openSettings(tab: state.activeSettingsTab) },
             onSetEventColor: { colorID in
@@ -485,6 +504,12 @@ public struct TaktMainShellView<Canvas: View>: View {
             withAnimation(paneAnimation) {
                 state.toggleInspector()
             }
+        case .zoomIn:
+            state.zoomGrid(by: 1.15)
+        case .zoomOut:
+            state.zoomGrid(by: 1.0 / 1.15)
+        case .resetZoom:
+            state.resetGridZoom()
         case .syncNow:
             actionDelegate.syncAllNow()
         case .openSettings:

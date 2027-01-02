@@ -26,23 +26,64 @@ struct TaktCommandMenuView: View {
         let id: String
         let group: String
         let title: String
+        let subtitle: String?
         let keywords: String
         let shortcut: String?
         let systemImage: String?
         let swatchColor: Color?
         let action: () -> Void
+
+        init(
+            id: String,
+            group: String,
+            title: String,
+            subtitle: String? = nil,
+            keywords: String,
+            shortcut: String?,
+            systemImage: String?,
+            swatchColor: Color?,
+            action: @escaping () -> Void
+        ) {
+            self.id = id
+            self.group = group
+            self.title = title
+            self.subtitle = subtitle
+            self.keywords = keywords
+            self.shortcut = shortcut
+            self.systemImage = systemImage
+            self.swatchColor = swatchColor
+            self.action = action
+        }
     }
+
+    private static let eventDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "E, MMM d"
+        return formatter
+    }()
+
+    private static let eventTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "h:mm a"
+        return formatter
+    }()
 
     let theme: TaktTheme
     let initialQuery: String
     let hasSelectedEvent: Bool
     let selectedEventTitle: String?
+    let occurrences: [EventOccurrence]
+    let calendarColorProvider: ((UUID) -> Color)?
+    let onSelectOccurrence: ((EventOccurrence) -> Void)?
     let onDismiss: () -> Void
     let onJumpToToday: () -> Void
     let onSelectView: (CalendarViewMode) -> Void
     let onCreateEvent: () -> Void
     let onToggleSidebar: () -> Void
     let onToggleInspector: () -> Void
+    let onZoomIn: () -> Void
+    let onZoomOut: () -> Void
+    let onResetZoom: () -> Void
     let onSyncNow: () -> Void
     let onOpenSettings: () -> Void
     let onSetEventColor: (String?) -> Void
@@ -56,12 +97,18 @@ struct TaktCommandMenuView: View {
         initialQuery: String = "",
         hasSelectedEvent: Bool,
         selectedEventTitle: String? = nil,
+        occurrences: [EventOccurrence] = [],
+        calendarColorProvider: ((UUID) -> Color)? = nil,
+        onSelectOccurrence: ((EventOccurrence) -> Void)? = nil,
         onDismiss: @escaping () -> Void,
         onJumpToToday: @escaping () -> Void,
         onSelectView: @escaping (CalendarViewMode) -> Void,
         onCreateEvent: @escaping () -> Void,
         onToggleSidebar: @escaping () -> Void,
         onToggleInspector: @escaping () -> Void,
+        onZoomIn: @escaping () -> Void = {},
+        onZoomOut: @escaping () -> Void = {},
+        onResetZoom: @escaping () -> Void = {},
         onSyncNow: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void,
         onSetEventColor: @escaping (String?) -> Void
@@ -70,12 +117,18 @@ struct TaktCommandMenuView: View {
         self.initialQuery = initialQuery
         self.hasSelectedEvent = hasSelectedEvent
         self.selectedEventTitle = selectedEventTitle
+        self.occurrences = occurrences
+        self.calendarColorProvider = calendarColorProvider
+        self.onSelectOccurrence = onSelectOccurrence
         self.onDismiss = onDismiss
         self.onJumpToToday = onJumpToToday
         self.onSelectView = onSelectView
         self.onCreateEvent = onCreateEvent
         self.onToggleSidebar = onToggleSidebar
         self.onToggleInspector = onToggleInspector
+        self.onZoomIn = onZoomIn
+        self.onZoomOut = onZoomOut
+        self.onResetZoom = onResetZoom
         self.onSyncNow = onSyncNow
         self.onOpenSettings = onOpenSettings
         self.onSetEventColor = onSetEventColor
@@ -165,6 +218,36 @@ struct TaktCommandMenuView: View {
                 action: onToggleInspector
             ),
             CommandItem(
+                id: "action-zoom-in",
+                group: "Actions",
+                title: "Zoom In",
+                keywords: "zoom in larger taller hour height grid",
+                shortcut: "⌘+",
+                systemImage: "plus.magnifyingglass",
+                swatchColor: nil,
+                action: onZoomIn
+            ),
+            CommandItem(
+                id: "action-zoom-out",
+                group: "Actions",
+                title: "Zoom Out",
+                keywords: "zoom out smaller shorter hour height grid",
+                shortcut: "⌘-",
+                systemImage: "minus.magnifyingglass",
+                swatchColor: nil,
+                action: onZoomOut
+            ),
+            CommandItem(
+                id: "action-zoom-reset",
+                group: "Actions",
+                title: "Reset Zoom",
+                keywords: "zoom reset default hour height grid 100%",
+                shortcut: "⌘0",
+                systemImage: "1.magnifyingglass",
+                swatchColor: nil,
+                action: onResetZoom
+            ),
+            CommandItem(
                 id: "action-sync",
                 group: "Actions",
                 title: "Sync Now",
@@ -220,14 +303,79 @@ struct TaktCommandMenuView: View {
         return items
     }
 
+    private func matchingEventItems(for trimmedLowerQuery: String) -> [CommandItem] {
+        guard !occurrences.isEmpty else { return [] }
+        let now = Date()
+        var bestByEventID: [UUID: EventOccurrence] = [:]
+        var matchOrder: [UUID] = []
+
+        for occ in occurrences {
+            let title = occ.masterEvent.title.lowercased()
+            let location = (occ.masterEvent.location ?? "").lowercased()
+            let notes = (occ.masterEvent.notes ?? "").lowercased()
+            guard title.contains(trimmedLowerQuery)
+                || location.contains(trimmedLowerQuery)
+                || notes.contains(trimmedLowerQuery) else {
+                continue
+            }
+
+            let eventID = occ.masterEvent.id
+            if let existing = bestByEventID[eventID] {
+                let existingIsUpcoming = existing.occurrenceStart >= now
+                let candidateIsUpcoming = occ.occurrenceStart >= now
+                if candidateIsUpcoming && (!existingIsUpcoming || occ.occurrenceStart < existing.occurrenceStart) {
+                    bestByEventID[eventID] = occ
+                }
+            } else {
+                bestByEventID[eventID] = occ
+                matchOrder.append(eventID)
+            }
+        }
+
+        let sorted = matchOrder
+            .compactMap { bestByEventID[$0] }
+            .sorted { lhs, rhs in
+                let lhsUpcoming = lhs.occurrenceStart >= now
+                let rhsUpcoming = rhs.occurrenceStart >= now
+                if lhsUpcoming != rhsUpcoming { return lhsUpcoming }
+                return lhs.occurrenceStart < rhs.occurrenceStart
+            }
+
+        return sorted.prefix(8).map { occ in
+            let datePart = Self.eventDateFormatter.string(from: occ.occurrenceStart)
+            let subtitle: String
+            if occ.masterEvent.isAllDay {
+                subtitle = "\(datePart) · All day"
+            } else {
+                let timePart = Self.eventTimeFormatter.string(from: occ.occurrenceStart)
+                subtitle = "\(datePart) · \(timePart)"
+            }
+            let eventTitle = occ.masterEvent.title.isEmpty ? "Untitled Event" : occ.masterEvent.title
+            let swatch = calendarColorProvider?(occ.masterEvent.id) ?? theme.accent.color
+            return CommandItem(
+                id: "event-\(occ.id)",
+                group: "Events",
+                title: eventTitle,
+                subtitle: subtitle,
+                keywords: "",
+                shortcut: nil,
+                systemImage: nil,
+                swatchColor: swatch,
+                action: { onSelectOccurrence?(occ) }
+            )
+        }
+    }
+
     private var filteredItems: [CommandItem] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !trimmed.isEmpty else { return allItems }
-        return allItems.filter { item in
+        let eventItems = matchingEventItems(for: trimmed)
+        let commandItems = allItems.filter { item in
             item.title.lowercased().contains(trimmed)
                 || item.group.lowercased().contains(trimmed)
                 || item.keywords.contains(trimmed)
         }
+        return eventItems + commandItems
     }
 
     private var groupedItems: [(group: String, items: [(index: Int, item: CommandItem)])] {
@@ -398,10 +546,19 @@ struct TaktCommandMenuView: View {
                     .frame(width: 16, height: 16)
             }
 
-            Text(item.title)
-                .font(.system(size: 13))
-                .foregroundStyle(theme.textPrimary.color)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.title)
+                    .font(.system(size: 13))
+                    .foregroundStyle(theme.textPrimary.color)
+                    .lineLimit(1)
+
+                if let subtitle = item.subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(theme.textMuted.color)
+                        .lineLimit(1)
+                }
+            }
 
             Spacer(minLength: 8)
 
@@ -416,7 +573,7 @@ struct TaktCommandMenuView: View {
             }
         }
         .padding(.horizontal, 10)
-        .frame(height: 32)
+        .frame(height: item.subtitle == nil ? 32 : 40)
         .background(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(isSelected ? theme.bgHover.color : Color.clear)

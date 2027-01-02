@@ -328,6 +328,7 @@ public struct TaktPreferences: Codable, Sendable, Equatable {
     public var defaultEventDurationMinutes: Int
     public var timeFormat: TimeFormatPreference
     public var gridDensity: GridDensity
+    public var hourHeightScale: CGFloat
     public var showDeclinedEvents: Bool
 
     /// Scroll anchor offset in hours behind `now` (clamped between `07:00` and `15:00`).
@@ -354,6 +355,7 @@ public struct TaktPreferences: Codable, Sendable, Equatable {
         defaultEventDurationMinutes: Int = 30,
         timeFormat: TimeFormatPreference = .system,
         gridDensity: GridDensity = .default,
+        hourHeightScale: CGFloat = 1.0,
         showDeclinedEvents: Bool = true,
         launchAnchorOffsetHours: Int = 2,
         workingHoursStart: Int = 9,
@@ -375,6 +377,7 @@ public struct TaktPreferences: Codable, Sendable, Equatable {
         self.defaultEventDurationMinutes = defaultEventDurationMinutes
         self.timeFormat = timeFormat
         self.gridDensity = gridDensity
+        self.hourHeightScale = Self.clampedHourHeightScale(hourHeightScale)
         self.showDeclinedEvents = showDeclinedEvents
         self.launchAnchorOffsetHours = launchAnchorOffsetHours
         self.workingHoursStart = workingHoursStart
@@ -389,6 +392,40 @@ public struct TaktPreferences: Codable, Sendable, Equatable {
     }
 
     public static let `default` = TaktPreferences()
+
+    public static let minHourHeightScale: CGFloat = 0.6
+    public static let maxHourHeightScale: CGFloat = 2.2
+
+    public static func clampedHourHeightScale(_ value: CGFloat) -> CGFloat {
+        guard value.isFinite else { return 1.0 }
+        return min(max(value, minHourHeightScale), maxHourHeightScale)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        themePreset = try container.decode(ThemePreset.self, forKey: .themePreset)
+        matchSystemAppearance = try container.decode(Bool.self, forKey: .matchSystemAppearance)
+        lastDarkThemePreset = try container.decode(ThemePreset.self, forKey: .lastDarkThemePreset)
+        useOriginalGoogleColors = try container.decode(Bool.self, forKey: .useOriginalGoogleColors)
+        weekStartsOn = try container.decode(WeekdayStart.self, forKey: .weekStartsOn)
+        defaultViewMode = try container.decode(CalendarViewMode.self, forKey: .defaultViewMode)
+        defaultEventDurationMinutes = try container.decode(Int.self, forKey: .defaultEventDurationMinutes)
+        timeFormat = try container.decode(TimeFormatPreference.self, forKey: .timeFormat)
+        gridDensity = try container.decode(GridDensity.self, forKey: .gridDensity)
+        let decodedScale = try container.decodeIfPresent(CGFloat.self, forKey: .hourHeightScale) ?? 1.0
+        hourHeightScale = Self.clampedHourHeightScale(decodedScale)
+        showDeclinedEvents = try container.decode(Bool.self, forKey: .showDeclinedEvents)
+        launchAnchorOffsetHours = try container.decode(Int.self, forKey: .launchAnchorOffsetHours)
+        workingHoursStart = try container.decode(Int.self, forKey: .workingHoursStart)
+        workingHoursEnd = try container.decode(Int.self, forKey: .workingHoursEnd)
+        menuBarTitleMode = try container.decode(MenuBarTitleMode.self, forKey: .menuBarTitleMode)
+        showMenuBarIcon = try container.decode(Bool.self, forKey: .showMenuBarIcon)
+        dockMenuBarMode = try container.decode(DockMenuBarMode.self, forKey: .dockMenuBarMode)
+        launchAtLogin = try container.decode(Bool.self, forKey: .launchAtLogin)
+        defaultSendUpdates = try container.decode(SendUpdatesPreference.self, forKey: .defaultSendUpdates)
+        defaultReminderMinutes = try container.decode(Int.self, forKey: .defaultReminderMinutes)
+        hasCompletedOnboarding = try container.decode(Bool.self, forKey: .hasCompletedOnboarding)
+    }
 
     /// Computes the initial grid scroll hour (`now - 2h`, clamped to `07:00...15:00`).
     public func launchScrollAnchorHour(for now: Date = Date(), calendar: Calendar = .current) -> Int {
@@ -936,6 +973,15 @@ public final class CalendarAppState {
         editorPresentation = .hidden
         activeDraft = nil
         selectedOccurrenceID = nil
+    }
+
+    public func zoomGrid(by factor: CGFloat) {
+        guard factor.isFinite, factor > 0 else { return }
+        preferences.hourHeightScale = TaktPreferences.clampedHourHeightScale(preferences.hourHeightScale * factor)
+    }
+
+    public func resetGridZoom() {
+        preferences.hourHeightScale = 1.0
     }
 
     public func setCalendarVisibility(id: UUID, isVisible: Bool) {
