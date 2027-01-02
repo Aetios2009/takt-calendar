@@ -228,7 +228,11 @@ struct TaktKeyboardMonitorView: NSViewRepresentable {
         weak var hostingView: NSView?
         var isTextInputFocused: () -> Bool
         var handleEvent: (TaktKeyEvent) -> Bool
-        private var monitor: Any?
+        nonisolated(unsafe) private var monitor: Any?
+
+        var isMonitoring: Bool {
+            monitor != nil
+        }
 
         init(
             isTextInputFocused: @escaping () -> Bool,
@@ -236,6 +240,12 @@ struct TaktKeyboardMonitorView: NSViewRepresentable {
         ) {
             self.isTextInputFocused = isTextInputFocused
             self.handleEvent = handleEvent
+        }
+
+        deinit {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+            }
         }
 
         func startMonitoring() {
@@ -247,7 +257,7 @@ struct TaktKeyboardMonitorView: NSViewRepresentable {
                     return event
                 }
                 // Let IME / marked text composition own all key events, including Esc and Return.
-                let keyWindow = NSApp.keyWindow
+                let keyWindow = NSApp?.keyWindow
                 if Self.isComposingTextInput(in: hostingWindow) || Self.isComposingTextInput(in: keyWindow) {
                     return event
                 }

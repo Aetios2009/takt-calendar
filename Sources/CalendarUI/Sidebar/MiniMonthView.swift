@@ -18,7 +18,8 @@ public struct MiniMonthDay: Identifiable, Hashable, Sendable {
         isInDisplayedMonth: Bool,
         isToday: Bool,
         isSelected: Bool,
-        hasEvents: Bool
+        hasEvents: Bool,
+        id: String? = nil
     ) {
         self.date = date
         self.dayNumber = dayNumber
@@ -26,7 +27,7 @@ public struct MiniMonthDay: Identifiable, Hashable, Sendable {
         self.isToday = isToday
         self.isSelected = isSelected
         self.hasEvents = hasEvents
-        self.id = "\(Int64(date.timeIntervalSince1970))"
+        self.id = id ?? "\(Int64(date.timeIntervalSince1970))"
     }
 }
 
@@ -76,7 +77,8 @@ public enum MiniMonthGridBuilder {
                     isInDisplayedMonth: isInMonth,
                     isToday: comps == todayKey,
                     isSelected: comps == selectedKey,
-                    hasEvents: eventDates.contains(comps)
+                    hasEvents: eventDates.contains(comps),
+                    id: "\(comps.year ?? 0)-\(comps.month ?? 0)-\(comps.day ?? 0)-\(offset)"
                 )
             )
         }

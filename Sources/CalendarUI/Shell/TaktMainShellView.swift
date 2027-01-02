@@ -138,55 +138,57 @@ public struct TaktMainShellView<Canvas: View>: View {
         .padding(.trailing, 16)
     }
 
+    @ViewBuilder
     private var conflictResolutionStrip: some View {
-        let conflict = state.conflicts[0]
-        let extraCount = state.conflicts.count - 1
+        if let conflict = state.conflicts.first {
+            let extraCount = max(0, state.conflicts.count - 1)
 
-        return HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11))
-                .foregroundStyle(theme.rsvpTentative.color)
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.rsvpTentative.color)
 
-            Text(
-                extraCount > 0
-                    ? "Sync conflict on \"\(conflict.eventTitle)\" (+\(extraCount) more)"
-                    : "Sync conflict on \"\(conflict.eventTitle)\""
-            )
-            .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(theme.textPrimary.color)
-            .lineLimit(1)
+                Text(
+                    extraCount > 0
+                        ? "Sync conflict on \"\(conflict.eventTitle)\" (+\(extraCount) more)"
+                        : "Sync conflict on \"\(conflict.eventTitle)\""
+                )
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(theme.textPrimary.color)
+                .lineLimit(1)
 
-            Spacer(minLength: 8)
+                Spacer(minLength: 8)
 
-            Button("Re-apply mine") {
-                actionDelegate.reapplyConflict(conflictID: conflict.id)
+                Button("Re-apply mine") {
+                    actionDelegate.reapplyConflict(conflictID: conflict.id)
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(theme.accent.color)
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(theme.bgElevated.color)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+
+                Button("Dismiss") {
+                    actionDelegate.dismissConflict(conflictID: conflict.id)
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(theme.textSecondary.color)
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(theme.bgHover.color)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
             }
-            .buttonStyle(.plain)
-            .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(theme.accent.color)
-            .padding(.horizontal, 8)
-            .frame(height: 22)
-            .background(theme.bgElevated.color)
-            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-
-            Button("Dismiss") {
-                actionDelegate.dismissConflict(conflictID: conflict.id)
+            .padding(.horizontal, 14)
+            .frame(height: 32)
+            .background(theme.rsvpTentative.withOpacity(0.10).color)
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(theme.borderSubtle.color)
+                    .frame(height: TaktMetrics.hairlineWidth())
             }
-            .buttonStyle(.plain)
-            .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(theme.textSecondary.color)
-            .padding(.horizontal, 8)
-            .frame(height: 22)
-            .background(theme.bgHover.color)
-            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-        }
-        .padding(.horizontal, 14)
-        .frame(height: 32)
-        .background(theme.rsvpTentative.withOpacity(0.10).color)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(theme.borderSubtle.color)
-                .frame(height: TaktMetrics.hairlineWidth())
         }
     }
 
@@ -248,7 +250,8 @@ public struct TaktMainShellView<Canvas: View>: View {
                 return false
             }
             let calendar = state.calendar(forID: occurrence.masterEvent.calendarID)
-            guard !EventEditorLogic.isReadOnly(calendar: calendar, event: occurrence.masterEvent) else {
+            guard occurrence.masterEvent.status != .cancelled,
+                  !EventEditorLogic.isReadOnly(calendar: calendar, event: occurrence.masterEvent) else {
                 return true
             }
             let isRecurring = occurrence.masterEvent.rrule != nil || occurrence.masterEvent.recurringMasterID != nil
@@ -325,6 +328,8 @@ public struct TaktWindowChromeConfigurator: NSViewRepresentable {
     @MainActor
     public final class ChromeConfiguratorView: NSView {
         var theme: TaktTheme = .taktDark
+        private weak var configuredWindow: NSWindow?
+        private var configuredTheme: TaktTheme?
 
         public override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -332,7 +337,14 @@ public struct TaktWindowChromeConfigurator: NSViewRepresentable {
         }
 
         func applyWindowChrome() {
-            guard let window else { return }
+            guard let window else {
+                configuredWindow = nil
+                configuredTheme = nil
+                return
+            }
+            guard configuredWindow !== window || configuredTheme != theme else {
+                return
+            }
             if !window.styleMask.contains(.fullSizeContentView) {
                 window.styleMask.insert(.fullSizeContentView)
             }
@@ -343,6 +355,8 @@ public struct TaktWindowChromeConfigurator: NSViewRepresentable {
             window.isMovableByWindowBackground = false
             window.backgroundColor = theme.bgCanvas.nsColor
             window.appearance = theme.nsAppearance
+            configuredWindow = window
+            configuredTheme = theme
         }
     }
 }

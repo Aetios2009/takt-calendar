@@ -231,6 +231,9 @@ public struct TaktTopBarView: View {
         iso.timeZone = baseCalendar.timeZone
         let monthFormatter = DateFormatter()
         monthFormatter.calendar = baseCalendar
+        if let locale = baseCalendar.locale, !locale.identifier.isEmpty {
+            monthFormatter.locale = locale
+        }
         monthFormatter.timeZone = baseCalendar.timeZone
         monthFormatter.dateFormat = "MMMM"
 

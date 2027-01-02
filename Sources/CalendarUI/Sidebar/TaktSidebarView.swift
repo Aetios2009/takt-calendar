@@ -115,7 +115,8 @@ public struct TaktSidebarView: View {
                 renamingCalendar = nil
             }
             Button("Rename") {
-                if let target = renamingCalendar {
+                if let target = renamingCalendar,
+                   state.calendars.contains(where: { $0.id == target.id }) {
                     let trimmed = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty {
                         actionDelegate.renameLocalCalendar(calendarID: target.id, title: trimmed)
@@ -145,7 +146,8 @@ public struct TaktSidebarView: View {
                 deletingCalendar = nil
             }
             Button("Delete", role: .destructive) {
-                if let target = deletingCalendar {
+                if let target = deletingCalendar,
+                   state.calendars.contains(where: { $0.id == target.id }) {
                     actionDelegate.deleteLocalCalendar(calendarID: target.id)
                 }
                 deletingCalendar = nil
@@ -478,7 +480,7 @@ private final class RightClickCatcherView: NSView {
     var buildMenu: (() -> NSMenu)?
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard let event = NSApp.currentEvent else { return nil }
+        guard let event = NSApp?.currentEvent else { return nil }
         switch event.type {
         case .rightMouseDown, .rightMouseUp:
             return super.hitTest(point)

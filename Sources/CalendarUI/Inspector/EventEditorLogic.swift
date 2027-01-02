@@ -160,8 +160,13 @@ public enum EventEditorLogic {
         if let calendar, calendar.isReadOnly || calendar.accessRole.isReadOnly {
             return true
         }
-        if let event, !event.isOrganizer && !event.guestsCanModify {
-            return true
+        if let event {
+            if event.status == .cancelled {
+                return true
+            }
+            if !event.isOrganizer && !event.guestsCanModify {
+                return true
+            }
         }
         return false
     }
@@ -262,7 +267,7 @@ public enum EventEditorLogic {
         let weekday = Weekday(calendarWeekday: weekdayIndex) ?? .monday
         let dayOfMonth = cal.component(.day, from: startDate)
 
-        let weekdayName = DateFormatter().weekdaySymbols[max(0, min(6, weekdayIndex - 1))]
+        let weekdayName = safeWeekdayName(for: weekdayIndex, calendar: cal)
         let monthFormatter = DateFormatter()
         monthFormatter.calendar = cal
         monthFormatter.timeZone = cal.timeZone
@@ -323,6 +328,29 @@ public enum EventEditorLogic {
         }
 
         return parts.joined(separator: " ")
+    }
+
+    /// Safely resolves a localized weekday name for a 1-based calendar weekday index.
+    static func safeWeekdayName(
+        for weekdayIndex: Int,
+        calendar: Calendar,
+        symbolsOverride: [String]? = nil
+    ) -> String {
+        let fallback = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+        let symbols: [String]
+        if let symbolsOverride {
+            symbols = symbolsOverride
+        } else {
+            let formatter = DateFormatter()
+            formatter.calendar = calendar
+            formatter.timeZone = calendar.timeZone
+            symbols = formatter.weekdaySymbols ?? []
+        }
+        let zeroBased = max(0, min(6, weekdayIndex - 1))
+        if symbols.indices.contains(zeroBased) {
+            return symbols[zeroBased]
+        }
+        return fallback[zeroBased]
     }
 
     /// Extracts all distinct web URLs from notes and location for the Links/Attachments section.
