@@ -80,7 +80,11 @@ public struct TaktMainShellView<Canvas: View>: View {
         HStack(spacing: 0) {
             // Left collapsible 220 pt Sidebar
             if state.isSidebarVisible {
-                TaktSidebarView(state: state, actionDelegate: actionDelegate)
+                TaktSidebarView(
+                    state: state,
+                    actionDelegate: actionDelegate,
+                    onShowShortcuts: { isShortcutsHelpVisible.toggle() }
+                )
                     .transition(.move(edge: .leading).combined(with: .opacity))
 
                 verticalHairline
@@ -91,7 +95,8 @@ public struct TaktMainShellView<Canvas: View>: View {
                 TaktTopBarView(
                     state: state,
                     actionDelegate: actionDelegate,
-                    onCreateEvent: createNewDraft
+                    onCreateEvent: createNewDraft,
+                    onOpenCommandMenu: { openCommandMenu() }
                 )
 
                 if !state.conflicts.isEmpty {

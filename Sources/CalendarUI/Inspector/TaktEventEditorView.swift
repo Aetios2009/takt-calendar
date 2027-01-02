@@ -1077,28 +1077,55 @@ public struct TaktEventEditorView: View {
     }
 
     private func metadataRows(draft: Binding<EventDraft>) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+        let selectedColorID = draft.wrappedValue.colorID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let colorLabel = Self.googleEventColorOptions.first { $0.id == selectedColorID }?.name ?? "Calendar default"
+        let calColor = activeCalendar.map { state.color(for: $0).color } ?? theme.eventPalette.blue.color
+        let activeColorSwatch: Color = {
+            guard let id = selectedColorID, !id.isEmpty else { return calColor }
+            return theme.resolveColor(
+                googleColorID: id,
+                isEvent: true,
+                originalHex: TaktColorSlot.googleEventHex(for: id),
+                useOriginalGoogleColors: state.preferences.useOriginalGoogleColors
+            ).color
+        }()
+
+        let availabilityLabel = draft.wrappedValue.transparency == .opaque ? "Busy" : "Free"
+        let visibilityLabel: String = {
+            switch draft.wrappedValue.visibility {
+            case .default: return "Default"
+            case .public: return "Public"
+            case .private: return "Private"
+            }
+        }()
+        let reminderLabel = formatReminderLabel(draft.wrappedValue.reminderMinutes)
+        let reminderPresets = [5, 10, 15, 30, 60]
+
+        return VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Text("Color")
                     .font(.system(size: 11.5))
                     .foregroundStyle(theme.textMuted.color)
                 Spacer()
-                Picker("", selection: draft.colorID) {
-                    Text("Calendar default").tag(Optional<String>.none)
-                    Text("Lavender").tag(Optional("1"))
-                    Text("Sage").tag(Optional("2"))
-                    Text("Grape").tag(Optional("3"))
-                    Text("Flamingo").tag(Optional("4"))
-                    Text("Banana").tag(Optional("5"))
-                    Text("Tangerine").tag(Optional("6"))
-                    Text("Peacock").tag(Optional("7"))
-                    Text("Graphite").tag(Optional("8"))
-                    Text("Blueberry").tag(Optional("9"))
-                    Text("Basil").tag(Optional("10"))
-                    Text("Tomato").tag(Optional("11"))
+                Menu {
+                    Button {
+                        draft.wrappedValue.colorID = nil
+                    } label: {
+                        menuOptionLabel("Calendar default", isSelected: selectedColorID == nil || selectedColorID?.isEmpty == true)
+                    }
+                    ForEach(Self.googleEventColorOptions, id: \.id) { option in
+                        Button {
+                            draft.wrappedValue.colorID = option.id
+                        } label: {
+                            menuOptionLabel(option.name, isSelected: selectedColorID == option.id)
+                        }
+                    }
+                } label: {
+                    inspectorMenuPill(text: colorLabel, swatchColor: activeColorSwatch)
                 }
-                .pickerStyle(.menu)
-                .labelsHidden()
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
                 .disabled(isReadOnly)
             }
 
@@ -1107,12 +1134,23 @@ public struct TaktEventEditorView: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(theme.textMuted.color)
                 Spacer()
-                Picker("", selection: draft.transparency) {
-                    Text("Busy").tag(EventTransparency.opaque)
-                    Text("Free").tag(EventTransparency.transparent)
+                Menu {
+                    Button {
+                        draft.wrappedValue.transparency = .opaque
+                    } label: {
+                        menuOptionLabel("Busy", isSelected: draft.wrappedValue.transparency == .opaque)
+                    }
+                    Button {
+                        draft.wrappedValue.transparency = .transparent
+                    } label: {
+                        menuOptionLabel("Free", isSelected: draft.wrappedValue.transparency == .transparent)
+                    }
+                } label: {
+                    inspectorMenuPill(text: availabilityLabel)
                 }
-                .pickerStyle(.menu)
-                .labelsHidden()
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
                 .disabled(isReadOnly)
             }
 
@@ -1121,13 +1159,28 @@ public struct TaktEventEditorView: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(theme.textMuted.color)
                 Spacer()
-                Picker("", selection: draft.visibility) {
-                    Text("Default").tag(EventVisibility.default)
-                    Text("Public").tag(EventVisibility.public)
-                    Text("Private").tag(EventVisibility.private)
+                Menu {
+                    Button {
+                        draft.wrappedValue.visibility = .default
+                    } label: {
+                        menuOptionLabel("Default", isSelected: draft.wrappedValue.visibility == .default)
+                    }
+                    Button {
+                        draft.wrappedValue.visibility = .public
+                    } label: {
+                        menuOptionLabel("Public", isSelected: draft.wrappedValue.visibility == .public)
+                    }
+                    Button {
+                        draft.wrappedValue.visibility = .private
+                    } label: {
+                        menuOptionLabel("Private", isSelected: draft.wrappedValue.visibility == .private)
+                    }
+                } label: {
+                    inspectorMenuPill(text: visibilityLabel)
                 }
-                .pickerStyle(.menu)
-                .labelsHidden()
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
                 .disabled(isReadOnly)
             }
 
@@ -1136,21 +1189,36 @@ public struct TaktEventEditorView: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(theme.textMuted.color)
                 Spacer()
-                Picker("", selection: draft.reminderMinutes) {
-                    Text("None").tag(Optional<Int>.none)
-                    Text("5 min before").tag(Optional(5))
-                    Text("10 min before").tag(Optional(10))
-                    Text("15 min before").tag(Optional(15))
-                    Text("30 min before").tag(Optional(30))
-                    Text("1 hour before").tag(Optional(60))
-                    if let current = draft.wrappedValue.reminderMinutes,
-                       ![5, 10, 15, 30, 60].contains(current) {
-                        Text(current == 0 ? "At time of event" : "\(current) min before")
-                            .tag(Optional(current))
+                Menu {
+                    Button {
+                        draft.wrappedValue.reminderMinutes = nil
+                    } label: {
+                        menuOptionLabel("None", isSelected: draft.wrappedValue.reminderMinutes == nil)
                     }
+                    ForEach(reminderPresets, id: \.self) { minutes in
+                        Button {
+                            draft.wrappedValue.reminderMinutes = minutes
+                        } label: {
+                            menuOptionLabel(
+                                formatReminderLabel(minutes),
+                                isSelected: draft.wrappedValue.reminderMinutes == minutes
+                            )
+                        }
+                    }
+                    if let current = draft.wrappedValue.reminderMinutes,
+                       !reminderPresets.contains(current) {
+                        Button {
+                            draft.wrappedValue.reminderMinutes = current
+                        } label: {
+                            menuOptionLabel(formatReminderLabel(current), isSelected: true)
+                        }
+                    }
+                } label: {
+                    inspectorMenuPill(text: reminderLabel)
                 }
-                .pickerStyle(.menu)
-                .labelsHidden()
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
                 .disabled(isReadOnly)
             }
 
@@ -1164,6 +1232,47 @@ public struct TaktEventEditorView: View {
                 .foregroundStyle(theme.textSecondary.color)
             }
         }
+    }
+
+    private func inspectorMenuPill(text: String, swatchColor: Color? = nil) -> some View {
+        HStack(spacing: 5) {
+            if let swatchColor {
+                Circle()
+                    .fill(swatchColor)
+                    .frame(width: 8, height: 8)
+            }
+            Text(text)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(theme.textPrimary.color)
+                .lineLimit(1)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundStyle(theme.textMuted.color)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 23)
+        .background(theme.bgElevated.color)
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .strokeBorder(theme.borderSubtle.color, lineWidth: TaktMetrics.hairlineWidth())
+        }
+    }
+
+    private func menuOptionLabel(_ title: String, isSelected: Bool) -> some View {
+        HStack {
+            Text(title)
+            if isSelected {
+                Image(systemName: "checkmark")
+            }
+        }
+    }
+
+    private func formatReminderLabel(_ minutes: Int?) -> String {
+        guard let minutes else { return "None" }
+        if minutes == 0 { return "At time of event" }
+        if minutes == 60 { return "1 hour before" }
+        return "\(minutes) min before"
     }
 
     // MARK: - Save Bar
@@ -1214,50 +1323,85 @@ public struct TaktEventEditorView: View {
         )
     }
 
+    private static let usefulShortcuts: [(label: String, keycap: String)] = [
+        ("Command menu", "⌘K"),
+        ("Toggle sidebar", "["),
+        ("Go to today", "T"),
+        ("Create event", "C"),
+        ("All keyboard shortcuts", "?")
+    ]
+
     private var emptyInspectorState: some View {
         let upcoming = upcomingOccurrences
 
-        return VStack(alignment: .leading, spacing: 12) {
-            if upcoming.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "calendar")
-                        .font(.system(size: 24))
-                        .foregroundStyle(theme.textMuted.color)
-                    Text("No upcoming events")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(theme.textSecondary.color)
-                    Text("Click an event or press C to create one.")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(theme.textMuted.color)
-                        .multilineTextAlignment(.center)
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                Text("Up Next")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(theme.textMuted.color)
-                    .padding(.top, 14)
-                    .padding(.horizontal, 14)
+        return ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 0) {
+                usefulShortcutsSection
 
+                sectionDivider
+                    .padding(.vertical, 12)
+
+                upNextSection(upcoming: upcoming)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var usefulShortcutsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Useful shortcuts")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(theme.textMuted.color)
+
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Self.usefulShortcuts, id: \.label) { shortcut in
+                    HStack(spacing: 8) {
+                        Text(shortcut.label)
+                            .font(.system(size: 12))
+                            .foregroundStyle(theme.textSecondary.color)
+                            .lineLimit(1)
+
+                        Spacer(minLength: 8)
+
+                        Text(shortcut.keycap)
+                            .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(theme.textSecondary.color)
+                            .padding(.horizontal, 5.5)
+                            .frame(minWidth: 20, minHeight: 19)
+                            .background(theme.bgElevated.color)
+                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .strokeBorder(theme.borderSubtle.color, lineWidth: TaktMetrics.hairlineWidth())
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    private func upNextSection(upcoming: [EventOccurrence]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Up Next")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(theme.textMuted.color)
+
+            if upcoming.isEmpty {
+                Text("No upcoming events")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.textMuted.color)
+                    .padding(.vertical, 2)
+            } else {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(upcoming) { occ in
                         upNextRow(occurrence: occ)
                     }
                 }
-                .padding(.horizontal, 10)
-
-                Spacer(minLength: 0)
-
-                Text("Click an event or press C to create one.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(theme.textMuted.color)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.bottom, 14)
-                    .padding(.horizontal, 14)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func upNextRow(occurrence: EventOccurrence) -> some View {

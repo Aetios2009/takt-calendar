@@ -146,6 +146,16 @@ public final class TimeGutterView: NSView {
         hasBuiltAttributes = true
     }
 
+    private static func formattedHourLabel(date: Date, use24HourTime: Bool, timeZone: TimeZone) -> String {
+        if use24HourTime {
+            return TimeGridRenderCache.hourLabel(date: date, use24HourTime: true, timeZone: timeZone)
+        }
+        let cal = TimeGridRenderCache.gregorianCalendar(for: timeZone)
+        let hour24 = cal.component(.hour, from: date)
+        let hour12 = (hour24 % 12 == 0) ? 12 : (hour24 % 12)
+        return "\(hour12) \(hour24 >= 12 ? "PM" : "AM")"
+    }
+
     private func rebuildHourLabelCache() {
         let cal = cachedCalendar
         let dayStart = cal.startOfDay(for: anchorDate)
@@ -160,13 +170,13 @@ public final class TimeGutterView: NSView {
                 continue
             }
             let elapsedHours = CGFloat(tickDate.timeIntervalSince(dayStart) / 3600.0)
-            let primary = TimeGridRenderCache.hourLabel(
+            let primary = Self.formattedHourLabel(
                 date: tickDate,
                 use24HourTime: use24HourTime,
                 timeZone: primaryTimeZone
             )
             let secondary = secondaryTimeZone.map { secTZ in
-                TimeGridRenderCache.hourLabel(
+                Self.formattedHourLabel(
                     date: tickDate,
                     use24HourTime: use24HourTime,
                     timeZone: secTZ

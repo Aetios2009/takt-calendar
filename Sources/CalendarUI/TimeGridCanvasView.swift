@@ -192,10 +192,21 @@ public final class TimeGridCanvasView: NSView {
     nonisolated(unsafe) private var overlaySyncTimer: Timer?
     nonisolated(unsafe) private var resignKeyObserver: NSObjectProtocol?
 
+    private static let eventCardCornerRadius: CGFloat = 6
+    private static let wrappingStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byWordWrapping
+        return style
+    }()
+
     private lazy var cachedCalendar: Calendar = TimeGridRenderCache.gregorianCalendar(for: primaryTimeZone)
     private lazy var titleAttrs: [NSAttributedString.Key: Any] = [
         .font: TaktTypography.eventTitleNSFont,
         .paragraphStyle: TimeGridRenderCache.truncatingTailStyle
+    ]
+    private lazy var wrappingTitleAttrs: [NSAttributedString.Key: Any] = [
+        .font: TaktTypography.eventTitleNSFont,
+        .paragraphStyle: Self.wrappingStyle
     ]
     private lazy var compactTitleAttrs: [NSAttributedString.Key: Any] = [
         .font: TaktTypography.eventCompactTitleNSFont,
@@ -437,6 +448,42 @@ public final class TimeGridCanvasView: NSView {
 
     // MARK: - Setup & Lifecycle
 
+    /// Formats a compact Notion-style time range (`8–9:35 AM`, `12:15–1:50 PM`, `8–9:35` for 24h),
+    /// omitting `:00` for whole hours and omitting the first meridiem when start and end match.
+    internal static func compactTimeRange(
+        start: Date,
+        end: Date,
+        use24HourTime: Bool,
+        timeZone: TimeZone
+    ) -> String {
+        let cal = TimeGridRenderCache.gregorianCalendar(for: timeZone)
+        let sComp = cal.dateComponents([.hour, .minute], from: start)
+        let eComp = cal.dateComponents([.hour, .minute], from: end)
+        let sH = sComp.hour ?? 0
+        let sM = sComp.minute ?? 0
+        let eH = eComp.hour ?? 0
+        let eM = eComp.minute ?? 0
+
+        if use24HourTime {
+            let sStr = sM == 0 ? "\(sH)" : String(format: "%d:%02d", sH, sM)
+            let eStr = eM == 0 ? "\(eH)" : String(format: "%d:%02d", eH, eM)
+            return "\(sStr)–\(eStr)"
+        }
+
+        let sIsPM = sH >= 12
+        let eIsPM = eH >= 12
+        let s12 = (sH % 12 == 0) ? 12 : (sH % 12)
+        let e12 = (eH % 12 == 0) ? 12 : (eH % 12)
+        let sCore = sM == 0 ? "\(s12)" : String(format: "%d:%02d", s12, sM)
+        let eCore = eM == 0 ? "\(e12)" : String(format: "%d:%02d", e12, eM)
+        let sMeridiem = sIsPM ? "PM" : "AM"
+        let eMeridiem = eIsPM ? "PM" : "AM"
+        if sIsPM == eIsPM {
+            return "\(sCore)–\(eCore) \(eMeridiem)"
+        }
+        return "\(sCore) \(sMeridiem)–\(eCore) \(eMeridiem)"
+    }
+
     private func setupLayers() {
         wantsLayer = true
         layer?.backgroundColor = theme.bgCanvas.cgColor
@@ -447,7 +494,7 @@ public final class TimeGridCanvasView: NSView {
         dragGhostLayer.lineDashPattern = [4, 3]
 
         dragPreviewLayer.isHidden = true
-        dragPreviewLayer.cornerRadius = TaktMetrics.eventCornerRadius
+        dragPreviewLayer.cornerRadius = Self.eventCardCornerRadius
         dragPreviewLayer.borderWidth = 1.5
 
         dragLabelLayer.font = TaktTypography.eventTimeNSFont
@@ -941,9 +988,9 @@ public final class TimeGridCanvasView: NSView {
             let rect = NSRect(x: x, y: y, width: width, height: height)
             guard rect.insetBy(dx: -4, dy: -4).intersects(dirtyRect) else { continue }
 
-            let radius = TaktMetrics.eventCornerRadius
+            let radius = Self.eventCardCornerRadius
             let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
-            tokens.fillSelected.nsColor.withAlphaComponent(0.88).setFill()
+            tokens.bar.nsColor.withAlphaComponent(0.16).setFill()
             path.fill()
 
             NSGraphicsContext.saveGraphicsState()
@@ -958,8 +1005,7 @@ public final class TimeGridCanvasView: NSView {
                 yRadius: radius
             )
             borderPath.lineWidth = 1.5
-            borderPath.setLineDash([4, 3], count: 2, phase: 0)
-            tokens.borderSelected.nsColor.setStroke()
+            tokens.bar.nsColor.withAlphaComponent(0.85).setStroke()
             borderPath.stroke()
 
             let contentX = rect.minX + TaktMetrics.eventAccentBarWidth + 8
@@ -973,7 +1019,7 @@ public final class TimeGridCanvasView: NSView {
             )
 
             if rect.height >= 34 {
-                let timeStr = TimeGridRenderCache.timeRange(
+                let timeStr = Self.compactTimeRange(
                     start: draft.startDate,
                     end: draft.endDate,
                     use24HourTime: use24HourTime,
@@ -1008,7 +1054,7 @@ public final class TimeGridCanvasView: NSView {
         )
 
         let alpha = CGFloat(presentation.cardOpacity)
-        let radius = TaktMetrics.eventCornerRadius
+        let radius = Self.eventCardCornerRadius
 
         // Cutout border for Notion hybrid stagger overlay card.
         if placed.isStaggeredOverlay {
@@ -1192,12 +1238,31 @@ public final class TimeGridCanvasView: NSView {
             let trailingWidth = showBadges ? rawTrailingWidth : 0
 
             let titleWidth = max(0, availableWidth - trailingWidth)
-            titleAttrs[.foregroundColor] = titleColor
-            titleAttrs[.strikethroughStyle] = strikeRaw
-            (event.title as NSString).draw(
-                in: NSRect(x: contentX, y: rect.minY + 5, width: titleWidth, height: 15),
-                withAttributes: titleAttrs
-            )
+            let titleDrawHeight: CGFloat
+            if rect.height >= 42 {
+                wrappingTitleAttrs[.foregroundColor] = titleColor
+                wrappingTitleAttrs[.strikethroughStyle] = strikeRaw
+                let maxTitleHeight = max(15, rect.height - 23)
+                let measured = (event.title as NSString).boundingRect(
+                    with: NSSize(width: titleWidth, height: maxTitleHeight),
+                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                    attributes: wrappingTitleAttrs
+                )
+                titleDrawHeight = min(maxTitleHeight, max(15, ceil(measured.height)))
+                (event.title as NSString).draw(
+                    with: NSRect(x: contentX, y: rect.minY + 5, width: titleWidth, height: titleDrawHeight),
+                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                    attributes: wrappingTitleAttrs
+                )
+            } else {
+                titleAttrs[.foregroundColor] = titleColor
+                titleAttrs[.strikethroughStyle] = strikeRaw
+                titleDrawHeight = 15
+                (event.title as NSString).draw(
+                    in: NSRect(x: contentX, y: rect.minY + 5, width: titleWidth, height: titleDrawHeight),
+                    withAttributes: titleAttrs
+                )
+            }
 
             // Trailing micro-badges (`video.fill`, `lock.fill`, `arrow.triangle.2.circlepath`).
             if showBadges {
@@ -1223,15 +1288,16 @@ public final class TimeGridCanvasView: NSView {
             }
 
             if rect.height >= 34 {
-                let timeStr = TimeGridRenderCache.timeRange(
+                let timeStr = Self.compactTimeRange(
                     start: event.startDate,
                     end: event.endDate,
                     use24HourTime: use24HourTime,
                     timeZone: primaryTimeZone
                 )
                 timeAttrs[.foregroundColor] = metaColor
+                let timeY = rect.height >= 42 ? (rect.minY + 5 + titleDrawHeight + 1) : (rect.minY + 21)
                 (timeStr as NSString).draw(
-                    in: NSRect(x: contentX, y: rect.minY + 21, width: availableWidth, height: 13),
+                    in: NSRect(x: contentX, y: timeY, width: availableWidth, height: 13),
                     withAttributes: timeAttrs
                 )
             }
@@ -1772,7 +1838,7 @@ public final class TimeGridCanvasView: NSView {
             return
         }
 
-        let rangeStr = TimeGridRenderCache.timeRange(
+        let rangeStr = Self.compactTimeRange(
             start: spec.labelStart,
             end: spec.labelEnd,
             use24HourTime: use24HourTime,
@@ -1793,8 +1859,8 @@ public final class TimeGridCanvasView: NSView {
             dragGhostLayer.isHidden = false
             dragGhostLayer.path = CGPath(
                 roundedRect: ghostRect,
-                cornerWidth: TaktMetrics.eventCornerRadius,
-                cornerHeight: TaktMetrics.eventCornerRadius,
+                cornerWidth: Self.eventCardCornerRadius,
+                cornerHeight: Self.eventCardCornerRadius,
                 transform: nil
             )
             dragGhostLayer.strokeColor = ghost.color.withOpacity(0.40).cgColor
@@ -1811,7 +1877,7 @@ public final class TimeGridCanvasView: NSView {
                 return
             }
             let durations = visibleDayDurationsMinutes(geom: geom)
-            let radius = TaktMetrics.eventCornerRadius
+            let radius = Self.eventCardCornerRadius
             let rawScale = window?.backingScaleFactor ?? 2.0
             let scale = rawScale.isFinite && rawScale > 0 ? rawScale : 2.0
 

@@ -8,6 +8,7 @@ import SwiftUI
 public struct TaktSidebarView: View {
     @Bindable private var state: CalendarAppState
     private let actionDelegate: any CalendarUIActionDelegate
+    private let onShowShortcuts: (() -> Void)?
 
     @State private var renamingCalendar: CalendarSource?
     @State private var renameDraft = ""
@@ -18,10 +19,12 @@ public struct TaktSidebarView: View {
 
     public init(
         state: CalendarAppState,
-        actionDelegate: any CalendarUIActionDelegate
+        actionDelegate: any CalendarUIActionDelegate,
+        onShowShortcuts: (() -> Void)? = nil
     ) {
         self.state = state
         self.actionDelegate = actionDelegate
+        self.onShowShortcuts = onShowShortcuts
     }
 
     private var theme: TaktTheme { state.resolvedTheme }
@@ -64,9 +67,9 @@ public struct TaktSidebarView: View {
             .padding(.horizontal, TaktMetrics.sidebarHorizontalPadding)
 
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
                     ForEach(groupedAccounts, id: \.header) { group in
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 4) {
                             Text(group.header)
                                 .font(TaktTypography.sidebarAccountHeaderFont)
                                 .tracking(0.7)
@@ -83,7 +86,7 @@ public struct TaktSidebarView: View {
                     let accountIDs = Set(state.accounts.map(\.id))
                     let orphanCalendars = state.calendars.filter { !accountIDs.contains($0.accountID) }
                     if !orphanCalendars.isEmpty {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 1) {
                             Text("LOCAL")
                                 .font(TaktTypography.sidebarAccountHeaderFont)
                                 .tracking(0.7)
@@ -96,14 +99,19 @@ public struct TaktSidebarView: View {
                         }
                     }
                 }
-                .padding(.top, 20)
-                .padding(.bottom, 12)
+                .padding(.top, 18)
+                .padding(.bottom, 10)
             }
 
-            // Bottom pinned "+ Add calendar account"
-            addAccountButton
-                .padding(.horizontal, TaktMetrics.sidebarHorizontalPadding - 6)
-                .padding(.bottom, 14)
+            // Bottom pinned "?" shortcuts button + "+ Add calendar account"
+            HStack(spacing: 4) {
+                SidebarShortcutsButton {
+                    onShowShortcuts?()
+                }
+                addAccountButton
+            }
+            .padding(.horizontal, TaktMetrics.sidebarHorizontalPadding - 6)
+            .padding(.bottom, 12)
         }
         .frame(width: TaktMetrics.sidebarWidth)
         .frame(maxHeight: .infinity)
@@ -165,7 +173,7 @@ public struct TaktSidebarView: View {
         let accountCalendars = state.calendars.filter { $0.accountID == account.id }
         let isCollapsed = collapsedAccountIDs.contains(account.id)
 
-        return VStack(alignment: .leading, spacing: 2) {
+        return VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 6) {
                 Button {
                     withAnimation(.easeOut(duration: 0.14)) {
@@ -307,6 +315,27 @@ public struct TaktSidebarView: View {
     }
 }
 
+private struct SidebarShortcutsButton: View {
+    @Environment(\.taktTheme) private var theme
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "questionmark.circle")
+                .font(.system(size: 12, weight: .regular))
+                .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textMuted.color)
+                .frame(width: 24, height: 24)
+                .background(isHovered ? theme.bgHover.color : .clear)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Keyboard Shortcuts")
+        .onHover { isHovered = $0 }
+    }
+}
+
 private struct AccountInitialsAvatar: View {
     @Environment(\.taktTheme) private var theme
     let name: String
@@ -367,13 +396,13 @@ private struct SidebarCalendarRowView: View {
                 }
             } label: {
                 HStack(spacing: 9) {
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                         .fill(isVisible ? swatchColor : Color.clear)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                                 .strokeBorder(swatchColor.opacity(isVisible ? 0 : 0.65), lineWidth: 1.5)
                         )
-                        .frame(width: 11, height: 11)
+                        .frame(width: 10, height: 10)
 
                     Text(calendar.title)
                         .font(
@@ -397,7 +426,7 @@ private struct SidebarCalendarRowView: View {
                     }
                 }
                 .padding(.horizontal, 6)
-                .frame(height: 24)
+                .frame(height: 22)
                 .background(isHovered ? theme.bgHover.color : .clear)
                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .contentShape(Rectangle())
@@ -408,7 +437,7 @@ private struct SidebarCalendarRowView: View {
             RightClickNSMenuOverlay(buildMenu: buildContextMenu)
                 .allowsHitTesting(true)
         }
-        .frame(height: 24)
+        .frame(height: 22)
         .onHover { isHovered = $0 }
     }
 

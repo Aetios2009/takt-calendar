@@ -320,19 +320,19 @@ public final class AllDayStripView: NSView {
             let borderWidth: CGFloat
             if event.isDeclined {
                 fillColor = .clear
-                borderColor = tokens.borderDefault.nsColor
+                borderColor = tokens.borderDefault.nsColor.withAlphaComponent(tokens.borderDefault.alpha * 0.55)
                 borderWidth = px
             } else if isSelected {
                 fillColor = tokens.fillSelected.nsColor
-                borderColor = tokens.borderSelected.nsColor
-                borderWidth = 1.5
+                borderColor = tokens.bar.nsColor.withAlphaComponent(0.85)
+                borderWidth = 1.25
             } else if isHovered {
-                fillColor = tokens.fillHover.nsColor
-                borderColor = tokens.borderHover.nsColor
+                fillColor = tokens.fillHover.nsColor.withAlphaComponent(tokens.fillHover.alpha * 0.90)
+                borderColor = tokens.borderHover.nsColor.withAlphaComponent(tokens.borderHover.alpha * 0.70)
                 borderWidth = px
             } else {
-                fillColor = tokens.fillDefault.nsColor
-                borderColor = tokens.borderDefault.nsColor
+                fillColor = tokens.fillDefault.nsColor.withAlphaComponent(tokens.fillDefault.alpha * 0.82)
+                borderColor = tokens.borderDefault.nsColor.withAlphaComponent(tokens.borderDefault.alpha * 0.50)
                 borderWidth = px
             }
 
@@ -345,7 +345,7 @@ public final class AllDayStripView: NSView {
                 dayCount: dayCount
             )
             let alpha: CGFloat = event.isDeclined ? CGFloat(TaktMetrics.declinedEventOpacity) : 1.0
-            let path = Self.barPath(rect: rect, radius: 4, flatLeft: clipped.flatLeft, flatRight: clipped.flatRight)
+            let path = Self.barPath(rect: rect, radius: 4.5, flatLeft: clipped.flatLeft, flatRight: clipped.flatRight)
             fillColor.withAlphaComponent(fillColor.alphaComponent * alpha).setFill()
             path.fill()
 
@@ -364,7 +364,7 @@ public final class AllDayStripView: NSView {
             borderColor.withAlphaComponent(borderColor.alphaComponent * alpha).setStroke()
             let strokePath = Self.barPath(
                 rect: rect.insetBy(dx: borderWidth / 2, dy: borderWidth / 2),
-                radius: 4,
+                radius: 4.5,
                 flatLeft: clipped.flatLeft,
                 flatRight: clipped.flatRight
             )

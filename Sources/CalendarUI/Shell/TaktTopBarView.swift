@@ -6,15 +6,18 @@ public struct TaktTopBarView: View {
     @Bindable private var state: CalendarAppState
     private let actionDelegate: any CalendarUIActionDelegate
     private let onCreateEvent: () -> Void
+    private let onOpenCommandMenu: (() -> Void)?
 
     public init(
         state: CalendarAppState,
         actionDelegate: any CalendarUIActionDelegate,
-        onCreateEvent: @escaping () -> Void
+        onCreateEvent: @escaping () -> Void,
+        onOpenCommandMenu: (() -> Void)? = nil
     ) {
         self.state = state
         self.actionDelegate = actionDelegate
         self.onCreateEvent = onCreateEvent
+        self.onOpenCommandMenu = onOpenCommandMenu
     }
 
     private var theme: TaktTheme { state.resolvedTheme }
@@ -22,7 +25,7 @@ public struct TaktTopBarView: View {
     public var body: some View {
         HStack(spacing: 8) {
             // Left cluster
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 TopBarIconButton(
                     systemImage: "sidebar.left",
                     helpText: "Toggle Sidebar ([ or ⌘⌥S)",
@@ -33,10 +36,41 @@ public struct TaktTopBarView: View {
                     }
                 }
 
-                dateHeader
-                    .padding(.leading, 6)
+                TopBarIconButton(
+                    systemImage: "magnifyingglass",
+                    helpText: "Search & Commands (⌘K)",
+                    isActive: false
+                ) {
+                    onOpenCommandMenu?()
+                }
 
-                HStack(spacing: 2) {
+                TopBarIconButton(
+                    systemImage: "square.and.pencil",
+                    helpText: "New Event (C or ⌘N)",
+                    isActive: false
+                ) {
+                    onCreateEvent()
+                }
+
+                dateHeader
+                    .padding(.leading, 8)
+            }
+            .padding(.leading, state.isSidebarVisible ? 12 : TaktMetrics.trafficLightCollapsedClearance)
+
+            Spacer(minLength: 8)
+
+            // Subtle status chip only when offline / error / needsReauth / syncing
+            statusChip
+
+            // Right cluster
+            HStack(spacing: 4) {
+                viewSwitcherMenu
+
+                TopBarTextButton(title: "Today", helpText: "Jump to Today (T)") {
+                    state.jumpToToday()
+                }
+
+                HStack(spacing: 1) {
                     TopBarIconButton(
                         systemImage: "chevron.left",
                         symbolSize: 11,
@@ -44,10 +78,6 @@ public struct TaktTopBarView: View {
                         isActive: false
                     ) {
                         state.stepPeriod(by: -1)
-                    }
-
-                    TopBarTextButton(title: "Today", helpText: "Jump to Today (T)") {
-                        state.jumpToToday()
                     }
 
                     TopBarIconButton(
@@ -59,26 +89,6 @@ public struct TaktTopBarView: View {
                         state.stepPeriod(by: 1)
                     }
                 }
-                .padding(.leading, 6)
-            }
-            .padding(.leading, state.isSidebarVisible ? 12 : TaktMetrics.trafficLightCollapsedClearance)
-
-            Spacer(minLength: 8)
-
-            // Subtle status chip only when offline / error / needsReauth / syncing
-            statusChip
-
-            // Right cluster
-            HStack(spacing: 6) {
-                TopBarIconButton(
-                    systemImage: "plus",
-                    helpText: "New Event (C or ⌘N)",
-                    isActive: false
-                ) {
-                    onCreateEvent()
-                }
-
-                viewSwitcherMenu
 
                 TopBarIconButton(
                     systemImage: "sidebar.right",
@@ -90,7 +100,7 @@ public struct TaktTopBarView: View {
                     }
                 }
             }
-            .padding(.trailing, 16)
+            .padding(.trailing, 14)
         }
         .frame(height: TaktMetrics.topBarHeight)
         .frame(maxWidth: .infinity)
@@ -110,6 +120,7 @@ public struct TaktTopBarView: View {
 
     private var dateHeader: some View {
         let header = Self.headerLabels(for: state.selectedDate)
+        let weekNumber = Int(header.weekBadge.dropFirst()) ?? 1
         return HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(header.month)
                 .font(TaktTypography.topBarMonthFont)
@@ -118,21 +129,16 @@ public struct TaktTopBarView: View {
                 .lineLimit(1)
 
             Text(header.year)
-                .font(TaktTypography.topBarYearFont)
+                .font(TaktTypography.topBarMonthFont)
                 .tracking(-0.4)
-                .foregroundStyle(theme.textMuted.color)
+                .foregroundStyle(theme.textPrimary.color.opacity(0.92))
                 .lineLimit(1)
 
-            Text(header.weekBadge)
-                .font(TaktTypography.weekBadgeFont)
-                .tracking(0.11)
+            Text("Week \(weekNumber)")
+                .font(.system(size: 12, weight: .medium).monospacedDigit())
                 .foregroundStyle(theme.textMuted.color)
-                .padding(.horizontal, 6)
-                .frame(height: 20)
-                .background(theme.bgElevated.color)
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .padding(.leading, 2)
-                .alignmentGuide(.firstTextBaseline) { d in d[.bottom] - 2 }
+                .lineLimit(1)
         }
     }
 
@@ -187,16 +193,26 @@ public struct TaktTopBarView: View {
 
     private var viewSwitcherMenu: some View {
         Menu {
-            ForEach(CalendarViewMode.menuCases, id: \.self) { mode in
-                Button {
-                    state.selectViewMode(mode)
-                } label: {
-                    HStack {
-                        Text("\(mode.dropdownTitle)\t\(mode.shortcutHint)")
+            viewModeMenuItem(title: "Day", mode: .day, key: "d")
+            viewModeMenuItem(title: "Week", mode: .week, key: "w")
+            viewModeMenuItem(title: "Month", mode: .month, key: "m")
+            viewModeMenuItem(title: "Agenda", mode: .agenda, key: "a")
+
+            Divider()
+
+            Menu("Number of days") {
+                ForEach(2...9, id: \.self) { count in
+                    let mode = CalendarViewMode.customDays(count)
+                    Button {
+                        state.selectViewMode(mode)
+                    } label: {
                         if state.viewMode == mode {
-                            Image(systemName: "checkmark")
+                            Label("\(count) days", systemImage: "checkmark")
+                        } else {
+                            Text("\(count) days")
                         }
                     }
+                    .keyboardShortcut(KeyEquivalent(Character("\(count)")), modifiers: [])
                 }
             }
         } label: {
@@ -212,16 +228,26 @@ public struct TaktTopBarView: View {
             .padding(.horizontal, 10)
             .frame(height: TaktMetrics.controlHeight)
             .background(theme.bgElevated.color)
-            .overlay(
-                RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous)
-                    .strokeBorder(theme.borderSubtle.color, lineWidth: 1)
-            )
             .clipShape(RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous))
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
         .help("Switch Calendar View (D, W, 2–9, M, A)")
+    }
+
+    @ViewBuilder
+    private func viewModeMenuItem(title: String, mode: CalendarViewMode, key: KeyEquivalent) -> some View {
+        Button {
+            state.selectViewMode(mode)
+        } label: {
+            if state.viewMode == mode {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
+        }
+        .keyboardShortcut(key, modifiers: [])
     }
 
     /// Formats the Month, Year, and ISO week pill (`W53`) for a given date.
@@ -295,10 +321,6 @@ private struct TopBarTextButton: View {
                 .padding(.horizontal, 11)
                 .frame(height: TaktMetrics.controlHeight)
                 .background(isHovered ? theme.bgSegmentActive.color : theme.bgElevated.color)
-                .overlay(
-                    RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous)
-                        .strokeBorder(theme.borderSubtle.color, lineWidth: 1)
-                )
                 .clipShape(RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)

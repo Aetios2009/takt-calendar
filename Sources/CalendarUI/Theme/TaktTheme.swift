@@ -79,17 +79,17 @@ public struct TaktEventCardTokens: Sendable, Hashable {
         self.bar = baseAccent
 
         if theme.isDark {
-            self.fillDefault = baseAccent.withOpacity(0.15).composited(over: canvas)
-            self.fillHover = baseAccent.withOpacity(0.23).composited(over: canvas)
-            self.fillSelected = baseAccent.withOpacity(0.29).composited(over: canvas)
-            self.borderDefault = baseAccent.withOpacity(0.18)
-            self.borderHover = baseAccent.withOpacity(0.45)
+            self.fillDefault = baseAccent.withOpacity(0.24).composited(over: canvas)
+            self.fillHover = baseAccent.withOpacity(0.30).composited(over: canvas)
+            self.fillSelected = baseAccent.withOpacity(0.36).composited(over: canvas)
+            self.borderDefault = baseAccent.withOpacity(0.06)
+            self.borderHover = baseAccent.withOpacity(0.28)
             self.textTitle = baseAccent.mixed(with: .white, amount: 0.82)
         } else {
             self.fillDefault = baseAccent.withOpacity(0.11).composited(over: canvas)
             self.fillHover = baseAccent.withOpacity(0.17).composited(over: canvas)
             self.fillSelected = baseAccent.withOpacity(0.23).composited(over: canvas)
-            self.borderDefault = baseAccent.withOpacity(0.20)
+            self.borderDefault = baseAccent.withOpacity(0.08)
             self.borderHover = baseAccent.withOpacity(0.45)
             self.textTitle = baseAccent.mixed(with: TaktColor(hex: "#111214", fallback: .black), amount: 0.72)
         }
