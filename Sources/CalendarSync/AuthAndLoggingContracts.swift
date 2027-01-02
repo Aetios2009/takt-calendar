@@ -80,7 +80,8 @@ public struct OAuthTokens: Codable, Sendable, Equatable {
     }
 
     public func isExpired(leeway: TimeInterval = 120, now: Date = Date()) -> Bool {
-        now.addingTimeInterval(max(0, leeway)) >= expiresAt
+        let safeLeeway = leeway.isFinite ? max(0, leeway) : 0
+        return now.addingTimeInterval(safeLeeway) >= expiresAt
     }
 }
 

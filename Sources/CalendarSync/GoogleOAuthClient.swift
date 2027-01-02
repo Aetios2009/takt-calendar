@@ -55,7 +55,7 @@ public final class GoogleOAuthClient: GoogleOAuthClientProtocol, Sendable {
     }
 
     public static func generateCodeVerifier(byteCount: Int = 32) -> String {
-        base64URLEncode(generateRandomBytes(count: byteCount))
+        base64URLEncode(generateRandomBytesFallback(count: byteCount))
     }
 
     public static func generateCodeChallenge(for verifier: String) -> String {
@@ -64,7 +64,7 @@ public final class GoogleOAuthClient: GoogleOAuthClientProtocol, Sendable {
     }
 
     public static func generateState(byteCount: Int = 32) -> String {
-        base64URLEncode(generateRandomBytes(count: byteCount))
+        base64URLEncode(generateRandomBytesFallback(count: byteCount))
     }
 
     public static func buildAuthorizationURL(
@@ -258,9 +258,9 @@ public final class GoogleOAuthClient: GoogleOAuthClientProtocol, Sendable {
     ) async throws -> (tokens: OAuthTokens, userInfo: GoogleUserInfo) {
         log(.info, "Starting OAuth loopback sign-in", metadata: ["client": config.redactedSummary])
 
-        let codeVerifier = Self.generateCodeVerifier()
+        let codeVerifier = Self.base64URLEncode(try Self.generateRandomBytes(count: 32))
         let codeChallenge = Self.generateCodeChallenge(for: codeVerifier)
-        let expectedState = Self.generateState()
+        let expectedState = Self.base64URLEncode(try Self.generateRandomBytes(count: 32))
 
         let (code, redirectURI) = try await waitForAuthorizationCode(
             config: config,
@@ -347,7 +347,8 @@ public final class GoogleOAuthClient: GoogleOAuthClientProtocol, Sendable {
         let scopes = tokenResponse.scope.map {
             $0.split(whereSeparator: { $0.isWhitespace }).map(String.init)
         } ?? existingTokens.scopes
-        let effectiveExpiresIn = tokenResponse.expiresIn.map { max(0, $0) } ?? 3600
+        let maxExpiresInSeconds = 10 * 365 * 86_400
+        let effectiveExpiresIn = tokenResponse.expiresIn.map { min(max(0, $0), maxExpiresInSeconds) } ?? 3600
         let expiresAt = Date().addingTimeInterval(TimeInterval(effectiveExpiresIn))
 
         log(.info, "OAuth access token refreshed", httpStatus: status)
@@ -501,7 +502,8 @@ public final class GoogleOAuthClient: GoogleOAuthClientProtocol, Sendable {
         let scopes = tokenResponse.scope.map {
             $0.split(whereSeparator: { $0.isWhitespace }).map(String.init)
         } ?? GoogleOAuthClientConfig.defaultScopes
-        let effectiveExpiresIn = tokenResponse.expiresIn.map { max(0, $0) } ?? 3600
+        let maxExpiresInSeconds = 10 * 365 * 86_400
+        let effectiveExpiresIn = tokenResponse.expiresIn.map { min(max(0, $0), maxExpiresInSeconds) } ?? 3600
 
         log(.info, "OAuth token exchange succeeded", httpStatus: status)
         return OAuthTokens(
@@ -543,11 +545,25 @@ public final class GoogleOAuthClient: GoogleOAuthClientProtocol, Sendable {
         return string.addingPercentEncoding(withAllowedCharacters: allowed) ?? string
     }
 
-    private static func generateRandomBytes(count: Int) -> Data {
-        precondition(count > 0, "Random byte count must be positive")
+    private static func generateRandomBytes(count: Int) throws -> Data {
+        guard count > 0 else {
+            throw GoogleOAuthError.listenerFailed("Random byte count must be positive.")
+        }
         var bytes = [UInt8](repeating: 0, count: count)
         let status = SecRandomCopyBytes(kSecRandomDefault, count, &bytes)
-        precondition(status == errSecSuccess, "SecRandomCopyBytes failed with status \(status)")
+        guard status == errSecSuccess else {
+            throw GoogleOAuthError.listenerFailed("SecRandomCopyBytes failed with status \(status).")
+        }
+        return Data(bytes)
+    }
+
+    private static func generateRandomBytesFallback(count: Int) -> Data {
+        let safeCount = max(1, count)
+        if let data = try? generateRandomBytes(count: safeCount) {
+            return data
+        }
+        var rng = SystemRandomNumberGenerator()
+        let bytes = (0..<safeCount).map { _ in UInt8.random(in: .min ... .max, using: &rng) }
         return Data(bytes)
     }
 
@@ -683,12 +699,23 @@ private final class LoopbackSignInSession: @unchecked Sendable {
         logSink: (any RedactedLogSink)?,
         onCleanup: @escaping @Sendable (LoopbackSignInSession) -> Void
     ) {
-        lock.withLock {
+        let earlyFailure: GoogleOAuthError? = lock.withLock {
+            if isFinished {
+                return .cancelled
+            }
             self.continuation = continuation
             self.logSink = logSink
             self.onCleanup = onCleanup
+            return nil
+        }
+        if let earlyFailure {
+            continuation.resume(throwing: earlyFailure)
+            return
         }
 
+        let safeTimeout: TimeInterval = (timeoutSeconds.isFinite && timeoutSeconds >= 0)
+            ? min(timeoutSeconds, 3600)
+            : 180
         let workItem = DispatchWorkItem { [weak self] in
             self?.log(.warning, "OAuth loopback sign-in timed out")
             self?.finish(with: .failure(.timeout))
@@ -696,7 +723,7 @@ private final class LoopbackSignInSession: @unchecked Sendable {
         lock.withLock {
             self.timeoutWorkItem = workItem
         }
-        queue.asyncAfter(deadline: .now() + max(0, timeoutSeconds), execute: workItem)
+        queue.asyncAfter(deadline: .now() + safeTimeout, execute: workItem)
 
         listener.stateUpdateHandler = { [weak self] state in
             guard let self else { return }
@@ -860,7 +887,18 @@ private final class LoopbackSignInSession: @unchecked Sendable {
         expectedState: String,
         activateAppHandler: @escaping @Sendable () -> Void
     ) {
-        let remaining = max(1, Self.maxRequestBytes - buffer.count)
+        if buffer.count >= Self.maxRequestBytes {
+            sendResponse(
+                on: connection,
+                statusLine: "431 Request Header Fields Too Large",
+                contentType: "text/plain; charset=utf-8",
+                body: "Request Header Fields Too Large"
+            ) {
+                connection.cancel()
+            }
+            return
+        }
+        let remaining = Self.maxRequestBytes - buffer.count
         connection.receive(minimumIncompleteLength: 1, maximumLength: remaining) { [weak self] data, _, isComplete, error in
             guard let self else {
                 connection.cancel()
