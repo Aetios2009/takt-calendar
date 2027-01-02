@@ -15,8 +15,11 @@ import UserNotifications
 public final class NotificationScheduler: NSObject, UNUserNotificationCenterDelegate {
     private nonisolated static let eventIDUserInfoKey = "takt.eventID"
     private nonisolated static let occurrenceStartUserInfoKey = "takt.occurrenceStart"
+    private nonisolated static let minValidEpoch: TimeInterval = -2_208_988_800 // 1900-01-01T00:00:00Z
+    private nonisolated static let maxValidEpoch: TimeInterval = 7_258_118_400 // 2200-01-01T00:00:00Z
 
     private let centerProvider: () -> UNUserNotificationCenter?
+    private var reconcileGeneration: UInt64 = 0
     public var onOpenEvent: ((UUID, Date?) -> Void)?
 
     public init(
@@ -28,7 +31,8 @@ public final class NotificationScheduler: NSObject, UNUserNotificationCenterDele
         } else {
             // Guard against `UNUserNotificationCenter.current()` throwing when run unbundled via `swift run`.
             self.centerProvider = {
-                guard Bundle.main.bundleURL.pathExtension.lowercased() == "app" else {
+                guard Bundle.main.bundleURL.pathExtension.lowercased() == "app",
+                      Bundle.main.bundleIdentifier != nil else {
                     return nil
                 }
                 return UNUserNotificationCenter.current()
@@ -74,8 +78,12 @@ public final class NotificationScheduler: NSObject, UNUserNotificationCenterDele
         visibleCalendarIDs: Set<UUID>? = nil,
         uses24HourTime: Bool = false
     ) async {
+        reconcileGeneration &+= 1
+        let generation = reconcileGeneration
+
         guard let center = centerProvider() else { return }
         let status = await authorizationStatus(from: center)
+        guard generation == reconcileGeneration, !Task.isCancelled else { return }
         guard status == .authorized || status == .provisional else {
             return
         }
@@ -91,6 +99,8 @@ public final class NotificationScheduler: NSObject, UNUserNotificationCenterDele
         )
 
         let existingIDs = Set(await pendingRequestIdentifiers(from: center))
+        guard generation == reconcileGeneration, !Task.isCancelled else { return }
+
         let diff = ReminderSchedulePlanner.reconcile(
             existingPendingIDs: existingIDs,
             desired: desired
@@ -101,7 +111,8 @@ public final class NotificationScheduler: NSObject, UNUserNotificationCenterDele
         }
 
         for reminder in diff.toUpsert {
-            let request = makeNotificationRequest(for: reminder)
+            guard generation == reconcileGeneration, !Task.isCancelled else { return }
+            guard let request = makeNotificationRequest(for: reminder) else { continue }
             do {
                 try await center.add(request)
             } catch {
@@ -149,11 +160,20 @@ public final class NotificationScheduler: NSObject, UNUserNotificationCenterDele
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         let userInfo = response.notification.request.content.userInfo
-        let eventIDString = userInfo[Self.eventIDUserInfoKey] as? String
-        let occurrenceTimestamp = userInfo[Self.occurrenceStartUserInfoKey] as? TimeInterval
+        let eventIDString = (userInfo[Self.eventIDUserInfoKey] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawTimestamp = userInfo[Self.occurrenceStartUserInfoKey] as? TimeInterval
 
         if let eventIDString, let eventID = UUID(uuidString: eventIDString) {
-            let occurrenceDate = occurrenceTimestamp.map { Date(timeIntervalSince1970: $0) }
+            let occurrenceDate: Date?
+            if let timestamp = rawTimestamp,
+               timestamp.isFinite,
+               timestamp >= Self.minValidEpoch,
+               timestamp <= Self.maxValidEpoch {
+                occurrenceDate = Date(timeIntervalSince1970: timestamp)
+            } else {
+                occurrenceDate = nil
+            }
             Task { @MainActor [weak self] in
                 self?.onOpenEvent?(eventID, occurrenceDate)
             }
@@ -163,16 +183,13 @@ public final class NotificationScheduler: NSObject, UNUserNotificationCenterDele
 
     // MARK: - Helpers
 
-    private func makeNotificationRequest(for reminder: PlannedReminder) -> UNNotificationRequest {
-        let content = UNMutableNotificationContent()
-        content.title = reminder.title
-        content.body = reminder.body
-        content.sound = .default
-        content.interruptionLevel = .active
-        content.userInfo = [
-            Self.eventIDUserInfoKey: reminder.eventID.uuidString,
-            Self.occurrenceStartUserInfoKey: reminder.occurrenceStart.timeIntervalSince1970
-        ]
+    private func makeNotificationRequest(for reminder: PlannedReminder) -> UNNotificationRequest? {
+        let fireEpoch = reminder.fireDate.timeIntervalSince1970
+        guard fireEpoch.isFinite,
+              fireEpoch >= Self.minValidEpoch,
+              fireEpoch <= Self.maxValidEpoch else {
+            return nil
+        }
 
         var calendar = Calendar.current
         calendar.timeZone = .current
@@ -180,7 +197,30 @@ public final class NotificationScheduler: NSObject, UNUserNotificationCenterDele
             [.year, .month, .day, .hour, .minute, .second],
             from: reminder.fireDate
         )
+        guard components.year != nil,
+              components.month != nil,
+              components.day != nil,
+              components.hour != nil,
+              components.minute != nil,
+              components.second != nil else {
+            return nil
+        }
         components.timeZone = calendar.timeZone
+
+        let content = UNMutableNotificationContent()
+        content.title = reminder.title
+        content.body = reminder.body
+        content.sound = .default
+        content.interruptionLevel = .active
+        var info: [AnyHashable: Any] = [
+            Self.eventIDUserInfoKey: reminder.eventID.uuidString
+        ]
+        let occEpoch = reminder.occurrenceStart.timeIntervalSince1970
+        if occEpoch.isFinite, occEpoch >= Self.minValidEpoch, occEpoch <= Self.maxValidEpoch {
+            info[Self.occurrenceStartUserInfoKey] = occEpoch
+        }
+        content.userInfo = info
+
         let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
         return UNNotificationRequest(identifier: reminder.id, content: content, trigger: trigger)
     }

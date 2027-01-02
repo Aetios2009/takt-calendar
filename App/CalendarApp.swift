@@ -10,9 +10,12 @@ final class TaktAppDelegate: NSObject, NSApplicationDelegate {
     weak var controller: TaktAppController?
     private var windowKeyObserver: (any NSObjectProtocol)?
     private var windowCloseObserver: (any NSObjectProtocol)?
+    private var windowVisibilityTask: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         controller?.start()
+
+        removeWindowObservers()
 
         windowKeyObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didBecomeKeyNotification,
@@ -31,12 +34,17 @@ final class TaktAppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                // Defer briefly until AppKit updates `isVisible`.
-                try? await Task.sleep(for: .milliseconds(50))
-                let hasMain = NSApp.windows.contains { win in
-                    win.isVisible && win.canBecomeMain && win.title == "Takt"
+                self.windowVisibilityTask?.cancel()
+                self.windowVisibilityTask = Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    // Defer briefly until AppKit updates `isVisible`.
+                    try? await Task.sleep(for: .milliseconds(50))
+                    guard !Task.isCancelled, let app = NSApp else { return }
+                    let hasMain = app.windows.contains { win in
+                        win.isVisible && win.canBecomeMain && win.title == "Takt"
+                    }
+                    self.controller?.handleWindowVisibilityChanged(hasVisibleWindows: hasMain)
                 }
-                self.controller?.handleWindowVisibilityChanged(hasVisibleWindows: hasMain)
             }
         }
     }
@@ -54,11 +62,20 @@ final class TaktAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        windowVisibilityTask?.cancel()
+        windowVisibilityTask = nil
+        removeWindowObservers()
+        controller?.stop()
+    }
+
+    private func removeWindowObservers() {
         if let windowKeyObserver {
             NotificationCenter.default.removeObserver(windowKeyObserver)
+            self.windowKeyObserver = nil
         }
         if let windowCloseObserver {
             NotificationCenter.default.removeObserver(windowCloseObserver)
+            self.windowCloseObserver = nil
         }
     }
 }

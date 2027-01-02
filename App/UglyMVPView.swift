@@ -56,6 +56,7 @@ final class UglyMVPViewModel: ObservableObject {
     nonisolated(unsafe) private var logStreamTask: Task<Void, Never>?
     nonisolated(unsafe) private var networkStreamTask: Task<Void, Never>?
     nonisolated(unsafe) private var coordinatorStreamTask: Task<Void, Never>?
+    private var isPresentingModal = false
 
     init() {
         let databaseManager: DatabaseManager
@@ -64,8 +65,32 @@ final class UglyMVPViewModel: ObservableObject {
             databaseManager = try DatabaseManager(path: dbURL.path)
         } catch {
             // Fallback only if Application Support is unavailable
-            // swiftlint:disable:next force_try
-            databaseManager = try! DatabaseManager(inMemory: true)
+            do {
+                databaseManager = try DatabaseManager(inMemory: true)
+            } catch let inMemoryError {
+                let tempURL = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("takt-ugly-mvp-fallback-\(UUID().uuidString).sqlite")
+                do {
+                    databaseManager = try DatabaseManager(path: tempURL.path)
+                } catch let tempError {
+                    if let app = NSApp, Thread.isMainThread {
+                        let alert = NSAlert()
+                        alert.alertStyle = .critical
+                        alert.messageText = "Takt Diagnostics could not initialize storage"
+                        alert.informativeText = """
+                            Failed to open local, in-memory, and temporary fallback databases.
+
+                            Primary: \(error.localizedDescription)
+                            In-memory: \(inMemoryError.localizedDescription)
+                            Temporary: \(tempError.localizedDescription)
+                            """
+                        alert.addButton(withTitle: "Quit")
+                        alert.runModal()
+                        app.terminate(nil)
+                    }
+                    exit(EXIT_FAILURE)
+                }
+            }
         }
         let store = EventStore(databaseManager: databaseManager)
         let keychain = KeychainStore()
@@ -211,6 +236,9 @@ final class UglyMVPViewModel: ObservableObject {
     }
 
     func importClientSecretJSON() {
+        guard !isPresentingModal else { return }
+        isPresentingModal = true
+        defer { isPresentingModal = false }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
@@ -618,6 +646,9 @@ final class UglyMVPViewModel: ObservableObject {
     }
 
     func exportLogs() {
+        guard !isPresentingModal else { return }
+        isPresentingModal = true
+        defer { isPresentingModal = false }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.plainText]
         panel.nameFieldStringValue = "takt-redacted-logs.txt"
