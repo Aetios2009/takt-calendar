@@ -38,7 +38,12 @@ struct TaktAppMarkView: View {
                 let w = proxy.size.width
                 let h = proxy.size.height
                 let inset = w * 0.22
-                let frameRect = CGRect(x: inset, y: inset, width: w - inset * 2, height: h - inset * 2)
+                let frameRect = CGRect(
+                    x: inset,
+                    y: inset,
+                    width: max(0, w - inset * 2),
+                    height: max(0, h - inset * 2)
+                )
 
                 Path { path in
                     path.addRoundedRect(in: frameRect, cornerSize: CGSize(width: w * 0.08, height: w * 0.08))

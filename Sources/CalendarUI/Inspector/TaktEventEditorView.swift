@@ -63,6 +63,13 @@ public struct TaktEventEditorView: View {
 
     private var activeOccurrence: EventOccurrence? {
         guard let eventID = state.editorPresentation.eventID ?? state.selectedEventID else { return nil }
+        if let originalStart = draft?.originalOccurrenceStart,
+           draft?.existingEventID == eventID,
+           let exactMatch = state.occurrences.first(where: {
+               $0.masterEvent.id == eventID && abs($0.occurrenceStart.timeIntervalSince(originalStart)) < 1.0
+           }) {
+            return exactMatch
+        }
         return state.occurrences.first { $0.masterEvent.id == eventID }
     }
 
@@ -187,11 +194,29 @@ public struct TaktEventEditorView: View {
             if let newDraft,
                newDraft.id != draft?.id,
                newDraft.existingEventID == state.editorPresentation.eventID {
+                clearTransientDialogs()
                 draft = newDraft
                 originalDraft = newDraft
                 selectedSendUpdates = state.preferences.defaultSendUpdates
                 validationMessage = nil
                 isTitleFocused = newDraft.existingEventID == nil && layoutMode != .quickLook
+            } else if newDraft == nil && draft?.existingEventID == nil && state.editorPresentation.eventID == nil {
+                clearTransientDialogs()
+                draft = nil
+                originalDraft = nil
+                validationMessage = nil
+            }
+        }
+        .onChange(of: state.calendars) { _, newCalendars in
+            guard let current = draft else { return }
+            if !newCalendars.contains(where: { $0.id == current.calendarID }) {
+                clearTransientDialogs()
+                validationMessage = "This calendar is no longer available. Choose another calendar to save."
+            }
+        }
+        .onChange(of: draft == nil) { _, isNil in
+            if isNil {
+                clearTransientDialogs()
             }
         }
         .onChange(of: state.attendeesByEventID) { _, newMap in
@@ -261,7 +286,8 @@ public struct TaktEventEditorView: View {
                 executePendingAction()
             }
         } message: {
-            Text("This removes \"\(draft?.title.isEmpty == false ? draft!.title : "this event")\" from your calendar.")
+            let trimmedTitle = draft?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            Text("This removes \"\(trimmedTitle.isEmpty ? "this event" : trimmedTitle)\" from your calendar.")
         }
     }
 
@@ -724,6 +750,7 @@ public struct TaktEventEditorView: View {
                     copiedLink = true
                     Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        guard !Task.isCancelled else { return }
                         copiedLink = false
                     }
                 } label: {
@@ -1119,6 +1146,7 @@ public struct TaktEventEditorView: View {
     // MARK: - Actions & Guards
 
     private func loadActiveDraft() {
+        clearTransientDialogs()
         selectedSendUpdates = state.preferences.defaultSendUpdates
         validationMessage = nil
         isShowingDurationChips = false
@@ -1148,6 +1176,19 @@ public struct TaktEventEditorView: View {
         originalDraft = nil
     }
 
+    private func clearTransientDialogs() {
+        pendingAction = nil
+        isShowingRecurringDialog = false
+        isShowingSendUpdatesDialog = false
+        isShowingDeleteConfirm = false
+        isShowingDatePicker = false
+        isShowingTimeZonePicker = false
+        isShowingCustomRRULE = false
+        isShowingDurationChips = false
+        timeZoneSearch = ""
+        newGuestEmail = ""
+    }
+
     private func handleClose() {
         if let draft, EventEditorLogic.shouldDiscardEmptyNewDraft(draft: draft) {
             state.activeDraft = nil
@@ -1167,6 +1208,11 @@ public struct TaktEventEditorView: View {
             draft = current
         }
 
+        guard !isReadOnly else { return }
+        if activeCalendar == nil && !state.calendars.isEmpty {
+            validationMessage = "This calendar is no longer available. Choose another calendar to save."
+            return
+        }
         if let error = EventEditorLogic.validationError(for: current, calendar: activeCalendar) {
             validationMessage = error
             return
@@ -1367,7 +1413,7 @@ private struct CustomRRULEBuilderView: View {
         self.onCancel = onCancel
 
         let existing = currentRRULE.flatMap(RecurrenceRule.init(rruleString:))
-        _interval = State(initialValue: existing?.interval ?? 1)
+        _interval = State(initialValue: max(1, min(99, existing?.interval ?? 1)))
         _frequency = State(initialValue: existing?.frequency ?? .weekly)
         if let days = existing?.byDay, !days.isEmpty {
             _selectedWeekdays = State(initialValue: Set(days.map(\.weekday)))
@@ -1379,7 +1425,7 @@ private struct CustomRRULEBuilderView: View {
         _endDate = State(initialValue: existing?.until ?? Calendar.current.date(byAdding: .month, value: 3, to: startDate) ?? startDate)
         if let count = existing?.count {
             _endMode = State(initialValue: .afterCount)
-            _occurrenceCount = State(initialValue: count)
+            _occurrenceCount = State(initialValue: max(1, min(999, count)))
         } else if existing?.until != nil {
             _endMode = State(initialValue: .onDate)
         }

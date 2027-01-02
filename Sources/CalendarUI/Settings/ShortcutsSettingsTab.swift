@@ -5,12 +5,13 @@ struct ShortcutsSettingsTab: View {
     @Environment(\.taktTheme) private var theme
 
     private struct ShortcutItem: Identifiable {
-        let id = UUID()
+        let id: String
         let keys: [String]
         let separator: String
         let action: String
 
         init(_ keys: [String], separator: String = "", _ action: String) {
+            self.id = "\(action)|\(keys.joined(separator: ","))"
             self.keys = keys
             self.separator = separator
             self.action = action
