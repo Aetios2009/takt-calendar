@@ -214,11 +214,13 @@ public enum TaktMonthLayoutEngine {
                 rowEnds[row] = span.endCol
                 break
             }
-            if chosenRow == nil {
-                chosenRow = rowEnds.count
+            let row: Int
+            if let existingRow = chosenRow {
+                row = existingRow
+            } else {
+                row = rowEnds.count
                 rowEnds.append(span.endCol)
             }
-            let row = chosenRow!
             for col in span.startCol..<span.endCol {
                 spanRowCountByCol[col] = max(spanRowCountByCol[col], row + 1)
             }

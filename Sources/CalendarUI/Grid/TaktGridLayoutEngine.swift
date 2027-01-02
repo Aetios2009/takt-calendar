@@ -206,12 +206,15 @@ public enum TaktGridLayoutEngine {
                         slicesByColumn[col].append(slice)
                         break
                     }
-                    if chosenColumn == nil {
-                        chosenColumn = columnEnds.count
+                    let resolvedColumn: Int
+                    if let existingColumn = chosenColumn {
+                        resolvedColumn = existingColumn
+                    } else {
+                        resolvedColumn = columnEnds.count
                         columnEnds.append(slice.effectiveEndMinute)
                         slicesByColumn.append([slice])
                     }
-                    assignedColumns.append(chosenColumn!)
+                    assignedColumns.append(resolvedColumn)
                 }
 
                 let totalColumns = max(1, columnEnds.count)
@@ -326,8 +329,11 @@ public enum TaktGridLayoutEngine {
                 rowEnds[row] = slice.endDay
                 break
             }
-            if chosenRow == nil {
-                chosenRow = rowEnds.count
+            let resolvedRow: Int
+            if let existingRow = chosenRow {
+                resolvedRow = existingRow
+            } else {
+                resolvedRow = rowEnds.count
                 rowEnds.append(slice.endDay)
             }
             placed.append(
@@ -335,7 +341,7 @@ public enum TaktGridLayoutEngine {
                     event: slice.event,
                     startDayIndex: slice.startDay,
                     endDayIndex: slice.endDay,
-                    rowIndex: chosenRow!
+                    rowIndex: resolvedRow
                 )
             )
         }
