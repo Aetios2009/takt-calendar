@@ -370,7 +370,8 @@ public final class TimeGutterView: NSView {
             NSRect(x: dividerX, y: 0, width: px, height: headerHeight).fill()
             NSRect(x: edgeX, y: 0, width: px, height: headerHeight).fill()
             theme.borderSubtle.nsColor.setFill()
-            NSRect(x: 0, y: headerHeight - px, width: bounds.width, height: px).fill()
+            let headerBottomY = floor((headerHeight - px) * scale) / scale
+            NSRect(x: 0, y: headerBottomY, width: bounds.width, height: px).fill()
         }
     }
 }

@@ -18,6 +18,7 @@ public struct TaktMonthView: View {
     @State private var hoveredDay: Date?
     @State private var hoveredOverflowDay: Date?
     @State private var selectedOccurrenceID: String?
+    @State private var lastMonthShiftDirection: Int = 1
 
     public init(
         state: CalendarAppState,
@@ -56,7 +57,9 @@ public struct TaktMonthView: View {
             calendar: calendar
         )
         let headers = TaktMonthLayoutEngine.weekdayHeaders(weekStartsOn: state.preferences.weekStartsOn)
+        let anchorYear = calendar.component(.year, from: state.selectedDate)
         let anchorMonth = calendar.component(.month, from: state.selectedDate)
+        let monthTransitionID = "\(anchorYear)-\(anchorMonth)"
         let today = Date()
         let now = today
 
@@ -83,9 +86,41 @@ public struct TaktMonthView: View {
                         .frame(height: rowHeight)
                     }
                 }
+                .id(monthTransitionID)
+                .transition(monthTransition)
+            }
+            .clipped()
+            .overlay {
+                MonthScrollWheelOverlay { delta in
+                    shiftMonth(by: delta)
+                }
+                .allowsHitTesting(false)
             }
         }
         .background(theme.bgCanvas.color)
+    }
+
+    private var monthTransition: AnyTransition {
+        if reduceMotion {
+            return .identity
+        }
+        let forward = lastMonthShiftDirection >= 0
+        return .asymmetric(
+            insertion: .opacity.combined(with: .offset(x: forward ? 18 : -18, y: 0)),
+            removal: .opacity.combined(with: .offset(x: forward ? -18 : 18, y: 0))
+        )
+    }
+
+    private func shiftMonth(by delta: Int) {
+        guard delta != 0 else { return }
+        lastMonthShiftDirection = delta > 0 ? 1 : -1
+        if reduceMotion {
+            state.stepPeriod(by: delta, calendar: calendar)
+        } else {
+            withAnimation(.easeOut(duration: 0.22)) {
+                state.stepPeriod(by: delta, calendar: calendar)
+            }
+        }
     }
 
     // MARK: - Weekday Strip
@@ -778,5 +813,132 @@ public struct TaktMonthView: View {
                 Text(title)
             }
         }
+    }
+}
+
+/// Lightweight AppKit scroll-wheel monitor overlay that converts vertical and horizontal
+/// trackpad/wheel gestures inside the month grid into single-month navigation steps.
+private struct MonthScrollWheelOverlay: NSViewRepresentable {
+    let onShiftMonth: @MainActor (Int) -> Void
+
+    func makeNSView(context: Context) -> MonthScrollWheelMonitorView {
+        let view = MonthScrollWheelMonitorView()
+        view.onShiftMonth = onShiftMonth
+        return view
+    }
+
+    func updateNSView(_ nsView: MonthScrollWheelMonitorView, context: Context) {
+        nsView.onShiftMonth = onShiftMonth
+    }
+}
+
+private final class MonthScrollWheelMonitorView: NSView {
+    var onShiftMonth: (@MainActor (Int) -> Void)?
+
+    nonisolated(unsafe) private var eventMonitor: Any?
+    private var accumulatedDeltaX: CGFloat = 0
+    private var accumulatedDeltaY: CGFloat = 0
+    private var lastShiftTimestamp: TimeInterval = 0
+    private var didShiftInCurrentGesture = false
+
+    private let cooldownSeconds: TimeInterval = 0.28
+    private let trackpadThreshold: CGFloat = 24
+    private let wheelThreshold: CGFloat = 0.5
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            installMonitorIfNeeded()
+        } else {
+            removeMonitor()
+        }
+    }
+
+    deinit {
+        if let monitor = eventMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+    }
+
+    private func installMonitorIfNeeded() {
+        guard eventMonitor == nil else { return }
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self else { return event }
+            return self.handleScrollWheel(event) ? nil : event
+        }
+    }
+
+    private func removeMonitor() {
+        if let monitor = eventMonitor {
+            NSEvent.removeMonitor(monitor)
+            eventMonitor = nil
+        }
+        resetGestureState()
+    }
+
+    private func resetGestureState() {
+        accumulatedDeltaX = 0
+        accumulatedDeltaY = 0
+        didShiftInCurrentGesture = false
+    }
+
+    private func handleScrollWheel(_ event: NSEvent) -> Bool {
+        guard let window, event.window === window else { return false }
+        let localPoint = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(localPoint) else { return false }
+
+        // Ignore deceleration momentum so one flick never skips multiple months.
+        if !event.momentumPhase.isEmpty {
+            return false
+        }
+
+        if event.phase == .began {
+            resetGestureState()
+        }
+
+        if event.phase == .ended || event.phase == .cancelled {
+            resetGestureState()
+            return false
+        }
+
+        if didShiftInCurrentGesture {
+            return true
+        }
+
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastShiftTimestamp < cooldownSeconds {
+            return true
+        }
+
+        let threshold = event.hasPreciseScrollingDeltas ? trackpadThreshold : wheelThreshold
+        accumulatedDeltaX += event.scrollingDeltaX
+        accumulatedDeltaY += event.scrollingDeltaY
+
+        let absX = abs(accumulatedDeltaX)
+        let absY = abs(accumulatedDeltaY)
+        let dominantDelta: CGFloat
+        if absX > absY {
+            guard absX >= threshold else { return true }
+            dominantDelta = accumulatedDeltaX
+        } else {
+            guard absY >= threshold else { return true }
+            dominantDelta = accumulatedDeltaY
+        }
+
+        // Scroll down / swipe left (negative delta) → next month (+1).
+        // Scroll up / swipe right (positive delta) → previous month (-1).
+        let direction = dominantDelta < 0 ? 1 : -1
+        accumulatedDeltaX = 0
+        accumulatedDeltaY = 0
+        lastShiftTimestamp = now
+        if !event.phase.isEmpty {
+            didShiftInCurrentGesture = true
+        }
+        onShiftMonth?(direction)
+        return true
     }
 }

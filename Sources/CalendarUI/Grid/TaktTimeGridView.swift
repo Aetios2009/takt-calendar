@@ -43,7 +43,7 @@ public struct TaktTimeGridView: NSViewRepresentable {
 
         let range = state.visibleDateRange
         let startDay = calendar.startOfDay(for: range.start)
-        let columnCount = max(1, min(9, state.viewMode.columnCount ?? 7))
+        let columnCount = max(1, min(31, state.viewMode.columnCount ?? 7))
         let days: [Date] = (0..<columnCount).compactMap { offset in
             calendar.date(byAdding: .day, value: offset, to: startDay)
         }
@@ -149,6 +149,13 @@ public struct TaktTimeGridView: NSViewRepresentable {
             onDrillDownDay: { day in
                 state.selectedDate = day
                 state.selectViewMode(.day, calendar: calendar)
+            },
+            onChangeDayCount: { delta in
+                let current = state.viewMode.columnCount ?? 7
+                let next = max(1, min(31, current + delta))
+                guard next != current else { return }
+                let targetMode: CalendarViewMode = next == 1 ? .day : (next == 7 ? .week : .customDays(next))
+                state.selectViewMode(targetMode, calendar: calendar)
             }
         )
 

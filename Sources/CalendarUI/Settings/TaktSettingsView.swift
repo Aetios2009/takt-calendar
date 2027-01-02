@@ -89,7 +89,7 @@ public final class SystemLaunchAtLoginService: LaunchAtLoginServicing {
     }
 }
 
-// MARK: - Root Settings View (`540 × 440 pt`, 3 Tabs)
+// MARK: - Root Settings View (`560 × 540 pt`, 3 Tabs)
 
 /// Compact native macOS Settings view (`VISUAL_SPEC.md` §11) with 3 focused tabs:
 /// `General` (incl. 4×2 Theme Picker), `Accounts`, and read-only `Shortcuts`.
@@ -102,6 +102,7 @@ public struct TaktSettingsView: View {
     private let onSelectBYOOAuthFile: (() -> Void)?
     private let onResetBYOClient: (() -> Void)?
     private let onCancelGoogleSignIn: (() -> Void)?
+    @State private var hostingWindowRef = SettingsHostingWindowRef()
 
     public init(
         state: CalendarAppState,
@@ -124,6 +125,7 @@ public struct TaktSettingsView: View {
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) private var dismiss
     private var theme: TaktTheme {
         state.resolvedTheme
     }
@@ -131,7 +133,7 @@ public struct TaktSettingsView: View {
     public var body: some View {
         let currentTheme = theme
         VStack(spacing: 0) {
-            settingsTabBar(theme: currentTheme)
+            settingsHeaderBar(theme: currentTheme)
 
             Group {
                 switch state.activeSettingsTab {
@@ -161,28 +163,57 @@ public struct TaktSettingsView: View {
         }
         .animation(MotionSpec.animation(MotionSpec.tabCrossfade, reduceMotion: reduceMotion), value: state.activeSettingsTab)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .frame(width: TaktMetrics.settingsWidth, height: max(TaktMetrics.settingsHeight, 490))
+        .frame(width: max(TaktMetrics.settingsWidth, 560), height: max(TaktMetrics.settingsHeight, 540))
         .background(currentTheme.bgCanvas.color)
-        .background(SettingsWindowAppearanceConfigurator(theme: currentTheme))
+        .background(SettingsWindowAppearanceConfigurator(theme: currentTheme, windowRef: hostingWindowRef))
         .taktTheme(currentTheme)
         .preferredColorScheme(currentTheme.colorScheme)
         .accessibilityIdentifier(TaktAccessibilityID.Settings.root)
     }
 
-    private func settingsTabBar(theme currentTheme: TaktTheme) -> some View {
-        HStack(spacing: 4) {
-            settingsTabButton(.general, id: TaktAccessibilityID.Settings.tabGeneral, theme: currentTheme)
-            settingsTabButton(.accounts, id: TaktAccessibilityID.Settings.tabAccounts, theme: currentTheme)
-            settingsTabButton(.shortcuts, id: TaktAccessibilityID.Settings.tabShortcuts, theme: currentTheme)
+    private func settingsHeaderBar(theme currentTheme: TaktTheme) -> some View {
+        ZStack {
+            HStack(spacing: 3) {
+                settingsTabButton(.general, id: TaktAccessibilityID.Settings.tabGeneral, theme: currentTheme)
+                settingsTabButton(.accounts, id: TaktAccessibilityID.Settings.tabAccounts, theme: currentTheme)
+                settingsTabButton(.shortcuts, id: TaktAccessibilityID.Settings.tabShortcuts, theme: currentTheme)
+            }
+            .padding(3)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(currentTheme.bgCanvas.color.opacity(currentTheme.isDark ? 0.55 : 0.7))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(currentTheme.borderSubtle.color, lineWidth: 1)
+            )
+
+            HStack {
+                Text("Settings")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(currentTheme.textSecondary.color)
+
+                Spacer()
+
+                SettingsCloseButton(theme: currentTheme, action: closeSettings)
+            }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .center)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity)
         .background(currentTheme.bgSidebar.color)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(currentTheme.borderSubtle.color)
                 .frame(height: 1)
+        }
+    }
+
+    private func closeSettings() {
+        if let window = hostingWindowRef.window {
+            window.close()
+        } else {
+            dismiss()
         }
     }
 
@@ -198,6 +229,45 @@ public struct TaktSettingsView: View {
     }
 }
 
+@MainActor
+private final class SettingsHostingWindowRef {
+    weak var window: NSWindow?
+}
+
+private struct SettingsCloseButton: View {
+    let theme: TaktTheme
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Text("Done")
+                    .font(.system(size: 12, weight: .medium))
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .semibold))
+            }
+            .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textSecondary.color)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(isHovered ? theme.bgHover.color : theme.bgElevated.color)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(isHovered ? theme.borderStrong.color : theme.borderSubtle.color, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut(.cancelAction)
+        .onHover { isHovered = $0 }
+        .help("Close Settings (Esc)")
+        .accessibilityLabel("Close Settings")
+    }
+}
+
 private struct SettingsTabButton: View {
     let tab: SettingsTab
     let isSelected: Bool
@@ -208,24 +278,24 @@ private struct SettingsTabButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: 5.5) {
                 Image(systemName: tab.systemImage)
-                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
                 Text(tab.displayName)
-                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
             }
             .foregroundStyle(isSelected ? theme.textPrimary.color : (isHovered ? theme.textPrimary.color : theme.textSecondary.color))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 5.5)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
                     .fill(isSelected ? theme.bgElevated.color : (isHovered ? theme.bgHover.color : Color.clear))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
                     .strokeBorder(isSelected ? theme.borderSubtle.color : Color.clear, lineWidth: 1)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
@@ -236,20 +306,24 @@ private struct SettingsTabButton: View {
 
 private struct SettingsWindowAppearanceConfigurator: NSViewRepresentable {
     let theme: TaktTheme
+    let windowRef: SettingsHostingWindowRef
 
     func makeNSView(context: Context) -> WindowObserverView {
         let view = WindowObserverView()
         view.theme = theme
+        view.windowRef = windowRef
         return view
     }
 
     func updateNSView(_ nsView: WindowObserverView, context: Context) {
         nsView.theme = theme
+        nsView.windowRef = windowRef
         nsView.applyAppearance()
     }
 
     final class WindowObserverView: NSView {
         var theme: TaktTheme = .taktDark
+        var windowRef: SettingsHostingWindowRef?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -258,6 +332,7 @@ private struct SettingsWindowAppearanceConfigurator: NSViewRepresentable {
 
         func applyAppearance() {
             guard let window else { return }
+            windowRef?.window = window
             let targetAppearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
             if window.appearance != targetAppearance {
                 window.appearance = targetAppearance
@@ -287,22 +362,22 @@ struct SettingsSectionCard<Content: View>: View {
             if let title {
                 Text(title.uppercased())
                     .font(.system(size: 10, weight: .semibold))
-                    .tracking(0.7)
+                    .tracking(0.75)
                     .foregroundStyle(theme.textMuted.color)
-                    .padding(.horizontal, 2)
+                    .padding(.horizontal, 3)
             }
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 11) {
                 content
             }
-            .padding(12)
+            .padding(13)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(theme.bgElevated.color)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(theme.borderSubtle.color, lineWidth: 1)
             )
         }

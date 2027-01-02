@@ -20,6 +20,18 @@ public struct TaktMainShellView<Canvas: View>: View {
     @State private var lastEKeyTimestamp: Date?
     @State private var copiedEventID: UUID?
     @State private var lastUndoAction: (() -> Void)?
+    @State private var dragSidebarWidth: CGFloat?
+    @State private var dragInspectorWidth: CGFloat?
+    @State private var dragStartSidebarWidth: CGFloat?
+    @State private var dragStartInspectorWidth: CGFloat?
+
+    private var sidebarMinWidth: CGFloat { 180 }
+    private var sidebarMaxWidth: CGFloat { 320 }
+    private var sidebarDefaultWidth: CGFloat { 220 }
+    private var inspectorMinWidth: CGFloat { 240 }
+    private var inspectorMaxWidth: CGFloat { 400 }
+    private var inspectorDefaultWidth: CGFloat { 280 }
+    private var snapThreshold: CGFloat { 6 }
 
     public init(
         state: CalendarAppState,
@@ -83,21 +95,109 @@ public struct TaktMainShellView<Canvas: View>: View {
         .preferredColorScheme(theme.colorScheme)
     }
 
+    private var activeSidebarWidth: CGFloat {
+        Self.clampedSnappedWidth(
+            dragSidebarWidth ?? state.preferences.sidebarWidth,
+            min: sidebarMinWidth,
+            max: sidebarMaxWidth,
+            snapTarget: sidebarDefaultWidth
+        )
+    }
+
+    private var activeInspectorWidth: CGFloat {
+        Self.clampedSnappedWidth(
+            dragInspectorWidth ?? state.preferences.inspectorWidth,
+            min: inspectorMinWidth,
+            max: inspectorMaxWidth,
+            snapTarget: inspectorDefaultWidth
+        )
+    }
+
+    private static func clampedSnappedWidth(
+        _ raw: CGFloat,
+        min minWidth: CGFloat,
+        max maxWidth: CGFloat,
+        snapTarget: CGFloat
+    ) -> CGFloat {
+        let clamped = Swift.min(Swift.max(raw, minWidth), maxWidth)
+        if abs(clamped - snapTarget) <= 6 {
+            return snapTarget
+        }
+        return clamped
+    }
+
+    private func persistSidebarWidth(_ width: CGFloat) {
+        let clamped = Self.clampedSnappedWidth(
+            width,
+            min: sidebarMinWidth,
+            max: sidebarMaxWidth,
+            snapTarget: sidebarDefaultWidth
+        )
+        var updated = state.preferences
+        updated.sidebarWidth = clamped
+        state.preferences = updated
+        actionDelegate.updatePreferences(updated)
+    }
+
+    private func persistInspectorWidth(_ width: CGFloat) {
+        let clamped = Self.clampedSnappedWidth(
+            width,
+            min: inspectorMinWidth,
+            max: inspectorMaxWidth,
+            snapTarget: inspectorDefaultWidth
+        )
+        var updated = state.preferences
+        updated.inspectorWidth = clamped
+        state.preferences = updated
+        actionDelegate.updatePreferences(updated)
+    }
+
     private var shellContent: some View {
         HStack(spacing: 0) {
-            // Left collapsible 220 pt Sidebar
+            // Left collapsible, draggable resizable Sidebar (180...320, default 220)
             if state.isSidebarVisible {
                 TaktSidebarView(
                     state: state,
                     actionDelegate: actionDelegate,
                     onShowShortcuts: { isShortcutsHelpVisible.toggle() }
                 )
-                    .transition(.move(edge: .leading).combined(with: .opacity))
+                .frame(width: activeSidebarWidth)
+                .frame(maxHeight: .infinity)
+                .transition(.move(edge: .leading).combined(with: .opacity))
 
-                verticalHairline
+                PaneResizeHandle(
+                    baseColor: theme.borderSubtle.color.opacity(0.65),
+                    activeColor: theme.accent.color.opacity(0.7),
+                    hairlineWidth: TaktMetrics.hairlineWidth(scale: displayScale),
+                    onDragChanged: { translation in
+                        if dragStartSidebarWidth == nil {
+                            dragStartSidebarWidth = state.preferences.sidebarWidth
+                        }
+                        let base = dragStartSidebarWidth ?? sidebarDefaultWidth
+                        dragSidebarWidth = Self.clampedSnappedWidth(
+                            base + translation,
+                            min: sidebarMinWidth,
+                            max: sidebarMaxWidth,
+                            snapTarget: sidebarDefaultWidth
+                        )
+                    },
+                    onDragEnded: {
+                        if let finalWidth = dragSidebarWidth {
+                            persistSidebarWidth(finalWidth)
+                        }
+                        dragSidebarWidth = nil
+                        dragStartSidebarWidth = nil
+                    },
+                    onDoubleClick: {
+                        dragSidebarWidth = nil
+                        dragStartSidebarWidth = nil
+                        persistSidebarWidth(sidebarDefaultWidth)
+                    }
+                )
+                .zIndex(10)
             }
 
-            // Center Canvas + 48 pt Top Bar + optional 412 conflict strip + floating Popover
+            // Center Canvas + aligned Top Bar + optional conflict strip + floating Popover
             VStack(spacing: 0) {
                 TaktTopBarView(
                     state: state,
@@ -124,9 +224,38 @@ public struct TaktMainShellView<Canvas: View>: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Right collapsible 280 pt Docked Inspector
+            // Right collapsible, draggable resizable Docked Inspector (240...400, default 280)
             if state.isInspectorVisible {
-                verticalHairline
+                PaneResizeHandle(
+                    baseColor: theme.borderSubtle.color.opacity(0.65),
+                    activeColor: theme.accent.color.opacity(0.7),
+                    hairlineWidth: TaktMetrics.hairlineWidth(scale: displayScale),
+                    onDragChanged: { translation in
+                        if dragStartInspectorWidth == nil {
+                            dragStartInspectorWidth = state.preferences.inspectorWidth
+                        }
+                        let base = dragStartInspectorWidth ?? inspectorDefaultWidth
+                        dragInspectorWidth = Self.clampedSnappedWidth(
+                            base - translation,
+                            min: inspectorMinWidth,
+                            max: inspectorMaxWidth,
+                            snapTarget: inspectorDefaultWidth
+                        )
+                    },
+                    onDragEnded: {
+                        if let finalWidth = dragInspectorWidth {
+                            persistInspectorWidth(finalWidth)
+                        }
+                        dragInspectorWidth = nil
+                        dragStartInspectorWidth = nil
+                    },
+                    onDoubleClick: {
+                        dragInspectorWidth = nil
+                        dragStartInspectorWidth = nil
+                        persistInspectorWidth(inspectorDefaultWidth)
+                    }
+                )
+                .zIndex(10)
 
                 TaktEventEditorView(
                     state: state,
@@ -139,7 +268,7 @@ public struct TaktMainShellView<Canvas: View>: View {
                         }
                     }
                 )
-                .frame(width: TaktMetrics.inspectorWidth)
+                .frame(width: activeInspectorWidth)
                 .frame(maxHeight: .infinity)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             }
@@ -291,11 +420,67 @@ public struct TaktMainShellView<Canvas: View>: View {
         )
     }
 
-    private var verticalHairline: some View {
-        Rectangle()
-            .fill(theme.borderSubtle.color.opacity(0.65))
-            .frame(width: TaktMetrics.hairlineWidth(scale: displayScale))
-            .frame(maxHeight: .infinity)
+    private struct PaneResizeHandle: View {
+        let baseColor: Color
+        let activeColor: Color
+        let hairlineWidth: CGFloat
+        let onDragChanged: (CGFloat) -> Void
+        let onDragEnded: () -> Void
+        let onDoubleClick: () -> Void
+
+        @State private var isHovered = false
+        @State private var isDragging = false
+        @State private var hasPushedCursor = false
+
+        var body: some View {
+            Rectangle()
+                .fill(isDragging ? activeColor : (isHovered ? activeColor.opacity(0.45) : baseColor))
+                .frame(width: isDragging || isHovered ? 2 : hairlineWidth)
+                .frame(maxHeight: .infinity)
+                .overlay {
+                    Color.clear
+                        .frame(width: 6)
+                        .frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                        .onHover { hovering in
+                            isHovered = hovering
+                            updateCursor(active: hovering || isDragging)
+                        }
+                        .onTapGesture(count: 2) {
+                            onDoubleClick()
+                        }
+                        .gesture(
+                            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                                .onChanged { value in
+                                    if !isDragging {
+                                        isDragging = true
+                                        updateCursor(active: true)
+                                    }
+                                    onDragChanged(value.translation.width)
+                                }
+                                .onEnded { _ in
+                                    isDragging = false
+                                    updateCursor(active: isHovered)
+                                    onDragEnded()
+                                }
+                        )
+                }
+                .onDisappear {
+                    updateCursor(active: false)
+                }
+                .accessibilityLabel("Resize pane")
+                .accessibilityHint("Drag to resize or double-click to reset width")
+        }
+
+        private func updateCursor(active: Bool) {
+            if active && !hasPushedCursor {
+                NSCursor.resizeLeftRight.push()
+                hasPushedCursor = true
+            } else if !active && hasPushedCursor {
+                NSCursor.pop()
+                hasPushedCursor = false
+            }
+        }
     }
 
     private var floatingPopoverOverlay: some View {

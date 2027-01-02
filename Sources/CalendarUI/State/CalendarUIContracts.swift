@@ -12,10 +12,10 @@ public enum CalendarViewMode: Hashable, Codable, Sendable {
     case month
     case agenda
 
-    /// Clamps custom day counts to the supported `2...9` range.
+    /// Clamps custom day counts to the supported `2...31` range.
     public static func clampedCustomDays(_ count: Int) -> CalendarViewMode {
         if count <= 1 { return .day }
-        return .customDays(min(max(count, 2), 9))
+        return .customDays(min(max(count, 2), 31))
     }
 
     /// Column count for time-grid modes, or `nil` for `month` and `agenda`.
@@ -23,7 +23,7 @@ public enum CalendarViewMode: Hashable, Codable, Sendable {
         switch self {
         case .day: return 1
         case .week: return 7
-        case let .customDays(count): return min(max(count, 2), 9)
+        case let .customDays(count): return min(max(count, 2), 31)
         case .month, .agenda: return nil
         }
     }
@@ -37,7 +37,7 @@ public enum CalendarViewMode: Hashable, Codable, Sendable {
         switch self {
         case .day: return "Day"
         case .week: return "Week"
-        case let .customDays(count): return "\(min(max(count, 2), 9)) Days"
+        case let .customDays(count): return "\(min(max(count, 2), 31)) Days"
         case .month: return "Month"
         case .agenda: return "Agenda"
         }
@@ -47,7 +47,7 @@ public enum CalendarViewMode: Hashable, Codable, Sendable {
         switch self {
         case .day: return "D"
         case .week: return "W"
-        case let .customDays(count): return "\(min(max(count, 2), 9))"
+        case let .customDays(count): return "\(min(max(count, 2), 31))"
         case .month: return "M"
         case .agenda: return "A"
         }
@@ -87,7 +87,7 @@ public enum CalendarViewMode: Hashable, Codable, Sendable {
             return DateInterval(start: start, end: end)
 
         case let .customDays(rawCount):
-            let count = min(max(rawCount, 2), 9)
+            let count = min(max(rawCount, 2), 31)
             let start: Date
             if count == 9 {
                 start = calendar.date(byAdding: .day, value: -1, to: anchorDay) ?? anchorDay
@@ -312,6 +312,32 @@ public enum RecurrenceEditScopeOption: String, CaseIterable, Codable, Sendable {
     }
 }
 
+// MARK: - Grid Line Contrast
+
+public enum GridLineContrast: String, CaseIterable, Identifiable, Codable, Sendable {
+    case whisper
+    case subtle
+    case standard
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .whisper: return "Whisper"
+        case .subtle: return "Subtle"
+        case .standard: return "Standard"
+        }
+    }
+
+    public func hourLineOpacity(isDark: Bool) -> Double {
+        switch self {
+        case .whisper: return isDark ? 0.035 : 0.16
+        case .subtle: return isDark ? 0.06 : 0.30
+        case .standard: return isDark ? 0.11 : 0.48
+        }
+    }
+}
+
 // MARK: - Preferences
 
 /// Persisted user preferences with locked Milestone 1 defaults (`VISUAL_SPEC.md`).
@@ -330,6 +356,13 @@ public struct TaktPreferences: Codable, Sendable, Equatable {
     public var gridDensity: GridDensity
     public var hourHeightScale: CGFloat
     public var showDeclinedEvents: Bool
+    public var showWeekNumbers: Bool
+    public var showWeekendShading: Bool
+    public var gridLineContrast: GridLineContrast
+    /// Reserved empty strip fraction on the right edge of each day column for easy click-to-create.
+    public var eventRightGutterFraction: CGFloat
+    public var sidebarWidth: CGFloat
+    public var inspectorWidth: CGFloat
 
     /// Scroll anchor offset in hours behind `now` (clamped between `07:00` and `15:00`).
     public var launchAnchorOffsetHours: Int
@@ -357,6 +390,12 @@ public struct TaktPreferences: Codable, Sendable, Equatable {
         gridDensity: GridDensity = .default,
         hourHeightScale: CGFloat = 1.0,
         showDeclinedEvents: Bool = true,
+        showWeekNumbers: Bool = true,
+        showWeekendShading: Bool = true,
+        gridLineContrast: GridLineContrast = .subtle,
+        eventRightGutterFraction: CGFloat = 0.06,
+        sidebarWidth: CGFloat = 220,
+        inspectorWidth: CGFloat = 280,
         launchAnchorOffsetHours: Int = 2,
         workingHoursStart: Int = 9,
         workingHoursEnd: Int = 18,
@@ -379,6 +418,12 @@ public struct TaktPreferences: Codable, Sendable, Equatable {
         self.gridDensity = gridDensity
         self.hourHeightScale = Self.clampedHourHeightScale(hourHeightScale)
         self.showDeclinedEvents = showDeclinedEvents
+        self.showWeekNumbers = showWeekNumbers
+        self.showWeekendShading = showWeekendShading
+        self.gridLineContrast = gridLineContrast
+        self.eventRightGutterFraction = Self.clampedRightGutterFraction(eventRightGutterFraction)
+        self.sidebarWidth = Self.clampedSidebarWidth(sidebarWidth)
+        self.inspectorWidth = Self.clampedInspectorWidth(inspectorWidth)
         self.launchAnchorOffsetHours = launchAnchorOffsetHours
         self.workingHoursStart = workingHoursStart
         self.workingHoursEnd = workingHoursEnd
@@ -395,10 +440,29 @@ public struct TaktPreferences: Codable, Sendable, Equatable {
 
     public static let minHourHeightScale: CGFloat = 0.6
     public static let maxHourHeightScale: CGFloat = 2.2
+    public static let minSidebarWidth: CGFloat = 180
+    public static let maxSidebarWidth: CGFloat = 320
+    public static let minInspectorWidth: CGFloat = 240
+    public static let maxInspectorWidth: CGFloat = 400
 
     public static func clampedHourHeightScale(_ value: CGFloat) -> CGFloat {
         guard value.isFinite else { return 1.0 }
         return min(max(value, minHourHeightScale), maxHourHeightScale)
+    }
+
+    public static func clampedRightGutterFraction(_ value: CGFloat) -> CGFloat {
+        guard value.isFinite else { return 0.06 }
+        return min(max(value, 0.0), 0.18)
+    }
+
+    public static func clampedSidebarWidth(_ value: CGFloat) -> CGFloat {
+        guard value.isFinite else { return 220 }
+        return min(max(value, minSidebarWidth), maxSidebarWidth)
+    }
+
+    public static func clampedInspectorWidth(_ value: CGFloat) -> CGFloat {
+        guard value.isFinite else { return 280 }
+        return min(max(value, minInspectorWidth), maxInspectorWidth)
     }
 
     public init(from decoder: Decoder) throws {
@@ -415,6 +479,15 @@ public struct TaktPreferences: Codable, Sendable, Equatable {
         let decodedScale = try container.decodeIfPresent(CGFloat.self, forKey: .hourHeightScale) ?? 1.0
         hourHeightScale = Self.clampedHourHeightScale(decodedScale)
         showDeclinedEvents = try container.decode(Bool.self, forKey: .showDeclinedEvents)
+        showWeekNumbers = try container.decodeIfPresent(Bool.self, forKey: .showWeekNumbers) ?? true
+        showWeekendShading = try container.decodeIfPresent(Bool.self, forKey: .showWeekendShading) ?? true
+        gridLineContrast = try container.decodeIfPresent(GridLineContrast.self, forKey: .gridLineContrast) ?? .subtle
+        let decodedGutter = try container.decodeIfPresent(CGFloat.self, forKey: .eventRightGutterFraction) ?? 0.06
+        eventRightGutterFraction = Self.clampedRightGutterFraction(decodedGutter)
+        let decodedSidebar = try container.decodeIfPresent(CGFloat.self, forKey: .sidebarWidth) ?? 220
+        sidebarWidth = Self.clampedSidebarWidth(decodedSidebar)
+        let decodedInspector = try container.decodeIfPresent(CGFloat.self, forKey: .inspectorWidth) ?? 280
+        inspectorWidth = Self.clampedInspectorWidth(decodedInspector)
         launchAnchorOffsetHours = try container.decode(Int.self, forKey: .launchAnchorOffsetHours)
         workingHoursStart = try container.decode(Int.self, forKey: .workingHoursStart)
         workingHoursEnd = try container.decode(Int.self, forKey: .workingHoursEnd)
@@ -888,7 +961,7 @@ public final class CalendarAppState {
             return
         }
 
-        let clampedCount = max(1, min(9, columnCount))
+        let clampedCount = max(1, min(31, columnCount))
         let endDay = calendar.date(byAdding: .day, value: clampedCount, to: startDay)
             ?? startDay.addingTimeInterval(Double(clampedCount) * 86_400)
 

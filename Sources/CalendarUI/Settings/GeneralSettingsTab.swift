@@ -23,14 +23,15 @@ struct GeneralSettingsTab: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 18) {
                 appearanceSection
                 calendarPreferencesSection
+                displayAndGridSection
                 menuBarAndSystemSection
                 diagnosticsSection
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 16)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 18)
         }
         .scrollContentBackground(.hidden)
         .tint(theme.accentPrimary.color)
@@ -186,20 +187,70 @@ struct GeneralSettingsTab: View {
 
             SettingsRowDivider()
 
-            labeledPicker("Grid density") {
-                Picker("Grid density", selection: binding(
-                    get: { state.preferences.gridDensity },
+            labeledPicker("Default reminder") {
+                Picker("Default reminder", selection: binding(
+                    get: { state.preferences.defaultReminderMinutes },
                     set: { newValue in
-                        state.preferences.gridDensity = newValue
+                        state.preferences.defaultReminderMinutes = newValue
                         notifyPreferencesChanged()
                     }
                 )) {
-                    ForEach(GridDensity.allCases) { density in
-                        Text("\(density.displayName) (\(density.subtitle))").tag(density)
+                    Text("None").tag(0)
+                    Text("5 min").tag(5)
+                    Text("10 min").tag(10)
+                    Text("15 min").tag(15)
+                    Text("30 min").tag(30)
+                }
+                .labelsHidden()
+                .frame(width: 140)
+            }
+
+            SettingsRowDivider()
+
+            HStack(spacing: 10) {
+                Text("Working hours")
+                    .font(.system(size: 12.5, weight: .regular))
+                    .foregroundStyle(theme.textPrimary.color)
+                Spacer()
+                Picker("Start hour", selection: binding(
+                    get: { state.preferences.workingHoursStart },
+                    set: { newStart in
+                        let clampedStart = min(max(newStart, 0), 22)
+                        state.preferences.workingHoursStart = clampedStart
+                        if state.preferences.workingHoursEnd <= clampedStart {
+                            state.preferences.workingHoursEnd = min(clampedStart + 1, 23)
+                        }
+                        notifyPreferencesChanged()
+                    }
+                )) {
+                    ForEach(0..<23, id: \.self) { hour in
+                        Text(formatHour(hour)).tag(hour)
                     }
                 }
                 .labelsHidden()
-                .frame(width: 170)
+                .frame(width: 88)
+
+                Text("–")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.textMuted.color)
+
+                Picker("End hour", selection: binding(
+                    get: { state.preferences.workingHoursEnd },
+                    set: { newEnd in
+                        let clampedEnd = min(max(newEnd, 1), 23)
+                        state.preferences.workingHoursEnd = clampedEnd
+                        if state.preferences.workingHoursStart >= clampedEnd {
+                            state.preferences.workingHoursStart = max(clampedEnd - 1, 0)
+                        }
+                        notifyPreferencesChanged()
+                    }
+                )) {
+                    ForEach(1..<24, id: \.self) { hour in
+                        Text(formatHour(hour)).tag(hour)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 88)
             }
 
             SettingsRowDivider()
@@ -219,6 +270,152 @@ struct GeneralSettingsTab: View {
                 .labelsHidden()
                 .pickerStyle(.segmented)
                 .frame(width: 210)
+            }
+        }
+    }
+
+    // MARK: - Display & Grid
+
+    private var displayAndGridSection: some View {
+        SettingsSectionCard(title: "Display & Grid") {
+            labeledPicker("Grid density") {
+                Picker("Grid density", selection: binding(
+                    get: { state.preferences.gridDensity },
+                    set: { newValue in
+                        state.preferences.gridDensity = newValue
+                        notifyPreferencesChanged()
+                    }
+                )) {
+                    ForEach(GridDensity.allCases) { density in
+                        Text("\(density.displayName) (\(density.subtitle))").tag(density)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 170)
+            }
+
+            SettingsRowDivider()
+
+            labeledPicker("Grid line contrast") {
+                Picker("Grid line contrast", selection: binding(
+                    get: { state.preferences.gridLineContrast },
+                    set: { newValue in
+                        state.preferences.gridLineContrast = newValue
+                        notifyPreferencesChanged()
+                    }
+                )) {
+                    ForEach(GridLineContrast.allCases) { contrast in
+                        Text(contrast.displayName).tag(contrast)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 220)
+            }
+
+            SettingsRowDivider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    Text("Event right-edge creation gap")
+                        .font(.system(size: 12.5, weight: .regular))
+                        .foregroundStyle(theme.textPrimary.color)
+                    Spacer()
+                    Text("\(Int((state.preferences.eventRightGutterFraction * 100).rounded()))%")
+                        .font(.system(size: 12, weight: .medium).monospacedDigit())
+                        .foregroundStyle(theme.textSecondary.color)
+                        .frame(width: 34, alignment: .trailing)
+                }
+
+                Slider(
+                    value: binding(
+                        get: { Double(state.preferences.eventRightGutterFraction) },
+                        set: { newValue in
+                            state.preferences.eventRightGutterFraction = TaktPreferences.clampedRightGutterFraction(CGFloat(newValue))
+                            notifyPreferencesChanged()
+                        }
+                    ),
+                    in: 0.0...0.18,
+                    step: 0.01
+                )
+                .controlSize(.small)
+
+                Text("Keeps a clickable strip on the right side of each day column to quickly create events.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.textMuted.color)
+            }
+
+            SettingsRowDivider()
+
+            Toggle(isOn: binding(
+                get: { state.preferences.showWeekNumbers },
+                set: { newValue in
+                    state.preferences.showWeekNumbers = newValue
+                    notifyPreferencesChanged()
+                }
+            )) {
+                Text("Show ISO week numbers")
+                    .font(.system(size: 12.5, weight: .regular))
+                    .foregroundStyle(theme.textPrimary.color)
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+
+            SettingsRowDivider()
+
+            Toggle(isOn: binding(
+                get: { state.preferences.showWeekendShading },
+                set: { newValue in
+                    state.preferences.showWeekendShading = newValue
+                    notifyPreferencesChanged()
+                }
+            )) {
+                Text("Show weekend shading")
+                    .font(.system(size: 12.5, weight: .regular))
+                    .foregroundStyle(theme.textPrimary.color)
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+
+            SettingsRowDivider()
+
+            Toggle(isOn: binding(
+                get: { state.preferences.showDeclinedEvents },
+                set: { newValue in
+                    state.preferences.showDeclinedEvents = newValue
+                    notifyPreferencesChanged()
+                }
+            )) {
+                Text("Show declined events")
+                    .font(.system(size: 12.5, weight: .regular))
+                    .foregroundStyle(theme.textPrimary.color)
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+
+            SettingsRowDivider()
+
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Panel widths")
+                        .font(.system(size: 12.5, weight: .regular))
+                        .foregroundStyle(theme.textPrimary.color)
+                    Text("Sidebar \(Int(state.preferences.sidebarWidth.rounded())) pt · Inspector \(Int(state.preferences.inspectorWidth.rounded())) pt")
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(theme.textMuted.color)
+                }
+                Spacer()
+                Button("Reset Panel Widths") {
+                    state.preferences.sidebarWidth = 220
+                    state.preferences.inspectorWidth = 280
+                    notifyPreferencesChanged()
+                }
+                .font(.system(size: 11.5, weight: .medium))
+                .controlSize(.small)
+                .disabled(
+                    Int(state.preferences.sidebarWidth.rounded()) == 220
+                        && Int(state.preferences.inspectorWidth.rounded()) == 280
+                )
             }
         }
     }
@@ -498,6 +695,15 @@ struct GeneralSettingsTab: View {
             Spacer()
             control()
         }
+    }
+
+    private func formatHour(_ hour: Int) -> String {
+        if state.preferences.timeFormat.uses24HourTime() {
+            return String(format: "%02d:00", hour)
+        }
+        let period = hour < 12 ? "AM" : "PM"
+        let displayHour = hour % 12 == 0 ? 12 : hour % 12
+        return "\(displayHour) \(period)"
     }
 
     private func isPresetSelected(_ preset: ThemePreset) -> Bool {

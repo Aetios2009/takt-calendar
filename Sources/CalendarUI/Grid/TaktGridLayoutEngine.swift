@@ -77,7 +77,8 @@ public enum TaktGridLayoutEngine {
         minVisualMinutes: Int = 15,
         innerGutter: CGFloat = 1.5,
         horizontalPadding: CGFloat = 3.0,
-        minTileHeight: CGFloat = 18
+        minTileHeight: CGFloat = 18,
+        rightGutterFraction: CGFloat = 0.0
     ) -> [TaktPlacedTimedEvent] {
         let dayDurationMinutes = max(1, Int(round(dayEnd.timeIntervalSince(dayStart) / 60.0)))
 
@@ -147,7 +148,8 @@ public enum TaktGridLayoutEngine {
             clusters.append(currentCluster)
         }
 
-        let usableWidth = max(1, dayWidth - horizontalPadding)
+        let clampedRightGutter = rightGutterFraction.isFinite ? min(max(rightGutterFraction, 0), 0.25) : 0
+        let usableWidth = max(1, dayWidth * (1 - clampedRightGutter) - horizontalPadding)
         let baseOriginX = dayOriginX + horizontalPadding / 2
         var result: [TaktPlacedTimedEvent] = []
         result.reserveCapacity(slices.count)

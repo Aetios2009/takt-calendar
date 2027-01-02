@@ -2,11 +2,12 @@ import AppKit
 import CalendarCore
 import SwiftUI
 
-/// Collapsible 220 pt Left Sidebar (`VISUAL_SPEC.md` §5).
+/// Collapsible, resizable Left Sidebar (`VISUAL_SPEC.md` §5).
 /// Contains only MVP surfaces: Mini-Month Navigator, Accounts & Calendars tree,
 /// and `+ Add calendar account` action.
 public struct TaktSidebarView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
     @Bindable private var state: CalendarAppState
     private let actionDelegate: any CalendarUIActionDelegate
     private let onShowShortcuts: (() -> Void)?
@@ -59,24 +60,26 @@ public struct TaktSidebarView: View {
                 weekStartsOn: state.preferences.weekStartsOn,
                 eventDates: eventDates,
                 visibleDateRange: state.visibleDateRange,
+                showWeekNumbers: state.preferences.showWeekNumbers,
                 onSelectDate: { date in
                     state.selectedDate = date
                     state.recomputeVisibleDateRange()
                 }
             )
             .padding(.top, TaktMetrics.sidebarTopClearance)
-            .padding(.horizontal, TaktMetrics.sidebarHorizontalPadding)
+            .padding(.horizontal, 12)
 
             ZStack(alignment: .bottom) {
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 14) {
                         ForEach(groupedAccounts, id: \.header) { group in
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: 2) {
                                 Text(group.header)
-                                    .font(TaktTypography.sidebarAccountHeaderFont)
-                                    .tracking(0.7)
-                                    .foregroundStyle(theme.textMuted.color)
-                                    .padding(.horizontal, TaktMetrics.sidebarHorizontalPadding)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .tracking(0.8)
+                                    .foregroundStyle(theme.textMuted.color.opacity(0.75))
+                                    .padding(.horizontal, 12)
+                                    .padding(.bottom, 2)
 
                                 ForEach(group.accounts) { account in
                                     accountSection(account)
@@ -88,12 +91,12 @@ public struct TaktSidebarView: View {
                         let accountIDs = Set(state.accounts.map(\.id))
                         let orphanCalendars = state.calendars.filter { !accountIDs.contains($0.accountID) }
                         if !orphanCalendars.isEmpty {
-                            VStack(alignment: .leading, spacing: 1) {
+                            VStack(alignment: .leading, spacing: 2) {
                                 Text("LOCAL")
-                                    .font(TaktTypography.sidebarAccountHeaderFont)
-                                    .tracking(0.7)
-                                    .foregroundStyle(theme.textMuted.color)
-                                    .padding(.horizontal, TaktMetrics.sidebarHorizontalPadding)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .tracking(0.8)
+                                    .foregroundStyle(theme.textMuted.color.opacity(0.75))
+                                    .padding(.horizontal, 12)
                                     .padding(.bottom, 2)
                                 ForEach(orphanCalendars) { calendar in
                                     calendarRow(calendar, isLocal: true)
@@ -101,8 +104,8 @@ public struct TaktSidebarView: View {
                             }
                         }
                     }
-                    .padding(.top, 18)
-                    .padding(.bottom, 18)
+                    .padding(.top, 16)
+                    .padding(.bottom, 16)
                 }
 
                 // Soft bottom fade above the pinned footer
@@ -111,9 +114,14 @@ public struct TaktSidebarView: View {
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: 18)
+                .frame(height: 16)
                 .allowsHitTesting(false)
             }
+
+            Rectangle()
+                .fill(theme.borderSubtle.color.opacity(0.5))
+                .frame(height: TaktMetrics.hairlineWidth(scale: displayScale))
+                .padding(.horizontal, 12)
 
             // Bottom pinned "?" shortcuts button + "+ Add calendar account"
             HStack(spacing: 4) {
@@ -122,11 +130,10 @@ public struct TaktSidebarView: View {
                 }
                 addAccountButton
             }
-            .padding(.horizontal, TaktMetrics.sidebarHorizontalPadding - 6)
-            .padding(.bottom, 12)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
         }
-        .frame(width: TaktMetrics.sidebarWidth)
-        .frame(maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.bgSidebar.color)
         .alert("Rename Local Calendar", isPresented: Binding(
             get: { renamingCalendar != nil },
@@ -187,73 +194,27 @@ public struct TaktSidebarView: View {
         let accountCalendars = state.calendars.filter { $0.accountID == account.id }
         let isCollapsed = collapsedAccountIDs.contains(account.id)
 
-        return VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 6) {
-                Button {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+        return VStack(alignment: .leading, spacing: 2) {
+            SidebarAccountHeaderRow(
+                account: account,
+                isCollapsed: isCollapsed,
+                needsReauth: needsReauth,
+                hasError: hasError,
+                errorSummary: errorSummary,
+                onToggleCollapse: {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                         if isCollapsed {
                             collapsedAccountIDs.remove(account.id)
                         } else {
                             collapsedAccountIDs.insert(account.id)
                         }
                     }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(theme.textMuted.color)
-                            .frame(width: 10, height: 10)
-                            .rotationEffect(.degrees(isCollapsed ? 0 : 90))
-                            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isCollapsed)
-
-                        AccountInitialsAvatar(
-                            name: account.displayName,
-                            email: account.emailOrHandle
-                        )
-
-                        Text(account.emailOrHandle ?? account.displayName)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(theme.textSecondary.color)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-
-                        if needsReauth || hasError {
-                            Circle()
-                                .fill(needsReauth ? theme.rsvpTentative.color : theme.rsvpDeclined.color)
-                                .frame(width: 6, height: 6)
-                                .help(errorSummary ?? "Account needs reconnection")
-                        }
-
-                        Spacer(minLength: 0)
-                    }
-                    .contentShape(Rectangle())
+                },
+                onReconnect: {
+                    actionDelegate.reconnectAccount(accountID: account.id)
                 }
-                .buttonStyle(.plain)
-                .help(isCollapsed ? "Expand \(account.displayName)" : "Collapse \(account.displayName)")
-
-                if needsReauth {
-                    Button {
-                        actionDelegate.reconnectAccount(accountID: account.id)
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 9.5))
-                            Text("Reconnect")
-                                .font(.system(size: 10, weight: .semibold))
-                        }
-                        .foregroundStyle(theme.rsvpTentative.color)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(theme.rsvpTentative.withOpacity(0.14).color)
-                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .help("Reconnect \(account.displayName)")
-                }
-            }
-            .padding(.horizontal, TaktMetrics.sidebarHorizontalPadding)
-            .padding(.vertical, 2)
-            .help(account.emailOrHandle ?? account.displayName)
+            )
+            .padding(.horizontal, 8)
 
             if !isCollapsed {
                 VStack(alignment: .leading, spacing: 1) {
@@ -308,37 +269,128 @@ public struct TaktSidebarView: View {
                 deletingCalendar = calendar
             }
         )
-        .padding(.horizontal, TaktMetrics.sidebarHorizontalPadding - 6)
+        .padding(.horizontal, 8)
     }
 
     private var addAccountButton: some View {
-        Menu {
-            Button("Connect Google Calendar") {
-                actionDelegate.connectGoogleAccount()
-            }
-            Button("Import .ics File…") {
-                actionDelegate.importICS()
-            }
-            Divider()
-            Button("New Local Calendar…") {
+        SidebarAddAccountMenu(
+            onConnectGoogle: { actionDelegate.connectGoogleAccount() },
+            onImportICS: { actionDelegate.importICS() },
+            onNewLocalCalendar: {
                 newLocalCalendarName = ""
                 isShowingNewLocalCalendarPrompt = true
             }
+        )
+    }
+}
+
+private struct SidebarAccountHeaderRow: View {
+    @Environment(\.taktTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let account: Account
+    let isCollapsed: Bool
+    let needsReauth: Bool
+    let hasError: Bool
+    let errorSummary: String?
+    let onToggleCollapse: () -> Void
+    let onReconnect: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button(action: onToggleCollapse) {
+                HStack(spacing: 6) {
+                    AccountInitialsAvatar(
+                        name: account.displayName,
+                        email: account.emailOrHandle
+                    )
+
+                    Text(account.emailOrHandle ?? account.displayName)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textSecondary.color)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    if needsReauth || hasError {
+                        Circle()
+                            .fill(needsReauth ? theme.rsvpTentative.color : theme.rsvpDeclined.color)
+                            .frame(width: 5.5, height: 5.5)
+                            .help(errorSummary ?? "Account needs reconnection")
+                    }
+
+                    Spacer(minLength: 2)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(theme.textMuted.color)
+                        .rotationEffect(.degrees(isCollapsed ? 0 : 90))
+                        .opacity(isHovered || isCollapsed ? 0.85 : 0)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isCollapsed)
+                }
+                .padding(.horizontal, 6)
+                .frame(height: 24)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(isCollapsed ? "Expand \(account.displayName)" : "Collapse \(account.displayName)")
+
+            if needsReauth {
+                Button(action: onReconnect) {
+                    Text("Reconnect")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(theme.rsvpTentative.color)
+                        .padding(.horizontal, 6)
+                        .frame(height: 18)
+                        .background(theme.rsvpTentative.withOpacity(0.14).color)
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 4)
+                .help("Reconnect \(account.displayName)")
+            }
+        }
+        .background(isHovered ? theme.bgHover.color : .clear)
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
+        .onHover { isHovered = $0 }
+        .help(account.emailOrHandle ?? account.displayName)
+    }
+}
+
+private struct SidebarAddAccountMenu: View {
+    @Environment(\.taktTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let onConnectGoogle: () -> Void
+    let onImportICS: () -> Void
+    let onNewLocalCalendar: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Menu {
+            Button("Connect Google Calendar", action: onConnectGoogle)
+            Button("Import .ics File…", action: onImportICS)
+            Divider()
+            Button("New Local Calendar…", action: onNewLocalCalendar)
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "plus")
                     .font(.system(size: 11, weight: .medium))
                 Text("Add calendar account")
                     .font(.system(size: 12, weight: .regular))
-                Spacer()
+                Spacer(minLength: 0)
             }
-            .foregroundStyle(theme.textMuted.color)
+            .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textMuted.color)
             .padding(.horizontal, 6)
-            .frame(height: 24)
+            .frame(height: 26)
+            .background(isHovered ? theme.bgHover.color : .clear)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
+        .onHover { isHovered = $0 }
     }
 }
 
@@ -351,11 +403,11 @@ private struct SidebarShortcutsButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "questionmark.circle")
-                .font(.system(size: 12, weight: .regular))
+                .font(.system(size: 12.5, weight: .regular))
                 .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textMuted.color)
-                .frame(width: 24, height: 24)
+                .frame(width: 26, height: 26)
                 .background(isHovered ? theme.bgHover.color : .clear)
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -387,15 +439,11 @@ private struct AccountInitialsAvatar: View {
 
     var body: some View {
         Text(initials)
-            .font(.system(size: 9, weight: .semibold))
+            .font(.system(size: 8.5, weight: .semibold))
             .foregroundStyle(theme.textSecondary.color)
             .frame(width: 16, height: 16)
-            .background(theme.bgElevated.color)
-            .clipShape(Circle())
-            .overlay(
-                Circle()
-                    .strokeBorder(theme.borderSubtle.color, lineWidth: 0.75)
-            )
+            .background(theme.textPrimary.withOpacity(0.08).color)
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
     }
 }
 
@@ -428,10 +476,10 @@ private struct SidebarCalendarRowView: View {
                 } label: {
                     HStack(spacing: 8) {
                         ZStack {
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
                                 .fill(isVisible ? swatchColor : Color.clear)
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
                                         .strokeBorder(swatchColor.opacity(isVisible ? 0 : 0.65), lineWidth: 1.5)
                                 )
                             Image(systemName: "checkmark")
@@ -440,12 +488,12 @@ private struct SidebarCalendarRowView: View {
                                 .scaleEffect(isVisible ? 1 : 0.5)
                                 .opacity(isVisible ? 1 : 0)
                         }
-                        .frame(width: 13, height: 13)
+                        .frame(width: 12, height: 12)
                         .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.78), value: isVisible)
 
                         Text(calendar.title)
-                            .font(TaktTypography.sidebarCalendarRowFont)
-                            .tracking(-0.1)
+                            .font(.system(size: 12, weight: .regular))
+                            .tracking(-0.08)
                             .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textSecondary.color)
                             .opacity(isVisible ? 1.0 : 0.45)
                             .lineLimit(1)
@@ -498,15 +546,15 @@ private struct SidebarCalendarRowView: View {
                 .help("Calendar actions")
             }
             .padding(.horizontal, 6)
-            .frame(height: 22)
+            .frame(height: 24)
             .background(isHovered ? theme.bgHover.color : .clear)
-            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
             // Native AppKit NSMenu right-click overlay
             RightClickNSMenuOverlay(buildMenu: buildContextMenu)
                 .allowsHitTesting(true)
         }
-        .frame(height: 22)
+        .frame(height: 24)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
         .onHover { isHovered = $0 }
     }

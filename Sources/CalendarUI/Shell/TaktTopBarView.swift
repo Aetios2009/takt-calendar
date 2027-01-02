@@ -1,8 +1,10 @@
 import CalendarCore
 import SwiftUI
 
-/// 48 pt Top Bar matching `VISUAL_SPEC.md` §6.
+/// Aligned Top Bar matching macOS hidden-titlebar traffic light midline (`42 pt`).
 public struct TaktTopBarView: View {
+    private static let alignedTopBarHeight: CGFloat = 42
+
     @Bindable private var state: CalendarAppState
     private let actionDelegate: any CalendarUIActionDelegate
     private let onCreateEvent: () -> Void
@@ -101,7 +103,7 @@ public struct TaktTopBarView: View {
             .padding(.trailing, 14)
             .opacity(inactiveOpacity)
         }
-        .frame(height: TaktMetrics.topBarHeight)
+        .frame(height: Self.alignedTopBarHeight)
         .frame(maxWidth: .infinity)
         .background(theme.bgCanvas.color)
         .overlay(alignment: .bottom) {
@@ -123,6 +125,7 @@ public struct TaktTopBarView: View {
         let header = Self.headerLabels(for: state.selectedDate)
         let shortMonth = Self.shortMonthLabel(for: state.selectedDate)
         let weekNumber = Int(header.weekBadge.dropFirst()) ?? 1
+        let weekTooltip = Self.isoWeekTooltip(for: state.selectedDate)
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
@@ -139,18 +142,21 @@ public struct TaktTopBarView: View {
                         .lineLimit(1)
                 }
 
-                Text("Week \(weekNumber)")
-                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(theme.textMuted.color)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(theme.bgElevated.color.opacity(0.75))
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(theme.borderSubtle.color.opacity(0.65), lineWidth: TaktMetrics.hairlineWidth(scale: displayScale))
-                    )
-                    .clipShape(Capsule())
-                    .lineLimit(1)
+                if state.preferences.showWeekNumbers {
+                    Text("Week \(weekNumber)")
+                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(theme.textMuted.color)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(theme.bgElevated.color.opacity(0.75))
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(theme.borderSubtle.color.opacity(0.65), lineWidth: TaktMetrics.hairlineWidth(scale: displayScale))
+                        )
+                        .clipShape(Capsule())
+                        .lineLimit(1)
+                        .help(weekTooltip)
+                }
             }
             .fixedSize(horizontal: true, vertical: false)
 
@@ -245,11 +251,43 @@ public struct TaktTopBarView: View {
                         }
                     }
                 }
+
+                Divider()
+
+                ForEach([10, 14, 21, 30, 31], id: \.self) { count in
+                    let mode = CalendarViewMode.customDays(count)
+                    Button {
+                        state.selectViewMode(mode)
+                    } label: {
+                        if state.viewMode == mode {
+                            Label("\(count) days", systemImage: "checkmark")
+                        } else {
+                            Text("\(count) days")
+                        }
+                    }
+                }
+
+                Divider()
+
+                Menu("More days (10–31)") {
+                    ForEach(10...31, id: \.self) { count in
+                        let mode = CalendarViewMode.customDays(count)
+                        Button {
+                            state.selectViewMode(mode)
+                        } label: {
+                            if state.viewMode == mode {
+                                Label("\(count) days", systemImage: "checkmark")
+                            } else {
+                                Text("\(count) days")
+                            }
+                        }
+                    }
+                }
             }
         } label: {
             HStack(spacing: 5) {
                 Text(state.viewMode.dropdownTitle)
-                    .font(TaktTypography.topBarControlFont)
+                    .font(TaktTypography.topBarControlFont.monospacedDigit())
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
@@ -264,7 +302,7 @@ public struct TaktTopBarView: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("Switch Calendar View (D, W, 2–9, M, A)")
+        .help("Switch Calendar View (D, W, 2–31, M, A)")
     }
 
     @ViewBuilder
@@ -316,6 +354,21 @@ public struct TaktTopBarView: View {
             year: String(year),
             weekBadge: String(format: "W%02d", week)
         )
+    }
+
+    private nonisolated static func isoWeekTooltip(
+        for date: Date,
+        calendar baseCalendar: Calendar = .current
+    ) -> String {
+        var iso = Calendar(identifier: .iso8601)
+        iso.timeZone = baseCalendar.timeZone
+        let week = iso.component(.weekOfYear, from: date)
+        let isoYear = iso.component(.yearForWeekOfYear, from: date)
+        let calendarYear = baseCalendar.component(.year, from: date)
+        if isoYear != calendarYear {
+            return "ISO Week \(week) of \(isoYear) — ISO weeks start Monday (e.g. Jan 1, 2027 is in ISO Week 53 of 2026)."
+        }
+        return "ISO Week \(week) of \(isoYear) — ISO weeks start Monday; Week 1 holds the year's first Thursday (e.g. Jan 1, 2027 is in ISO Week 53 of 2026)."
     }
 }
 

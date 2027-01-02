@@ -202,7 +202,8 @@ final class TaktThemeAndStateTests: XCTestCase {
         XCTAssertEqual(cal.dateComponents([.day], from: threeDay.start, to: threeDay.end).day, 3)
 
         XCTAssertEqual(CalendarViewMode.clampedCustomDays(1), .day)
-        XCTAssertEqual(CalendarViewMode.clampedCustomDays(12), .customDays(9))
+        XCTAssertEqual(CalendarViewMode.clampedCustomDays(12), .customDays(12))
+        XCTAssertEqual(CalendarViewMode.clampedCustomDays(45), .customDays(31))
         XCTAssertEqual(CalendarViewMode.customDays(5).dropdownTitle, "5 Days")
     }
 

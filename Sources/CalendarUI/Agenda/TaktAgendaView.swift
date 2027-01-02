@@ -14,6 +14,17 @@ private enum JumpDirection {
     case down
 }
 
+private struct PreparedAgendaSection: Identifiable {
+    let section: AgendaDaySection
+    let allDayRows: [AgendaEventRow]
+    let timedRows: [AgendaEventRow]
+    let earlierRows: [AgendaEventRow]
+    let upcomingRows: [AgendaEventRow]
+    let gapsByPrev: [String: AgendaFreeGap]
+
+    var id: String { section.id }
+}
+
 /// Clean chronological Agenda / List view (`VISUAL_SPEC.md` §7.3) with sticky editorial day headers,
 /// `Today` / `Tomorrow` / formatted dates, colored vertical bar, time or grouped `All-day` pills,
 /// live red `"Now · HH:mm"` divider, collapsible earlier-today toggle, filter chips, free-time gap pills,
@@ -68,6 +79,27 @@ public struct TaktAgendaView: View {
             showDeclinedEvents: includeDeclined,
             calendar: calendar
         )
+        let preparedSections = sections.map { section -> PreparedAgendaSection in
+            let allDayRows = section.rows.filter(\.event.isAllDay)
+            let timedRows = section.rows.filter { !$0.event.isAllDay }
+            let earlierRows = section.isToday ? timedRows.filter(\.isPast) : []
+            let upcomingRows = section.isToday ? timedRows.filter { !$0.isPast } : timedRows
+            let gapsByPrev = TaktAgendaLayoutEngine.freeGapsByPrecedingRowID(in: timedRows)
+            return PreparedAgendaSection(
+                section: section,
+                allDayRows: allDayRows,
+                timedRows: timedRows,
+                earlierRows: earlierRows,
+                upcomingRows: upcomingRows,
+                gapsByPrev: gapsByPrev
+            )
+        }
+        let selectedEventHasMatchingOccurrence: Bool = {
+            guard let selectedOccurrenceID, let selectedEventID = state.selectedEventID else { return false }
+            return state.visibleOccurrences.contains {
+                $0.id == selectedOccurrenceID && $0.masterEvent.id == selectedEventID
+            }
+        }()
         let hasTodaySection = sections.contains(where: \.isToday)
         let allEmpty = sections.allSatisfy { $0.rows.isEmpty }
         let showJumpPill = isScrolledAwayFromToday || !hasTodaySection
@@ -91,9 +123,14 @@ public struct TaktAgendaView: View {
                                         .frame(maxWidth: .infinity)
                                         .padding(.top, 56)
                                 } else {
-                                    ForEach(sections) { section in
+                                    ForEach(preparedSections) { prepared in
+                                        let section = prepared.section
                                         Section {
-                                            sectionBody(section, now: today)
+                                            sectionBody(
+                                                prepared,
+                                                now: today,
+                                                hasMatchingOccurrence: selectedEventHasMatchingOccurrence
+                                            )
                                         } header: {
                                             sectionHeader(section)
                                                 .background {
@@ -333,12 +370,7 @@ public struct TaktAgendaView: View {
         }
         .padding(.vertical, 6)
         .frame(minHeight: TaktMetrics.agendaHeaderHeight + 6)
-        .background {
-            ZStack {
-                Rectangle().fill(.ultraThinMaterial)
-                Rectangle().fill(theme.bgCanvas.withOpacity(0.76).color)
-            }
-        }
+        .background(theme.bgCanvas.color.opacity(0.96))
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(theme.borderSubtle.withOpacity(0.7).color)
@@ -353,7 +385,12 @@ public struct TaktAgendaView: View {
     }
 
     @ViewBuilder
-    private func sectionBody(_ section: AgendaDaySection, now: Date) -> some View {
+    private func sectionBody(
+        _ prepared: PreparedAgendaSection,
+        now: Date,
+        hasMatchingOccurrence: Bool
+    ) -> some View {
+        let section = prepared.section
         if section.rows.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 if section.isToday {
@@ -363,18 +400,18 @@ public struct TaktAgendaView: View {
             }
             .padding(.vertical, 6)
         } else {
-            let allDayRows = section.rows.filter(\.event.isAllDay)
-            let timedRows = section.rows.filter { !$0.event.isAllDay }
-            let gapsByPrev = TaktAgendaLayoutEngine.freeGapsByPrecedingRowID(in: timedRows)
+            let allDayRows = prepared.allDayRows
+            let timedRows = prepared.timedRows
+            let gapsByPrev = prepared.gapsByPrev
 
             VStack(alignment: .leading, spacing: 4) {
                 if !allDayRows.isEmpty {
-                    allDayBannerStrip(allDayRows)
+                    allDayBannerStrip(allDayRows, hasMatchingOccurrence: hasMatchingOccurrence)
                 }
 
                 if section.isToday {
-                    let earlierRows = timedRows.filter(\.isPast)
-                    let upcomingRows = timedRows.filter { !$0.isPast }
+                    let earlierRows = prepared.earlierRows
+                    let upcomingRows = prepared.upcomingRows
 
                     if !earlierRows.isEmpty {
                         Button {
@@ -397,7 +434,7 @@ public struct TaktAgendaView: View {
 
                         if showEarlierToday {
                             ForEach(earlierRows) { row in
-                                agendaRow(row, now: now)
+                                agendaRow(row, now: now, hasMatchingOccurrence: hasMatchingOccurrence)
                                 if let gap = gapsByPrev[row.id] {
                                     freeGapPill(gap)
                                 }
@@ -408,14 +445,14 @@ public struct TaktAgendaView: View {
                     nowDivider(now: now)
 
                     ForEach(upcomingRows) { row in
-                        agendaRow(row, now: now)
+                        agendaRow(row, now: now, hasMatchingOccurrence: hasMatchingOccurrence)
                         if let gap = gapsByPrev[row.id] {
                             freeGapPill(gap)
                         }
                     }
                 } else {
                     ForEach(timedRows) { row in
-                        agendaRow(row, now: now)
+                        agendaRow(row, now: now, hasMatchingOccurrence: hasMatchingOccurrence)
                         if let gap = gapsByPrev[row.id] {
                             freeGapPill(gap)
                         }
@@ -426,13 +463,13 @@ public struct TaktAgendaView: View {
         }
     }
 
-    private func allDayBannerStrip(_ rows: [AgendaEventRow]) -> some View {
+    private func allDayBannerStrip(_ rows: [AgendaEventRow], hasMatchingOccurrence: Bool) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(rows) { row in
                     let item = row.event
                     let tokens = theme.eventCardTokens(forBaseColor: item.color)
-                    let isSelected = isEventSelected(item)
+                    let isSelected = isEventSelected(item, hasMatchingOccurrence: hasMatchingOccurrence)
                     HStack(spacing: 5) {
                         Circle()
                             .fill(item.isDeclined ? theme.borderSubtle.color : item.color.color)
@@ -542,22 +579,18 @@ public struct TaktAgendaView: View {
 
     // MARK: - Event Row
 
-    private func isEventSelected(_ item: TaktGridEventItem) -> Bool {
+    private func isEventSelected(_ item: TaktGridEventItem, hasMatchingOccurrence: Bool) -> Bool {
         guard state.selectedEventID == item.masterEventID else { return false }
-        if let selectedOccurrenceID,
-           selectedOccurrenceID != item.id,
-           state.visibleOccurrences.contains(where: {
-               $0.id == selectedOccurrenceID && $0.masterEvent.id == item.masterEventID
-           }) {
+        if hasMatchingOccurrence, let selectedOccurrenceID, selectedOccurrenceID != item.id {
             return false
         }
         return true
     }
 
-    private func agendaRow(_ row: AgendaEventRow, now: Date) -> some View {
+    private func agendaRow(_ row: AgendaEventRow, now: Date, hasMatchingOccurrence: Bool) -> some View {
         let item = row.event
         let tokens = theme.eventCardTokens(forBaseColor: item.color)
-        let isSelected = isEventSelected(item)
+        let isSelected = isEventSelected(item, hasMatchingOccurrence: hasMatchingOccurrence)
         let isHovered = hoveredRowID == row.id
         let isLiveOrSoon = item.status != .cancelled
             && item.startDate <= now.addingTimeInterval(15 * 60)

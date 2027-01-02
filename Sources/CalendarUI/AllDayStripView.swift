@@ -317,7 +317,7 @@ public final class AllDayStripView: NSView {
             let firstCol = Int(floor(firstVisibleRatio))
             let lastCol = Int(ceil(lastVisibleRatio))
             if firstCol <= lastCol {
-                for col in firstCol...lastCol {
+                for col in firstCol...lastCol where col > 0 || panOffsetX != 0 {
                     let x = floor((CGFloat(col) * colWidth - panOffsetX) * scale) / scale
                     if x >= -2 && x <= bounds.width + 2 {
                         NSRect(x: x, y: 0, width: px, height: bounds.height).fill()
@@ -436,7 +436,8 @@ public final class AllDayStripView: NSView {
 
         // Bottom hairline divider.
         theme.borderSubtle.nsColor.setFill()
-        NSRect(x: 0, y: bounds.height - px, width: bounds.width, height: px).fill()
+        let bottomY = floor((bounds.height - px) * scale) / scale
+        NSRect(x: 0, y: bottomY, width: bounds.width, height: px).fill()
     }
 
     public override func scrollWheel(with event: NSEvent) {

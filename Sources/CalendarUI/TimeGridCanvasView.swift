@@ -49,6 +49,7 @@ public final class TimeGridCanvasView: NSView {
         let primaryTimeZone: TimeZone
         let bufferDayCount: Int
         let width: CGFloat
+        let rightGutterFraction: CGFloat
     }
 
     public var theme: TaktTheme = .taktDark {
@@ -154,6 +155,35 @@ public final class TimeGridCanvasView: NSView {
     public var workingHoursEnd: Int = 18 {
         didSet {
             guard oldValue != workingHoursEnd else { return }
+            needsDisplay = true
+        }
+    }
+    public var rightGutterFraction: CGFloat = 0.0 {
+        didSet {
+            let clamped = rightGutterFraction.isFinite ? min(max(rightGutterFraction, 0), 0.25) : 0
+            if rightGutterFraction != clamped {
+                rightGutterFraction = clamped
+                return
+            }
+            guard oldValue != rightGutterFraction else { return }
+            if !isBatchUpdating {
+                recomputeLayout()
+            }
+        }
+    }
+    public var hourLineOpacity: CGFloat? {
+        didSet {
+            if let value = hourLineOpacity, !value.isFinite {
+                hourLineOpacity = nil
+                return
+            }
+            guard oldValue != hourLineOpacity else { return }
+            needsDisplay = true
+        }
+    }
+    public var showWeekendShading: Bool = true {
+        didSet {
+            guard oldValue != showWeekendShading else { return }
             needsDisplay = true
         }
     }
@@ -631,6 +661,9 @@ public final class TimeGridCanvasView: NSView {
         hourHeight: CGFloat,
         workingHoursStart: Int,
         workingHoursEnd: Int,
+        rightGutterFraction: CGFloat = 0.0,
+        hourLineOpacity: CGFloat? = nil,
+        showWeekendShading: Bool = true,
         days: [Date],
         taktEvents: [TaktGridEventItem],
         selectedEventID: String?,
@@ -650,6 +683,9 @@ public final class TimeGridCanvasView: NSView {
         self.hourHeight = hourHeight
         self.workingHoursStart = workingHoursStart
         self.workingHoursEnd = workingHoursEnd
+        self.rightGutterFraction = rightGutterFraction
+        self.hourLineOpacity = hourLineOpacity
+        self.showWeekendShading = showWeekendShading
         self.days = days
         self.taktEvents = taktEvents
         self.selectedEventID = selectedEventID
@@ -706,7 +742,8 @@ public final class TimeGridCanvasView: NSView {
             hourHeight: hourHeight,
             primaryTimeZone: primaryTimeZone,
             bufferDayCount: bufferDayCount,
-            width: safeWidth
+            width: safeWidth,
+            rightGutterFraction: rightGutterFraction
         )
         if !force && key == lastLayoutKey {
             return false
@@ -763,7 +800,8 @@ public final class TimeGridCanvasView: NSView {
                 dayIndex: visibleIdx,
                 dayOriginX: originX,
                 dayWidth: colWidth,
-                hourHeight: hourHeight
+                hourHeight: hourHeight,
+                rightGutterFraction: rightGutterFraction
             )
             newPlaced.append(dayPlaced)
         }
@@ -924,7 +962,7 @@ public final class TimeGridCanvasView: NSView {
             let dayColRect = NSRect(x: x, y: 0, width: colWidth, height: min(bounds.height, dayBottomY))
 
             offHoursColor.setFill()
-            if TimeGridRenderCache.isWeekend(dayStart, calendar: cal) {
+            if showWeekendShading && TimeGridRenderCache.isWeekend(dayStart, calendar: cal) {
                 dayColRect.intersection(dirtyRect).fill()
                 if dayBottomY < bounds.height {
                     NSRect(x: x, y: dayBottomY, width: colWidth, height: bounds.height - dayBottomY)
@@ -951,7 +989,8 @@ public final class TimeGridCanvasView: NSView {
         }
 
         // 2. Ultra-quiet hour hairlines; half-hour guides appear faintly only near active drag/create/resize.
-        let hourLineColor = theme.borderGridHour.withOpacity(theme.isDark ? 0.06 : 0.32).nsColor
+        let effectiveHourOpacity = Double(hourLineOpacity ?? (theme.isDark ? 0.06 : 0.32))
+        let hourLineColor = theme.borderGridHour.withOpacity(effectiveHourOpacity).nsColor
         let activeHalfHourRange = activeInteractionHalfHourRange()
         let halfHourPath = NSBezierPath()
         for hour in 0..<drawHours {
@@ -1256,12 +1295,16 @@ public final class TimeGridCanvasView: NSView {
             ? theme.textMuted.nsColor.withAlphaComponent(alpha)
             : tokens.textMeta.nsColor.withAlphaComponent(alpha)
 
-        let isNarrow = rect.width < 52
+        let isBusyMultiDay = days.count > 9
+        let isNarrow = rect.width < 52 || (isBusyMultiDay && rect.width < 88)
         let leftPadding: CGFloat
         let rightPadding: CGFloat
-        if isNarrow {
+        if rect.width < 52 {
             leftPadding = TaktMetrics.eventAccentBarWidth + 3
             rightPadding = 2
+        } else if isBusyMultiDay && rect.width < 88 {
+            leftPadding = TaktMetrics.eventAccentBarWidth + 4
+            rightPadding = 3
         } else {
             leftPadding = presentation.isCompact
                 ? (TaktMetrics.eventAccentBarWidth + 5)
@@ -1300,7 +1343,8 @@ public final class TimeGridCanvasView: NSView {
             )
             inlineTimeAttrs[.foregroundColor] = metaColor
             let timeSize = (startText as NSString).size(withAttributes: inlineTimeAttrs)
-            let showInlineTime = availableWidth >= timeSize.width + 36
+            let minTitleWidth: CGFloat = isBusyMultiDay ? 44 : 38
+            let showInlineTime = availableWidth >= timeSize.width + minTitleWidth
             compactTitleAttrs[.foregroundColor] = titleColor
             compactTitleAttrs[.strikethroughStyle] = strikeRaw
             let rawTitleWidth = (event.title as NSString).size(withAttributes: compactTitleAttrs).width

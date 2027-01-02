@@ -185,6 +185,7 @@ public struct MiniMonthView: View {
     public let weekStartsOn: WeekdayStart
     public let eventDates: Set<DateComponents>
     public let visibleDateRange: DateInterval?
+    public let showWeekNumbers: Bool
     public let today: Date
     public let onSelectDate: (Date) -> Void
 
@@ -198,6 +199,7 @@ public struct MiniMonthView: View {
         weekStartsOn: WeekdayStart,
         eventDates: Set<DateComponents> = [],
         visibleDateRange: DateInterval? = nil,
+        showWeekNumbers: Bool = true,
         today: Date = Date(),
         onSelectDate: @escaping (Date) -> Void
     ) {
@@ -205,6 +207,7 @@ public struct MiniMonthView: View {
         self.weekStartsOn = weekStartsOn
         self.eventDates = eventDates
         self.visibleDateRange = visibleDateRange
+        self.showWeekNumbers = showWeekNumbers
         self.today = today
         self.onSelectDate = onSelectDate
         self._displayedMonth = State(initialValue: MiniMonthGridBuilder.startOfMonth(for: selectedDate))
@@ -311,8 +314,10 @@ public struct MiniMonthView: View {
 
             // Weekday strip (20 pt)
             HStack(spacing: 0) {
-                Color.clear
-                    .frame(width: weekNumberColumnWidth, height: 20)
+                if showWeekNumbers {
+                    Color.clear
+                        .frame(width: weekNumberColumnWidth, height: 20)
+                }
                 ForEach(Array(MiniMonthGridBuilder.weekdaySymbols(weekStartsOn: weekStartsOn).enumerated()), id: \.offset) { _, symbol in
                     Text(symbol)
                         .font(TaktTypography.sidebarWeekdayFont)
@@ -323,25 +328,27 @@ public struct MiniMonthView: View {
                 }
             }
 
-            // 6-row × 7-column day grid (22 pt rows) with clickable ISO week numbers
+            // 6-row × 7-column day grid (22 pt rows) with optional clickable ISO week numbers
             VStack(spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     HStack(spacing: 0) {
-                        if let repDate = (row.count > 3 ? row[3] : row.first)?.date {
-                            let weekStartDate = row.first?.date ?? repDate
-                            let weekNumber = MiniMonthGridBuilder.isoWeekNumber(for: repDate)
-                            MiniMonthWeekNumberButton(weekNumber: weekNumber, width: weekNumberColumnWidth) {
-                                if !MiniMonthGridBuilder.isSameMonth(displayedMonth, weekStartDate) {
-                                    slideDirection = weekStartDate >= displayedMonth ? 1 : -1
-                                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                                        displayedMonth = MiniMonthGridBuilder.startOfMonth(for: weekStartDate)
+                        if showWeekNumbers {
+                            if let repDate = (row.count > 3 ? row[3] : row.first)?.date {
+                                let weekStartDate = row.first?.date ?? repDate
+                                let weekNumber = MiniMonthGridBuilder.isoWeekNumber(for: repDate)
+                                MiniMonthWeekNumberButton(weekNumber: weekNumber, width: weekNumberColumnWidth) {
+                                    if !MiniMonthGridBuilder.isSameMonth(displayedMonth, weekStartDate) {
+                                        slideDirection = weekStartDate >= displayedMonth ? 1 : -1
+                                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                                            displayedMonth = MiniMonthGridBuilder.startOfMonth(for: weekStartDate)
+                                        }
                                     }
+                                    onSelectDate(weekStartDate)
                                 }
-                                onSelectDate(weekStartDate)
+                            } else {
+                                Color.clear
+                                    .frame(width: weekNumberColumnWidth, height: 22)
                             }
-                        } else {
-                            Color.clear
-                                .frame(width: weekNumberColumnWidth, height: 22)
                         }
 
                         ForEach(Array(row.enumerated()), id: \.element.id) { colIndex, cell in

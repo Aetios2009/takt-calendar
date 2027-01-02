@@ -79,7 +79,9 @@ internal enum TimeGridRenderCache {
     }
 
     static func compactStartTime(date: Date, use24HourTime: Bool, timeZone: TimeZone) -> String {
-        dateFormatter(format: use24HourTime ? "HH:mm" : "h:mma", timeZone: timeZone).string(from: date).lowercased()
+        dateFormatter(format: use24HourTime ? "HH:mm" : "h:mm a", timeZone: timeZone)
+            .string(from: date)
+            .uppercased()
     }
 
     static func nowBadgeLabel(date: Date, use24HourTime: Bool, timeZone: TimeZone) -> String {
@@ -385,10 +387,12 @@ public final class TimeGridContainerView: NSView {
         let events: [TaktGridEventItem]
         let hourHeight: CGFloat
         let primaryTimeZone: TimeZone
+        let rightGutterFraction: CGFloat
     }
 
     private let timezoneHeaderView = TimezoneGutterHeaderView()
     private let dayHeaderView = DayHeaderRowView()
+    private let dayCountStepperView = DayCountStepperView()
     private let allDayStripView = AllDayStripView()
     private let gutterView = TimeGutterView()
     private let scrollView = HorizontalPanInterceptingScrollView()
@@ -477,6 +481,7 @@ public final class TimeGridContainerView: NSView {
 
         timezoneHeaderView.translatesAutoresizingMaskIntoConstraints = false
         dayHeaderView.translatesAutoresizingMaskIntoConstraints = false
+        dayCountStepperView.translatesAutoresizingMaskIntoConstraints = false
         allDayStripView.translatesAutoresizingMaskIntoConstraints = false
         gutterView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -527,6 +532,8 @@ public final class TimeGridContainerView: NSView {
         addSubview(allDayStripView)
         addSubview(gutterView)
         addSubview(scrollView)
+        addSubview(dayCountStepperView)
+        dayCountStepperView.isHidden = true
 
         let gutterWidth = gutterView.widthAnchor.constraint(equalToConstant: gutterView.requiredWidth)
         let headerHeight = dayHeaderView.heightAnchor.constraint(equalToConstant: TaktMetrics.dayHeaderHeight)
@@ -545,6 +552,11 @@ public final class TimeGridContainerView: NSView {
             dayHeaderView.leadingAnchor.constraint(equalTo: gutterView.trailingAnchor),
             dayHeaderView.trailingAnchor.constraint(equalTo: trailingAnchor),
             headerHeight,
+
+            dayCountStepperView.trailingAnchor.constraint(equalTo: dayHeaderView.trailingAnchor, constant: -6),
+            dayCountStepperView.topAnchor.constraint(equalTo: dayHeaderView.topAnchor, constant: 7),
+            dayCountStepperView.widthAnchor.constraint(equalToConstant: DayCountStepperView.preferredWidth),
+            dayCountStepperView.heightAnchor.constraint(equalToConstant: DayCountStepperView.preferredHeight),
 
             allDayStripView.topAnchor.constraint(equalTo: dayHeaderView.bottomAnchor),
             allDayStripView.leadingAnchor.constraint(equalTo: gutterView.trailingAnchor),
@@ -674,6 +686,9 @@ public final class TimeGridContainerView: NSView {
             secondaryTimeZone: secondaryTimeZone,
             workingHoursStart: preferences.workingHoursStart,
             workingHoursEnd: preferences.workingHoursEnd,
+            rightGutterFraction: preferences.eventRightGutterFraction,
+            hourLineOpacity: CGFloat(preferences.gridLineContrast.hourLineOpacity(isDark: theme.isDark)),
+            showWeekendShading: preferences.showWeekendShading,
             isAvailabilityMode: false,
             use24HourTime: use24HourTime,
             theme: theme,
@@ -708,6 +723,9 @@ public final class TimeGridContainerView: NSView {
             secondaryTimeZone: secondaryTimeZone,
             workingHoursStart: 9,
             workingHoursEnd: 18,
+            rightGutterFraction: 0.0,
+            hourLineOpacity: nil,
+            showWeekendShading: true,
             isAvailabilityMode: isAvailabilityMode,
             use24HourTime: use24HourTime,
             theme: theme,
@@ -728,6 +746,9 @@ public final class TimeGridContainerView: NSView {
         secondaryTimeZone: TimeZone?,
         workingHoursStart: Int,
         workingHoursEnd: Int,
+        rightGutterFraction: CGFloat,
+        hourLineOpacity: CGFloat?,
+        showWeekendShading: Bool,
         isAvailabilityMode: Bool,
         use24HourTime: Bool,
         theme: TaktTheme,
@@ -743,7 +764,8 @@ public final class TimeGridContainerView: NSView {
             days: days,
             events: taktEvents,
             hourHeight: hourHeight,
-            primaryTimeZone: primaryTimeZone
+            primaryTimeZone: primaryTimeZone,
+            rightGutterFraction: rightGutterFraction
         )
         let layoutInputsChanged = layoutKey != lastContainerLayoutKey
         lastContainerLayoutKey = layoutKey
@@ -767,6 +789,12 @@ public final class TimeGridContainerView: NSView {
         dayHeaderView.primaryTimeZone = primaryTimeZone
         dayHeaderView.onSelectDate = callbacks.onSelectDate
         dayHeaderView.onDrillDownDay = callbacks.onDrillDownDay
+
+        dayCountStepperView.theme = theme
+        dayCountStepperView.isHidden = callbacks.onChangeDayCount == nil
+        dayCountStepperView.canDecrement = days.count > 1
+        dayCountStepperView.canIncrement = days.count < 31
+        dayCountStepperView.onStep = callbacks.onChangeDayCount
 
         allDayStripView.theme = theme
         allDayStripView.dayCount = max(1, days.count)
@@ -826,6 +854,9 @@ public final class TimeGridContainerView: NSView {
             hourHeight: hourHeight,
             workingHoursStart: workingHoursStart,
             workingHoursEnd: workingHoursEnd,
+            rightGutterFraction: rightGutterFraction,
+            hourLineOpacity: hourLineOpacity,
+            showWeekendShading: showWeekendShading,
             days: days,
             taktEvents: taktEvents,
             selectedEventID: selectedEventID,
@@ -1292,9 +1323,128 @@ private final class TimezoneGutterHeaderView: NSView {
 
         // Right & bottom hairlines.
         theme.borderGridVertical.nsColor.withAlphaComponent(theme.borderGridVertical.alpha * 0.40).setFill()
-        NSRect(x: bounds.width - px, y: 0, width: px, height: bounds.height).fill()
+        let edgeX = floor((bounds.width - px) * scale) / scale
+        NSRect(x: edgeX, y: 0, width: px, height: bounds.height).fill()
         theme.borderSubtle.nsColor.setFill()
-        NSRect(x: 0, y: bounds.height - px, width: bounds.width, height: px).fill()
+        let bottomY = floor((bounds.height - px) * scale) / scale
+        NSRect(x: 0, y: bottomY, width: bounds.width, height: px).fill()
+    }
+}
+
+/// Quiet `−` / `+` day-count stepper (`1–31` days) overlaid on the far-right edge of the Day Header row.
+@MainActor
+private final class DayCountStepperView: NSView {
+    static let preferredWidth: CGFloat = 40
+    static let preferredHeight: CGFloat = 20
+
+    var theme: TaktTheme = .taktDark {
+        didSet {
+            guard oldValue != theme else { return }
+            applyStyle()
+        }
+    }
+    var canDecrement: Bool = true {
+        didSet {
+            guard oldValue != canDecrement else { return }
+            minusButton.isEnabled = canDecrement
+            applyStyle()
+        }
+    }
+    var canIncrement: Bool = true {
+        didSet {
+            guard oldValue != canIncrement else { return }
+            plusButton.isEnabled = canIncrement
+            applyStyle()
+        }
+    }
+    var onStep: ((Int) -> Void)?
+
+    private let minusButton = NSButton()
+    private let plusButton = NSButton()
+    private let separatorLayer = CALayer()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setup()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        setup()
+    }
+
+    private func setup() {
+        wantsLayer = true
+        layer?.cornerRadius = 5
+        layer?.masksToBounds = true
+        layer?.borderWidth = 0.5
+
+        for (button, symbol, tip, action) in [
+            (minusButton, "minus", "Fewer days", #selector(decrementClicked)),
+            (plusButton, "plus", "More days", #selector(incrementClicked))
+        ] {
+            button.translatesAutoresizingMaskIntoConstraints = false
+            button.isBordered = false
+            button.imagePosition = .imageOnly
+            button.setButtonType(.momentaryChange)
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold))
+            button.toolTip = tip
+            button.target = self
+            button.action = action
+            addSubview(button)
+        }
+
+        layer?.addSublayer(separatorLayer)
+
+        NSLayoutConstraint.activate([
+            minusButton.leadingAnchor.constraint(equalTo: leadingAnchor),
+            minusButton.topAnchor.constraint(equalTo: topAnchor),
+            minusButton.bottomAnchor.constraint(equalTo: bottomAnchor),
+            minusButton.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.5),
+
+            plusButton.trailingAnchor.constraint(equalTo: trailingAnchor),
+            plusButton.topAnchor.constraint(equalTo: topAnchor),
+            plusButton.bottomAnchor.constraint(equalTo: bottomAnchor),
+            plusButton.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.5)
+        ])
+
+        applyStyle()
+    }
+
+    override func layout() {
+        super.layout()
+        let rawScale = window?.backingScaleFactor ?? 2.0
+        let scale = rawScale.isFinite && rawScale > 0 ? rawScale : 2.0
+        let px = TaktMetrics.hairlineWidth(scale: scale)
+        let midX = floor((bounds.width / 2) * scale) / scale
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        separatorLayer.frame = CGRect(x: midX, y: 4, width: px, height: max(0, bounds.height - 8))
+        CATransaction.commit()
+    }
+
+    private func applyStyle() {
+        let rawScale = window?.backingScaleFactor ?? 2.0
+        let scale = rawScale.isFinite && rawScale > 0 ? rawScale : 2.0
+        layer?.backgroundColor = theme.bgCanvas.withOpacity(0.92).cgColor
+        layer?.borderColor = theme.borderSubtle.cgColor
+        layer?.borderWidth = TaktMetrics.hairlineWidth(scale: scale)
+        separatorLayer.backgroundColor = theme.borderSubtle.cgColor
+        minusButton.contentTintColor = canDecrement
+            ? theme.textSecondary.nsColor
+            : theme.textMuted.withOpacity(0.35).nsColor
+        plusButton.contentTintColor = canIncrement
+            ? theme.textSecondary.nsColor
+            : theme.textMuted.withOpacity(0.35).nsColor
+    }
+
+    @objc private func decrementClicked() {
+        onStep?(-1)
+    }
+
+    @objc private func incrementClicked() {
+        onStep?(1)
     }
 }
 
@@ -1589,7 +1739,8 @@ private final class DayHeaderRowView: NSView {
 
         // Bottom hairline divider.
         theme.borderSubtle.nsColor.setFill()
-        NSRect(x: 0, y: bounds.height - px, width: bounds.width, height: px).fill()
+        let bottomY = floor((bounds.height - px) * scale) / scale
+        NSRect(x: 0, y: bottomY, width: bounds.width, height: px).fill()
     }
 
     override func mouseMoved(with event: NSEvent) {
