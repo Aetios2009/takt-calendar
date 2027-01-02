@@ -21,6 +21,10 @@ public final class AllDayStripView: NSView {
     }
     public var panOffsetX: CGFloat = 0 {
         didSet {
+            if !panOffsetX.isFinite {
+                panOffsetX = 0
+                return
+            }
             guard abs(oldValue - panOffsetX) > 0.01 else { return }
             needsDisplay = true
         }
@@ -97,6 +101,7 @@ public final class AllDayStripView: NSView {
     deinit {
         if let observer = resignKeyObserver {
             NotificationCenter.default.removeObserver(observer)
+            resignKeyObserver = nil
         }
     }
 
@@ -107,6 +112,10 @@ public final class AllDayStripView: NSView {
             resignKeyObserver = nil
         }
         if newWindow == nil {
+            if let existing = trackingArea {
+                removeTrackingArea(existing)
+                trackingArea = nil
+            }
             clearHoverAndCursor()
         }
     }
@@ -261,24 +270,35 @@ public final class AllDayStripView: NSView {
         theme.bgCanvas.nsColor.setFill()
         dirtyRect.fill()
 
-        guard dayCount > 0, !taktPlacedEvents.isEmpty else { return }
+        guard dayCount > 0, !taktPlacedEvents.isEmpty,
+              bounds.width.isFinite, bounds.height.isFinite,
+              bounds.width > 0, bounds.height > 0,
+              panOffsetX.isFinite else { return }
 
         if !hasBuiltAttributes {
             rebuildCachedAttributes()
         }
 
         let colWidth = bounds.width / CGFloat(dayCount)
-        let scale = window?.backingScaleFactor ?? 2.0
+        let rawScale = window?.backingScaleFactor ?? 2.0
+        let scale = rawScale.isFinite && rawScale > 0 ? rawScale : 2.0
         let px = TaktMetrics.hairlineWidth(scale: scale)
 
-        // Vertical day separators aligned with panned grid.
+        // Vertical day separators aligned with panned grid (only iterate visible range to avoid inverted/huge ranges).
         theme.borderGridVertical.nsColor.setFill()
-        let firstCol = -bufferDayOffset - 1
-        let lastCol = dayCount + bufferDayOffset + 1
-        for col in firstCol...lastCol {
-            let x = floor((CGFloat(col) * colWidth - panOffsetX) * scale) / scale
-            if x >= -2 && x <= bounds.width + 2 {
-                NSRect(x: x, y: 0, width: px, height: bounds.height).fill()
+        let firstVisibleRatio = Double((panOffsetX - 2) / colWidth)
+        let lastVisibleRatio = Double((panOffsetX + bounds.width + 2) / colWidth)
+        if firstVisibleRatio.isFinite, lastVisibleRatio.isFinite,
+           abs(firstVisibleRatio) < Double(Int.max / 4), abs(lastVisibleRatio) < Double(Int.max / 4) {
+            let firstCol = Int(floor(firstVisibleRatio))
+            let lastCol = Int(ceil(lastVisibleRatio))
+            if firstCol <= lastCol {
+                for col in firstCol...lastCol {
+                    let x = floor((CGFloat(col) * colWidth - panOffsetX) * scale) / scale
+                    if x >= -2 && x <= bounds.width + 2 {
+                        NSRect(x: x, y: 0, width: px, height: bounds.height).fill()
+                    }
+                }
             }
         }
 
@@ -424,7 +444,10 @@ public final class AllDayStripView: NSView {
     }
 
     private func hitEvent(at point: NSPoint) -> TaktPlacedAllDayEvent? {
-        guard dayCount > 0 else { return nil }
+        guard dayCount > 0,
+              point.x.isFinite, point.y.isFinite,
+              bounds.width.isFinite, bounds.width > 0,
+              panOffsetX.isFinite else { return nil }
         let colWidth = bounds.width / CGFloat(dayCount)
         for item in taktPlacedEvents.reversed() where item.rowIndex < maxVisibleRows {
             if tileRect(for: item, colWidth: colWidth).contains(point) {
