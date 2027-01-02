@@ -54,10 +54,16 @@ public enum TaktKeyAction: Equatable, Sendable {
     case jumpToToday
     case stepPeriod(Int)
     case slideDays(Int)
+    case selectNextEvent(Int)
     case createEvent
     case editSelectedEvent
     case toggleQuickLook
     case deleteSelectedEvent
+    case rsvpYes
+    case rsvpNo
+    case rsvpMaybe
+    case copyAvailability
+    case openTimeZoneMenu
     case toggleSidebar
     case toggleInspector
     case syncNow
@@ -82,6 +88,7 @@ public enum TaktKeyboardRouter {
     // macOS virtual key codes
     public static let keyCodeReturn: UInt16 = 36
     public static let keyCodeEnter: UInt16 = 76
+    public static let keyCodeTab: UInt16 = 48
     public static let keyCodeSpace: UInt16 = 49
     public static let keyCodeDelete: UInt16 = 51
     public static let keyCodeForwardDelete: UInt16 = 117
@@ -147,6 +154,9 @@ public enum TaktKeyboardRouter {
         guard !event.isRepeat else { return nil }
 
         // Non-character action keys
+        if event.keyCode == keyCodeTab || event.key == "\t" {
+            return .selectNextEvent(event.shift ? -1 : 1)
+        }
         if !event.shift {
             if event.keyCode == keyCodeReturn || event.keyCode == keyCodeEnter {
                 return hasSelectedEvent ? .editSelectedEvent : nil
@@ -157,6 +167,11 @@ public enum TaktKeyboardRouter {
             if event.keyCode == keyCodeDelete || event.keyCode == keyCodeForwardDelete {
                 return hasSelectedEvent ? .deleteSelectedEvent : nil
             }
+        }
+
+        // Shifted RSVP shortcut (keeps unshifted `M` for Month view)
+        if event.shift && lower == "m" {
+            return hasSelectedEvent ? .rsvpMaybe : nil
         }
 
         // Character shortcuts (single-key navigation, views, pane toggles)
@@ -172,6 +187,10 @@ public enum TaktKeyboardRouter {
             case "m": return .selectView(.month)
             case "a": return .selectView(.agenda)
             case "c": return .createEvent
+            case "y": return hasSelectedEvent ? .rsvpYes : nil
+            case "n": return hasSelectedEvent ? .rsvpNo : nil
+            case "s": return .copyAvailability
+            case "z": return .openTimeZoneMenu
             case "[": return .toggleSidebar
             case "]": return .toggleInspector
             default: break

@@ -277,6 +277,54 @@ public struct TaktMainShellView<Canvas: View>: View {
         commandMenuInitialQuery = ""
     }
 
+    private func applyRSVP(_ status: AttendeeResponseStatus) -> Bool {
+        guard let eventID = state.selectedEventID,
+              state.attendeesByEventID[eventID]?.contains(where: \.isSelf) == true else {
+            return false
+        }
+        actionDelegate.updateEventRSVP(eventID: eventID, status: status)
+        return true
+    }
+
+    private func copyAvailabilitySnippet() {
+        let timeZone = TimeZone.current
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let now = Date()
+        let dayStart = calendar.startOfDay(for: state.selectedDate)
+        let workStart = calendar.date(byAdding: .hour, value: 9, to: dayStart) ?? dayStart
+        let workEnd = calendar.date(byAdding: .hour, value: 18, to: dayStart) ?? workStart
+        let windowStart = calendar.isDate(state.selectedDate, inSameDayAs: now)
+            ? max(workStart, now)
+            : workStart
+        guard windowStart < workEnd else { return }
+
+        let busy = state.visibleOccurrences
+            .filter { !$0.masterEvent.isAllDay && $0.occurrenceEnd > windowStart && $0.occurrenceStart < workEnd }
+            .sorted { $0.occurrenceStart < $1.occurrenceStart }
+
+        var freeSlots: [(Date, Date)] = []
+        var cursor = windowStart
+        for occurrence in busy {
+            if occurrence.occurrenceStart > cursor {
+                freeSlots.append((cursor, min(occurrence.occurrenceStart, workEnd)))
+            }
+            if occurrence.occurrenceEnd > cursor {
+                cursor = min(occurrence.occurrenceEnd, workEnd)
+            }
+        }
+        if cursor < workEnd {
+            freeSlots.append((cursor, workEnd))
+        }
+        guard !freeSlots.isEmpty else { return }
+
+        let text = freeSlots
+            .map { AvailabilityFormatter.format(startDate: $0.0, endDate: $0.1, timeZone: timeZone) }
+            .joined(separator: "\n")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
     private func handleKeyEvent(_ keyEvent: TaktKeyEvent) -> Bool {
         let isTextFocused = TaktKeyboardMonitorView.Coordinator.isFirstResponderTextInput(in: NSApp?.keyWindow)
         let lower = keyEvent.key.lowercased()
@@ -347,6 +395,22 @@ public struct TaktMainShellView<Canvas: View>: View {
             state.stepPeriod(by: delta)
         case let .slideDays(delta):
             state.slideDays(by: delta)
+        case let .selectNextEvent(delta):
+            var orderedIDs: [UUID] = []
+            var seen: Set<UUID> = []
+            let sorted = state.visibleOccurrences.sorted { $0.occurrenceStart < $1.occurrenceStart }
+            for occurrence in sorted where seen.insert(occurrence.masterEvent.id).inserted {
+                orderedIDs.append(occurrence.masterEvent.id)
+            }
+            guard !orderedIDs.isEmpty else { return false }
+            let nextIndex: Int
+            if let currentID = state.selectedEventID, let currentIndex = orderedIDs.firstIndex(of: currentID) {
+                let count = orderedIDs.count
+                nextIndex = (currentIndex + delta + count) % count
+            } else {
+                nextIndex = delta >= 0 ? 0 : orderedIDs.count - 1
+            }
+            state.presentEvent(id: orderedIDs[nextIndex])
         case .createEvent:
             createNewDraft()
         case .editSelectedEvent:
@@ -359,6 +423,16 @@ public struct TaktMainShellView<Canvas: View>: View {
             } else if let eventID = state.selectedEventID, !state.isInspectorVisible {
                 state.presentEvent(id: eventID, quickLook: true)
             }
+        case .rsvpYes:
+            return applyRSVP(.accepted)
+        case .rsvpNo:
+            return applyRSVP(.declined)
+        case .rsvpMaybe:
+            return applyRSVP(.tentative)
+        case .copyAvailability:
+            copyAvailabilitySnippet()
+        case .openTimeZoneMenu:
+            openCommandMenu(initialQuery: "time")
         case .deleteSelectedEvent:
             guard let eventID = state.selectedEventID,
                   let occurrence = state.occurrences.first(where: { $0.masterEvent.id == eventID }) else {

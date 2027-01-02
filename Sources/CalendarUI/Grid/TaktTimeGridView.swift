@@ -10,7 +10,6 @@ public struct TaktTimeGridView: NSViewRepresentable {
     public let primaryTimeZone: TimeZone
     public let secondaryTimeZone: TimeZone?
     public let attendeesByEventID: [UUID: [EventAttendee]]
-    @State private var selectedOccurrenceID: String?
 
     public init(
         state: CalendarAppState,
@@ -58,9 +57,9 @@ public struct TaktTimeGridView: NSViewRepresentable {
         }
 
         let resolvedSelectedOccurrenceID: String? = state.selectedEventID.flatMap { selectedID in
-            if let localID = selectedOccurrenceID,
-               state.visibleOccurrences.contains(where: { $0.id == localID && $0.masterEvent.id == selectedID }) {
-                return localID
+            if let occurrenceID = state.selectedOccurrenceID,
+               state.visibleOccurrences.contains(where: { $0.id == occurrenceID && $0.masterEvent.id == selectedID }) {
+                return occurrenceID
             }
             return state.visibleOccurrences.first(where: { $0.masterEvent.id == selectedID })?.id
         }
@@ -91,7 +90,7 @@ public struct TaktTimeGridView: NSViewRepresentable {
 
         let callbacks = TimeGridCallbacks(
             onSelectTaktEvent: { item in
-                selectedOccurrenceID = item?.id
+                state.selectedOccurrenceID = item?.id
                 state.presentEvent(id: item?.masterEventID)
             },
             onCreateEvent: { startDate, endDate in
@@ -106,7 +105,7 @@ public struct TaktTimeGridView: NSViewRepresentable {
                     timeZoneID: primaryTimeZone.identifier,
                     reminderMinutes: state.preferences.defaultReminderMinutes
                 )
-                selectedOccurrenceID = nil
+                state.selectedOccurrenceID = nil
                 state.presentEvent(id: nil)
             },
             onMoveTaktEvent: { item, newStart, newEnd in

@@ -11,6 +11,7 @@ public struct MiniMonthDay: Identifiable, Hashable, Sendable {
     public let isToday: Bool
     public let isSelected: Bool
     public let hasEvents: Bool
+    public let isInVisibleRange: Bool
 
     public init(
         date: Date,
@@ -19,6 +20,7 @@ public struct MiniMonthDay: Identifiable, Hashable, Sendable {
         isToday: Bool,
         isSelected: Bool,
         hasEvents: Bool,
+        isInVisibleRange: Bool = false,
         id: String? = nil
     ) {
         self.date = date
@@ -27,6 +29,7 @@ public struct MiniMonthDay: Identifiable, Hashable, Sendable {
         self.isToday = isToday
         self.isSelected = isSelected
         self.hasEvents = hasEvents
+        self.isInVisibleRange = isInVisibleRange
         self.id = id ?? "\(Int64(date.timeIntervalSince1970))"
     }
 }
@@ -40,6 +43,7 @@ public enum MiniMonthGridBuilder {
         today: Date = Date(),
         weekStartsOn: WeekdayStart = .monday,
         eventDates: Set<DateComponents> = [],
+        visibleDateRange: DateInterval? = nil,
         calendar baseCalendar: Calendar = .current
     ) -> [MiniMonthDay] {
         var calendar = baseCalendar
@@ -70,6 +74,13 @@ public enum MiniMonthGridBuilder {
             let comps = dayComponents(for: cellDate, calendar: calendar)
             let isInMonth = (comps.year == displayedYear && comps.month == displayedMonthNumber)
             let dayNum = comps.day ?? 1
+            let isInVisibleRange: Bool
+            if let visibleDateRange {
+                let cellEnd = calendar.date(byAdding: .day, value: 1, to: cellDate) ?? cellDate.addingTimeInterval(86_400)
+                isInVisibleRange = cellDate < visibleDateRange.end && cellEnd > visibleDateRange.start
+            } else {
+                isInVisibleRange = false
+            }
             cells.append(
                 MiniMonthDay(
                     date: cellDate,
@@ -78,6 +89,7 @@ public enum MiniMonthGridBuilder {
                     isToday: comps == todayKey,
                     isSelected: comps == selectedKey,
                     hasEvents: eventDates.contains(comps),
+                    isInVisibleRange: isInVisibleRange,
                     id: "\(comps.year ?? 0)-\(comps.month ?? 0)-\(comps.day ?? 0)-\(offset)"
                 )
             )
@@ -159,6 +171,7 @@ public struct MiniMonthView: View {
     public let selectedDate: Date
     public let weekStartsOn: WeekdayStart
     public let eventDates: Set<DateComponents>
+    public let visibleDateRange: DateInterval?
     public let today: Date
     public let onSelectDate: (Date) -> Void
 
@@ -169,12 +182,14 @@ public struct MiniMonthView: View {
         selectedDate: Date,
         weekStartsOn: WeekdayStart,
         eventDates: Set<DateComponents> = [],
+        visibleDateRange: DateInterval? = nil,
         today: Date = Date(),
         onSelectDate: @escaping (Date) -> Void
     ) {
         self.selectedDate = selectedDate
         self.weekStartsOn = weekStartsOn
         self.eventDates = eventDates
+        self.visibleDateRange = visibleDateRange
         self.today = today
         self.onSelectDate = onSelectDate
         self._displayedMonth = State(initialValue: selectedDate)
@@ -186,7 +201,8 @@ public struct MiniMonthView: View {
             selectedDate: selectedDate,
             today: today,
             weekStartsOn: weekStartsOn,
-            eventDates: eventDates
+            eventDates: eventDates,
+            visibleDateRange: visibleDateRange
         )
     }
 
@@ -286,6 +302,13 @@ private struct MiniMonthDayCell: View {
     var body: some View {
         Button(action: action) {
             ZStack {
+                if day.isInVisibleRange && !day.isToday {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(theme.accent.withOpacity(0.12).color)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 20)
+                }
+
                 if day.isToday {
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .fill(theme.todayPill.color)

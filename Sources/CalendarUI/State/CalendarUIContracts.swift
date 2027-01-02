@@ -650,6 +650,7 @@ public final class CalendarAppState {
     public var visibleCalendarIDs: Set<UUID>
     public var isolatedCalendarID: UUID?
     public var selectedEventID: UUID?
+    public var selectedOccurrenceID: String?
     public var editorPresentation: EventEditorPresentation
     public var isSidebarVisible: Bool
     public var isInspectorVisible: Bool
@@ -678,6 +679,7 @@ public final class CalendarAppState {
         visibleCalendarIDs: Set<UUID> = [],
         isolatedCalendarID: UUID? = nil,
         selectedEventID: UUID? = nil,
+        selectedOccurrenceID: String? = nil,
         editorPresentation: EventEditorPresentation = .hidden,
         isSidebarVisible: Bool = true,
         isInspectorVisible: Bool = false,
@@ -706,6 +708,7 @@ public final class CalendarAppState {
         self.visibleCalendarIDs = visibleCalendarIDs
         self.isolatedCalendarID = isolatedCalendarID
         self.selectedEventID = selectedEventID
+        self.selectedOccurrenceID = selectedOccurrenceID
         self.editorPresentation = editorPresentation
         self.isSidebarVisible = isSidebarVisible
         self.isInspectorVisible = isInspectorVisible
@@ -911,6 +914,9 @@ public final class CalendarAppState {
     /// docked inspector when open, anchored floating popover / quick-look when closed.
     public func presentEvent(id: UUID?, quickLook: Bool = false) {
         selectedEventID = id
+        if id == nil {
+            selectedOccurrenceID = nil
+        }
         if isInspectorVisible {
             editorPresentation = .inspector(eventID: id)
         } else if quickLook, let id {
@@ -929,6 +935,7 @@ public final class CalendarAppState {
     public func dismissEditor() {
         editorPresentation = .hidden
         activeDraft = nil
+        selectedOccurrenceID = nil
     }
 
     public func setCalendarVisibility(id: UUID, isVisible: Bool) {

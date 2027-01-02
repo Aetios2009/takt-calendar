@@ -215,6 +215,13 @@ public final class TimeGridCanvasView: NSView {
         shadow.shadowColor = NSColor.black.withAlphaComponent(0.28)
         return shadow
     }()
+    private lazy var hoverShadow: NSShadow = {
+        let shadow = NSShadow()
+        shadow.shadowOffset = NSSize(width: 0, height: -1)
+        shadow.shadowBlurRadius = 4
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.16)
+        return shadow
+    }()
 
     private let dragPreviewLayer = CALayer()
     private let dragLabelLayer = CATextLayer()
@@ -1002,7 +1009,7 @@ public final class TimeGridCanvasView: NSView {
 
         let cardPath = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
 
-        // Selection shadow (`0 2px 8px rgba(0,0,0,0.28)`).
+        // Selection shadow (`0 2px 8px rgba(0,0,0,0.28)`) or subtle hover micro-shadow elevation.
         if isSelected && !event.isDeclined {
             NSGraphicsContext.saveGraphicsState()
             selectedShadow.set()
@@ -1011,18 +1018,27 @@ public final class TimeGridCanvasView: NSView {
             NSGraphicsContext.restoreGraphicsState()
         } else if event.isDeclined {
             // Transparent fill for declined cards.
-        } else if event.isOutOfOffice {
-            tokens.outOfOfficeFill.nsColor.withAlphaComponent(alpha).setFill()
-            cardPath.fill()
-        } else if event.isFocusTime {
-            tokens.focusFill.nsColor.withAlphaComponent(alpha).setFill()
-            cardPath.fill()
-        } else if isHovered {
-            tokens.fillHover.nsColor.withAlphaComponent(alpha).setFill()
-            cardPath.fill()
         } else {
-            tokens.fillDefault.nsColor.withAlphaComponent(alpha).setFill()
-            cardPath.fill()
+            let fillToken: TaktColor
+            if event.isOutOfOffice {
+                fillToken = tokens.outOfOfficeFill
+            } else if event.isFocusTime {
+                fillToken = tokens.focusFill
+            } else if isHovered {
+                fillToken = tokens.fillHover
+            } else {
+                fillToken = tokens.fillDefault
+            }
+            if isHovered {
+                NSGraphicsContext.saveGraphicsState()
+                hoverShadow.set()
+                fillToken.nsColor.withAlphaComponent(alpha).setFill()
+                cardPath.fill()
+                NSGraphicsContext.restoreGraphicsState()
+            } else {
+                fillToken.nsColor.withAlphaComponent(alpha).setFill()
+                cardPath.fill()
+            }
         }
 
         // Clipped surface patterns & left accent bar.
@@ -1155,12 +1171,15 @@ public final class TimeGridCanvasView: NSView {
             var badgeCount = 0
             if presentation.showPrivateBadge { badgeCount += 1 }
             if presentation.showVideoBadge { badgeCount += 1 }
+            if presentation.showRecurringBadge { badgeCount += 1 }
 
             let badgeSize: CGFloat = 10
             let badgeGap: CGFloat = 3
-            let trailingWidth = badgeCount > 0
+            let rawTrailingWidth = badgeCount > 0
                 ? CGFloat(badgeCount) * badgeSize + CGFloat(badgeCount - 1) * badgeGap + 4
                 : 0
+            let showBadges = badgeCount > 0 && availableWidth >= rawTrailingWidth + 24
+            let trailingWidth = showBadges ? rawTrailingWidth : 0
 
             let titleWidth = max(0, availableWidth - trailingWidth)
             titleAttrs[.foregroundColor] = titleColor
@@ -1170,17 +1189,26 @@ public final class TimeGridCanvasView: NSView {
                 withAttributes: titleAttrs
             )
 
-            // Trailing micro-badges (`video.fill`, `lock.fill`).
-            var badgeX = rect.maxX - rightPadding - badgeSize
-            if presentation.showPrivateBadge {
-                if let tinted = TimeGridRenderCache.tintedSymbol(name: "lock.fill", pointSize: badgeSize, color: metaColor) {
-                    tinted.draw(in: NSRect(x: badgeX, y: rect.minY + 7, width: badgeSize, height: badgeSize))
+            // Trailing micro-badges (`video.fill`, `lock.fill`, `arrow.triangle.2.circlepath`).
+            if showBadges {
+                var badgeX = rect.maxX - rightPadding - badgeSize
+                if presentation.showPrivateBadge {
+                    if let tinted = TimeGridRenderCache.tintedSymbol(name: "lock.fill", pointSize: badgeSize, color: metaColor) {
+                        tinted.draw(in: NSRect(x: badgeX, y: rect.minY + 7, width: badgeSize, height: badgeSize))
+                    }
+                    badgeX -= badgeSize + badgeGap
                 }
-                badgeX -= badgeSize + badgeGap
-            }
-            if presentation.showVideoBadge {
-                if let tinted = TimeGridRenderCache.tintedSymbol(name: "video.fill", pointSize: badgeSize, color: metaColor) {
-                    tinted.draw(in: NSRect(x: badgeX, y: rect.minY + 7, width: badgeSize, height: badgeSize))
+                if presentation.showVideoBadge {
+                    if let tinted = TimeGridRenderCache.tintedSymbol(name: "video.fill", pointSize: badgeSize, color: metaColor) {
+                        tinted.draw(in: NSRect(x: badgeX, y: rect.minY + 7, width: badgeSize, height: badgeSize))
+                    }
+                    badgeX -= badgeSize + badgeGap
+                }
+                if presentation.showRecurringBadge {
+                    let recName = "arrow.triangle.2.circlepath"
+                    if let tinted = TimeGridRenderCache.tintedSymbol(name: recName, pointSize: badgeSize, color: metaColor) {
+                        tinted.draw(in: NSRect(x: badgeX, y: rect.minY + 7, width: badgeSize, height: badgeSize))
+                    }
                 }
             }
 

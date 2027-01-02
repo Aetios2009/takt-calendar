@@ -223,6 +223,7 @@ public struct TaktEventCardPresentation: Equatable, Sendable {
     public let isCompact: Bool
     public let showVideoBadge: Bool
     public let showPrivateBadge: Bool
+    public let showRecurringBadge: Bool
     public let showFocusGlyph: Bool
     public let showOutOfOfficeGlyph: Bool
     public let useDashedBorder: Bool
@@ -255,6 +256,7 @@ public struct TaktEventCardPresentation: Equatable, Sendable {
             isCompact: isCompact,
             showVideoBadge: canShowBadges && event.meetingURL != nil,
             showPrivateBadge: canShowBadges && event.isPrivate,
+            showRecurringBadge: canShowBadges && event.isRecurring,
             showFocusGlyph: event.isFocusTime,
             showOutOfOfficeGlyph: event.isOutOfOffice,
             useDashedBorder: event.isFocusTime,

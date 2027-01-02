@@ -119,6 +119,11 @@ public struct TaktEventEditorView: View {
                         // 1. Event Title
                         titleSection(draft: draftBinding)
 
+                        // Inline event color swatch row (single-click override)
+                        if !isReadOnly {
+                            inlineColorSwatchRow(draft: draftBinding)
+                        }
+
                         sectionDivider
 
                         // 2. Date & Time Block
@@ -334,8 +339,8 @@ public struct TaktEventEditorView: View {
                 action: handleClose
             )
         }
-        .padding(.horizontal, 12)
-        .frame(height: 32)
+        .padding(.horizontal, 14)
+        .frame(height: 36)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(theme.borderSubtle.color)
@@ -367,6 +372,10 @@ public struct TaktEventEditorView: View {
                             .foregroundStyle(theme.textMuted.color)
                     }
                 }
+                .padding(.horizontal, 7)
+                .frame(height: 22)
+                .background(theme.bgElevated.color)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
             } else {
                 Menu {
                     ForEach(writableCalendars) { candidate in
@@ -394,12 +403,86 @@ public struct TaktEventEditorView: View {
                             .font(.system(size: 8.5, weight: .semibold))
                             .foregroundStyle(theme.textMuted.color)
                     }
+                    .padding(.horizontal, 7)
+                    .frame(height: 22)
+                    .background(theme.bgElevated.color)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
             }
         }
+    }
+
+    private static let googleEventColorOptions: [(id: String, name: String)] = [
+        ("1", "Lavender"),
+        ("2", "Sage"),
+        ("3", "Grape"),
+        ("4", "Flamingo"),
+        ("5", "Banana"),
+        ("6", "Tangerine"),
+        ("7", "Peacock"),
+        ("8", "Graphite"),
+        ("9", "Blueberry"),
+        ("10", "Basil"),
+        ("11", "Tomato")
+    ]
+
+    private func inlineColorSwatchRow(draft: Binding<EventDraft>) -> some View {
+        let calColor = activeCalendar.map { state.color(for: $0).color } ?? theme.eventPalette.blue.color
+        let selectedID = draft.wrappedValue.colorID?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return HStack(spacing: 6) {
+            colorSwatchDot(
+                color: calColor,
+                isSelected: selectedID == nil || selectedID?.isEmpty == true,
+                helpText: "Calendar default"
+            ) {
+                draft.wrappedValue.colorID = nil
+            }
+
+            ForEach(Self.googleEventColorOptions, id: \.id) { option in
+                let resolved = theme.resolveColor(
+                    googleColorID: option.id,
+                    isEvent: true,
+                    originalHex: TaktColorSlot.googleEventHex(for: option.id),
+                    useOriginalGoogleColors: state.preferences.useOriginalGoogleColors
+                ).color
+                colorSwatchDot(
+                    color: resolved,
+                    isSelected: selectedID == option.id,
+                    helpText: option.name
+                ) {
+                    draft.wrappedValue.colorID = selectedID == option.id ? nil : option.id
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func colorSwatchDot(
+        color: Color,
+        isSelected: Bool,
+        helpText: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Circle()
+                .fill(color)
+                .frame(width: 11, height: 11)
+                .padding(2)
+                .overlay {
+                    if isSelected {
+                        Circle()
+                            .strokeBorder(theme.textPrimary.color.opacity(0.85), lineWidth: 1.5)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
     }
 
     // MARK: - 1. Title
@@ -1120,21 +1203,114 @@ public struct TaktEventEditorView: View {
         }
     }
 
+    private var upcomingOccurrences: [EventOccurrence] {
+        let now = Date()
+        return Array(
+            state.visibleOccurrences
+                .filter { $0.masterEvent.status != .cancelled && $0.occurrenceEnd > now }
+                .sorted { $0.occurrenceStart < $1.occurrenceStart }
+                .prefix(5)
+        )
+    }
+
     private var emptyInspectorState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "calendar")
-                .font(.system(size: 24))
-                .foregroundStyle(theme.textMuted.color)
-            Text("Select an event")
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(theme.textSecondary.color)
-            Text("Click an event or press C to create one.")
-                .font(.system(size: 11.5))
-                .foregroundStyle(theme.textMuted.color)
-                .multilineTextAlignment(.center)
+        let upcoming = upcomingOccurrences
+
+        return VStack(alignment: .leading, spacing: 12) {
+            if upcoming.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "calendar")
+                        .font(.system(size: 24))
+                        .foregroundStyle(theme.textMuted.color)
+                    Text("No upcoming events")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(theme.textSecondary.color)
+                    Text("Click an event or press C to create one.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.textMuted.color)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Text("Up Next")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(theme.textMuted.color)
+                    .padding(.top, 14)
+                    .padding(.horizontal, 14)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(upcoming) { occ in
+                        upNextRow(occurrence: occ)
+                    }
+                }
+                .padding(.horizontal, 10)
+
+                Spacer(minLength: 0)
+
+                Text("Click an event or press C to create one.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.textMuted.color)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.bottom, 14)
+                    .padding(.horizontal, 14)
+            }
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func upNextRow(occurrence: EventOccurrence) -> some View {
+        let event = occurrence.masterEvent
+        let accent = state.color(for: event).color
+        let title = event.title.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return Button {
+            state.presentEvent(id: event.id)
+        } label: {
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .fill(accent)
+                    .frame(width: 3, height: 28)
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(title.isEmpty ? "(No title)" : title)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(theme.textPrimary.color)
+                        .lineLimit(1)
+                    Text(formatUpNextSubtitle(occurrence: occurrence))
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(theme.textMuted.color)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 5)
+            .background(theme.bgElevated.color.opacity(0.6))
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func formatUpNextSubtitle(occurrence: EventOccurrence) -> String {
+        let cal = Calendar.current
+        let start = occurrence.occurrenceStart
+        let dayLabel: String
+        if cal.isDateInToday(start) {
+            dayLabel = "Today"
+        } else if cal.isDateInTomorrow(start) {
+            dayLabel = "Tomorrow"
+        } else {
+            dayLabel = TaktGridFormatting.formattedDate(start, format: "EEE, MMM d", timeZone: .current)
+        }
+        if occurrence.masterEvent.isAllDay {
+            return "\(dayLabel) · All-day"
+        }
+        let timeFormat = state.effectiveUses24HourTime ? "HH:mm" : "h:mm a"
+        let timeText = TaktGridFormatting.formattedDate(start, format: timeFormat, timeZone: .current)
+        return "\(dayLabel) · \(timeText)"
     }
 
     private var sectionDivider: some View {

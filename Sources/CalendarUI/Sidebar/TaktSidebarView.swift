@@ -14,6 +14,7 @@ public struct TaktSidebarView: View {
     @State private var deletingCalendar: CalendarSource?
     @State private var isShowingNewLocalCalendarPrompt = false
     @State private var newLocalCalendarName = ""
+    @State private var collapsedAccountIDs: Set<UUID> = []
 
     public init(
         state: CalendarAppState,
@@ -53,6 +54,7 @@ public struct TaktSidebarView: View {
                 selectedDate: state.selectedDate,
                 weekStartsOn: state.preferences.weekStartsOn,
                 eventDates: eventDates,
+                visibleDateRange: state.visibleDateRange,
                 onSelectDate: { date in
                     state.selectedDate = date
                     state.recomputeVisibleDateRange()
@@ -161,21 +163,42 @@ public struct TaktSidebarView: View {
         let syncSummary = state.accountSyncSummaries[account.id]
         let needsReauth = syncSummary?.needsReauth == true
         let accountCalendars = state.calendars.filter { $0.accountID == account.id }
+        let isCollapsed = collapsedAccountIDs.contains(account.id)
 
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
-                AccountInitialsAvatar(
-                    name: account.displayName,
-                    email: account.emailOrHandle
-                )
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        if isCollapsed {
+                            collapsedAccountIDs.remove(account.id)
+                        } else {
+                            collapsedAccountIDs.insert(account.id)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(theme.textMuted.color)
+                            .frame(width: 10, height: 10)
 
-                Text(account.emailOrHandle ?? account.displayName)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(theme.textSecondary.color)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                        AccountInitialsAvatar(
+                            name: account.displayName,
+                            email: account.emailOrHandle
+                        )
 
-                Spacer(minLength: 4)
+                        Text(account.emailOrHandle ?? account.displayName)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(theme.textSecondary.color)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(isCollapsed ? "Expand \(account.displayName)" : "Collapse \(account.displayName)")
 
                 if needsReauth {
                     Button {
@@ -201,8 +224,10 @@ public struct TaktSidebarView: View {
             .padding(.vertical, 2)
             .help(account.emailOrHandle ?? account.displayName)
 
-            ForEach(accountCalendars) { calendar in
-                calendarRow(calendar, isLocal: account.provider == .local)
+            if !isCollapsed {
+                ForEach(accountCalendars) { calendar in
+                    calendarRow(calendar, isLocal: account.provider == .local)
+                }
             }
         }
     }
@@ -361,6 +386,7 @@ private struct SidebarCalendarRowView: View {
                         Image(systemName: "lock.fill")
                             .font(.system(size: 9.5))
                             .foregroundStyle(theme.textMuted.color)
+                            .opacity(isHovered ? 0.9 : 0.45)
                             .help("Read-only calendar")
                     }
                 }
