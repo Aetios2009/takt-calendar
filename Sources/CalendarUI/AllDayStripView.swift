@@ -47,6 +47,18 @@ public final class AllDayStripView: NSView {
         }
     }
 
+    public var isExpanded: Bool = false {
+        didSet {
+            guard oldValue != isExpanded else { return }
+            recomputeHeightCache()
+            invalidateIntrinsicContentSize()
+            needsDisplay = true
+            onExpandedChanged?(requiredHeight)
+        }
+    }
+    public var onExpandedChanged: ((CGFloat) -> Void)?
+    var onScrollWheel: ((NSEvent) -> Bool)?
+
     /// Legacy compatibility property for `TimeGridRepresentable`.
     public var placedEvents: [PlacedAllDayEvent] = [] {
         didSet {
@@ -72,18 +84,19 @@ public final class AllDayStripView: NSView {
     public var onSelectEvent: ((TimeGridEvent) -> Void)?
     public var onSelectTaktEvent: ((TaktGridEventItem) -> Void)?
 
-    private let pillHeight: CGFloat = 20
-    private let rowHeight: CGFloat = TaktMetrics.allDayRowHeight
+    private let pillHeight: CGFloat = 18
+    private let rowHeight: CGFloat = 20
     private let verticalPadding: CGFloat = 4
     private let maxVisibleRows = TaktMetrics.allDayMaxVisibleRows
 
     private var hoveredEventID: String?
     private var hoveredOverflowDay: Int?
-    private var overflowPopover: NSPopover?
+    private var hoveredShowLess = false
     private var didSetHandCursor = false
     private var trackingArea: NSTrackingArea?
     nonisolated(unsafe) private var resignKeyObserver: NSObjectProtocol?
 
+    private var cachedMaxRowCount: Int = 0
     private var cachedRequiredHeight: CGFloat = 0
     private var cachedOverflowByDay: [Int: Int] = [:]
     private var pillAttrs: [NSAttributedString.Key: Any] = [:]
@@ -114,8 +127,6 @@ public final class AllDayStripView: NSView {
             resignKeyObserver = nil
         }
         if newWindow == nil {
-            overflowPopover?.close()
-            overflowPopover = nil
             if let existing = trackingArea {
                 removeTrackingArea(existing)
                 trackingArea = nil
@@ -168,12 +179,21 @@ public final class AllDayStripView: NSView {
 
     private func recomputeHeightCache() {
         guard !taktPlacedEvents.isEmpty else {
+            cachedMaxRowCount = 0
             cachedRequiredHeight = 0
             return
         }
         let maxRow = (taktPlacedEvents.map(\.rowIndex).max() ?? 0) + 1
+        cachedMaxRowCount = maxRow
         let hasOverflow = maxRow > maxVisibleRows
-        let visibleRowCount = hasOverflow ? maxVisibleRows + 1 : min(maxVisibleRows, maxRow)
+        let visibleRowCount: Int
+        if isExpanded && hasOverflow {
+            visibleRowCount = maxRow + 1
+        } else if hasOverflow {
+            visibleRowCount = maxVisibleRows + 1
+        } else {
+            visibleRowCount = min(maxVisibleRows, maxRow)
+        }
         cachedRequiredHeight = CGFloat(visibleRowCount) * rowHeight + verticalPadding * 2
     }
 
@@ -289,7 +309,7 @@ public final class AllDayStripView: NSView {
         let px = TaktMetrics.hairlineWidth(scale: scale)
 
         // Vertical day separators aligned with panned grid (softened to recede behind cards).
-        theme.borderGridVertical.nsColor.withAlphaComponent(theme.borderGridVertical.alpha * 0.45).setFill()
+        theme.borderGridVertical.nsColor.withAlphaComponent(theme.borderGridVertical.alpha * 0.40).setFill()
         let firstVisibleRatio = Double((panOffsetX - 2) / colWidth)
         let lastVisibleRatio = Double((panOffsetX + bounds.width + 2) / colWidth)
         if firstVisibleRatio.isFinite, lastVisibleRatio.isFinite,
@@ -306,7 +326,7 @@ public final class AllDayStripView: NSView {
             }
         }
 
-        for item in taktPlacedEvents where item.rowIndex < maxVisibleRows {
+        for item in taktPlacedEvents where isExpanded || item.rowIndex < maxVisibleRows {
             let rect = tileRect(for: item, colWidth: colWidth)
             guard rect.intersects(dirtyRect) else { continue }
 
@@ -380,29 +400,27 @@ public final class AllDayStripView: NSView {
             let availableTextWidth = max(0, maxTextRight - baseTextX)
             let textRect = NSRect(
                 x: baseTextX,
-                y: rect.minY + 3,
+                y: rect.minY + 2,
                 width: availableTextWidth,
-                height: rect.height - 4
+                height: rect.height - 3
             )
-            let titleText = NSMutableAttributedString(string: event.title, attributes: pillAttrs)
-            if (clipped.flatLeft || clipped.flatRight), availableTextWidth > 72 {
-                let totalDays = Self.totalCalendarDays(start: event.startDate, end: event.endDate)
-                if totalDays >= 2 {
-                    let dayNumber = clipped.flatLeft
-                        ? max(1, min(totalDays, bufferDayOffset - item.startDayIndex + 1))
-                        : 1
-                    let badgeAttrs: [NSAttributedString.Key: Any] = [
-                        .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium),
-                        .foregroundColor: tokens.textMeta.nsColor.withAlphaComponent(alpha * 0.85)
-                    ]
-                    titleText.append(NSAttributedString(string: "  Day \(dayNumber)/\(totalDays)", attributes: badgeAttrs))
-                }
-            }
+            let titleText = NSAttributedString(string: event.title, attributes: pillAttrs)
             titleText.draw(in: textRect)
         }
 
-        // `+N more` overflow indicator per visible column when rows exceed `maxVisibleRows`.
-        if !cachedOverflowByDay.isEmpty {
+        // `+N more` / `Show less` inline toggle row when rows exceed `maxVisibleRows`.
+        let hasOverflow = cachedMaxRowCount > maxVisibleRows
+        if isExpanded && hasOverflow {
+            let rect = showLessRect()
+            var attrs = overflowAttrs
+            if hoveredShowLess {
+                let pillRect = rect.insetBy(dx: -3, dy: -1)
+                theme.bgHover.nsColor.setFill()
+                NSBezierPath(roundedRect: pillRect, xRadius: 4, yRadius: 4).fill()
+                attrs[.foregroundColor] = theme.textPrimary.nsColor
+            }
+            ("Show less" as NSString).draw(in: rect, withAttributes: attrs)
+        } else if !cachedOverflowByDay.isEmpty {
             for (dayIdx, count) in cachedOverflowByDay {
                 let rect = overflowBadgeRect(forDay: dayIdx, colWidth: colWidth)
                 var attrs = overflowAttrs
@@ -421,16 +439,26 @@ public final class AllDayStripView: NSView {
         NSRect(x: 0, y: bounds.height - px, width: bounds.width, height: px).fill()
     }
 
+    public override func scrollWheel(with event: NSEvent) {
+        if onScrollWheel?(event) == true {
+            return
+        }
+        super.scrollWheel(with: event)
+    }
+
     public override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         let hitEventID = hitEvent(at: point)?.event.id
-        let hitOverflow = hitEventID == nil ? hitOverflowDay(at: point) : nil
-        if hitEventID != hoveredEventID || hitOverflow != hoveredOverflowDay {
+        let hitOverflow = (hitEventID == nil && !isExpanded) ? hitOverflowDay(at: point) : nil
+        let hitLess = (hitEventID == nil && isExpanded && cachedMaxRowCount > maxVisibleRows)
+            && showLessRect().contains(point)
+        if hitEventID != hoveredEventID || hitOverflow != hoveredOverflowDay || hitLess != hoveredShowLess {
             hoveredEventID = hitEventID
             hoveredOverflowDay = hitOverflow
+            hoveredShowLess = hitLess
             needsDisplay = true
         }
-        if hitEventID != nil || hitOverflow != nil {
+        if hitEventID != nil || hitOverflow != nil || hitLess {
             NSCursor.pointingHand.set()
             didSetHandCursor = true
         } else if didSetHandCursor {
@@ -444,9 +472,10 @@ public final class AllDayStripView: NSView {
     }
 
     private func clearHoverAndCursor() {
-        if hoveredEventID != nil || hoveredOverflowDay != nil {
+        if hoveredEventID != nil || hoveredOverflowDay != nil || hoveredShowLess {
             hoveredEventID = nil
             hoveredOverflowDay = nil
+            hoveredShowLess = false
             needsDisplay = true
         }
         if didSetHandCursor {
@@ -458,11 +487,14 @@ public final class AllDayStripView: NSView {
     public override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if let item = hitEvent(at: point) {
-            overflowPopover?.close()
             onSelectTaktEvent?(item.event)
             onSelectEvent?(item.event.asTimeGridEvent)
-        } else if let dayIdx = hitOverflowDay(at: point) {
-            showOverflowPopover(forDay: dayIdx)
+        } else if isExpanded && cachedMaxRowCount > maxVisibleRows && showLessRect().contains(point) {
+            hoveredShowLess = false
+            isExpanded = false
+        } else if !isExpanded && hitOverflowDay(at: point) != nil {
+            hoveredOverflowDay = nil
+            isExpanded = true
         }
     }
 
@@ -483,7 +515,7 @@ public final class AllDayStripView: NSView {
               bounds.width.isFinite, bounds.width > 0,
               panOffsetX.isFinite else { return nil }
         let colWidth = bounds.width / CGFloat(dayCount)
-        for item in taktPlacedEvents.reversed() where item.rowIndex < maxVisibleRows {
+        for item in taktPlacedEvents.reversed() where isExpanded || item.rowIndex < maxVisibleRows {
             if tileRect(for: item, colWidth: colWidth).contains(point) {
                 return item
             }
@@ -493,8 +525,13 @@ public final class AllDayStripView: NSView {
 
     private func overflowBadgeRect(forDay dayIdx: Int, colWidth: CGFloat) -> NSRect {
         let x = CGFloat(dayIdx) * colWidth - panOffsetX + 6
-        let y = verticalPadding + CGFloat(maxVisibleRows) * rowHeight + 3
+        let y = verticalPadding + CGFloat(maxVisibleRows) * rowHeight + 2
         return NSRect(x: x, y: y, width: max(0, colWidth - 12), height: 16)
+    }
+
+    private func showLessRect() -> NSRect {
+        let y = verticalPadding + CGFloat(cachedMaxRowCount) * rowHeight + 2
+        return NSRect(x: 6, y: y, width: max(0, bounds.width - 12), height: 16)
     }
 
     private func hitOverflowDay(at point: NSPoint) -> Int? {
@@ -511,259 +548,10 @@ public final class AllDayStripView: NSView {
         return nil
     }
 
-    private func hiddenEvents(forDay dayIdx: Int) -> [TaktPlacedAllDayEvent] {
-        taktPlacedEvents.filter { item in
-            guard item.rowIndex >= maxVisibleRows else { return false }
-            let start = item.startDayIndex - bufferDayOffset
-            let end = item.endDayIndex - bufferDayOffset
-            return dayIdx >= start && dayIdx < end
-        }
-    }
-
-    private func showOverflowPopover(forDay dayIdx: Int) {
-        guard dayCount > 0, bounds.width.isFinite, bounds.width > 0 else { return }
-        let items = hiddenEvents(forDay: dayIdx)
-        guard !items.isEmpty else { return }
-
-        overflowPopover?.close()
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
-
-        let controller = AllDayOverflowViewController(
-            items: items,
-            theme: theme,
-            onSelect: { [weak self, weak popover] selected in
-                popover?.close()
-                self?.onSelectTaktEvent?(selected)
-                self?.onSelectEvent?(selected.asTimeGridEvent)
-            }
-        )
-        popover.contentViewController = controller
-        let colWidth = bounds.width / CGFloat(dayCount)
-        let anchor = overflowBadgeRect(forDay: dayIdx, colWidth: colWidth)
-        popover.show(relativeTo: anchor, of: self, preferredEdge: .maxY)
-        overflowPopover = popover
-    }
-
-    private static func totalCalendarDays(start: Date, end: Date) -> Int {
-        let interval = end.timeIntervalSince(start)
-        guard interval.isFinite, interval > 0 else { return 1 }
-        return max(1, Int((interval / 86_400.0).rounded()))
-    }
-
     private func tileRect(for item: TaktPlacedAllDayEvent, colWidth: CGFloat) -> NSRect {
         let x = CGFloat(item.startDayIndex - bufferDayOffset) * colWidth - panOffsetX + 2
         let width = max(8, CGFloat(item.endDayIndex - item.startDayIndex) * colWidth - 4)
         let y = verticalPadding + CGFloat(item.rowIndex) * rowHeight + (rowHeight - pillHeight) / 2
         return NSRect(x: x, y: y, width: width, height: pillHeight)
-    }
-}
-
-@MainActor
-private final class AllDayOverflowFlippedView: NSView {
-    var backgroundColor: NSColor
-
-    init(backgroundColor: NSColor) {
-        self.backgroundColor = backgroundColor
-        super.init(frame: .zero)
-    }
-
-    required init?(coder: NSCoder) {
-        return nil
-    }
-
-    override var isFlipped: Bool { true }
-
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        backgroundColor.setFill()
-        bounds.fill()
-    }
-}
-
-@MainActor
-private final class AllDayOverflowRowView: NSView {
-    private let theme: TaktTheme
-    private let onClick: () -> Void
-    private var isHovered = false
-    private var trackingArea: NSTrackingArea?
-
-    override var isFlipped: Bool { true }
-
-    init(item: TaktPlacedAllDayEvent, theme: TaktTheme, onClick: @escaping () -> Void) {
-        self.theme = theme
-        self.onClick = onClick
-        super.init(frame: .zero)
-
-        let dot = NSView()
-        dot.wantsLayer = true
-        dot.layer?.backgroundColor = item.event.color.cgColor
-        dot.layer?.cornerRadius = 3.5
-        dot.translatesAutoresizingMaskIntoConstraints = false
-
-        let label = NSTextField(labelWithString: item.event.title)
-        label.lineBreakMode = .byTruncatingTail
-        label.cell?.truncatesLastVisibleLine = true
-        label.maximumNumberOfLines = 1
-        label.translatesAutoresizingMaskIntoConstraints = false
-        let alpha: CGFloat = item.event.isDeclined ? CGFloat(TaktMetrics.declinedEventOpacity) : 1.0
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
-            .foregroundColor: theme.textPrimary.nsColor.withAlphaComponent(alpha),
-            .strikethroughStyle: item.event.isDeclined ? NSUnderlineStyle.single.rawValue : 0,
-            .paragraphStyle: TimeGridRenderCache.truncatingTailStyle
-        ]
-        label.attributedStringValue = NSAttributedString(string: item.event.title, attributes: attrs)
-
-        addSubview(dot)
-        addSubview(label)
-
-        NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 26),
-            dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 7),
-            dot.centerYAnchor.constraint(equalTo: centerYAnchor),
-            dot.widthAnchor.constraint(equalToConstant: 7),
-            dot.heightAnchor.constraint(equalToConstant: 7),
-            label.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 8),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -7),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor)
-        ])
-    }
-
-    required init?(coder: NSCoder) {
-        return nil
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let existing = trackingArea {
-            removeTrackingArea(existing)
-        }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        NSCursor.pointingHand.set()
-        needsDisplay = true
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        NSCursor.arrow.set()
-        needsDisplay = true
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        onClick()
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        if isHovered {
-            theme.bgHover.nsColor.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill()
-        }
-    }
-}
-
-@MainActor
-private final class AllDayOverflowViewController: NSViewController {
-    private let items: [TaktPlacedAllDayEvent]
-    private let theme: TaktTheme
-    private let onSelect: (TaktGridEventItem) -> Void
-    private var scrollView: NSScrollView?
-
-    init(
-        items: [TaktPlacedAllDayEvent],
-        theme: TaktTheme,
-        onSelect: @escaping (TaktGridEventItem) -> Void
-    ) {
-        self.items = items
-        self.theme = theme
-        self.onSelect = onSelect
-        super.init(nibName: nil, bundle: nil)
-    }
-
-    required init?(coder: NSCoder) {
-        return nil
-    }
-
-    override func loadView() {
-        let rowHeight: CGFloat = 26
-        let spacing: CGFloat = 2
-        let width: CGFloat = 232
-        let padding: CGFloat = 8
-        let maxHeight: CGFloat = 260
-
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = spacing
-        stack.translatesAutoresizingMaskIntoConstraints = false
-
-        for item in items {
-            let row = AllDayOverflowRowView(item: item, theme: theme) { [weak self] in
-                self?.onSelect(item.event)
-            }
-            row.translatesAutoresizingMaskIntoConstraints = false
-            stack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        }
-
-        let contentHeight = CGFloat(items.count) * rowHeight
-            + CGFloat(max(0, items.count - 1)) * spacing
-            + padding * 2
-        let docView = AllDayOverflowFlippedView(backgroundColor: theme.bgElevated.nsColor)
-        docView.translatesAutoresizingMaskIntoConstraints = false
-        docView.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: docView.topAnchor, constant: padding),
-            stack.leadingAnchor.constraint(equalTo: docView.leadingAnchor, constant: padding),
-            stack.trailingAnchor.constraint(equalTo: docView.trailingAnchor, constant: -padding),
-            stack.bottomAnchor.constraint(equalTo: docView.bottomAnchor, constant: -padding)
-        ])
-
-        let targetSize = NSSize(width: width, height: min(maxHeight, contentHeight))
-        preferredContentSize = targetSize
-
-        if contentHeight > maxHeight {
-            let scroll = NSScrollView(frame: NSRect(origin: .zero, size: targetSize))
-            scroll.hasVerticalScroller = true
-            scroll.hasHorizontalScroller = false
-            scroll.scrollerStyle = .overlay
-            scroll.drawsBackground = true
-            scroll.backgroundColor = theme.bgElevated.nsColor
-            scroll.contentView.drawsBackground = true
-            scroll.contentView.backgroundColor = theme.bgElevated.nsColor
-            scroll.documentView = docView
-            NSLayoutConstraint.activate([
-                docView.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-                docView.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
-                docView.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
-                docView.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor)
-            ])
-            scrollView = scroll
-            view = scroll
-        } else {
-            docView.frame = NSRect(origin: .zero, size: targetSize)
-            view = docView
-        }
-    }
-
-    override func viewDidAppear() {
-        super.viewDidAppear()
-        if let scroll = scrollView {
-            scroll.contentView.scroll(to: .zero)
-            scroll.reflectScrolledClipView(scroll.contentView)
-        }
     }
 }

@@ -363,49 +363,15 @@ private struct TopBarIconButton: View {
 }
 
 private struct TopBarSearchButton: View {
-    @Environment(\.taktTheme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.displayScale) private var displayScale
     let action: () -> Void
-    @State private var isHovered = false
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            Button(action: action) {
-                HStack(spacing: 5) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textSecondary.color)
-
-                    Text("⌘K")
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(theme.textMuted.color)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(theme.bgElevated.color.opacity(0.8))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                .strokeBorder(theme.borderSubtle.color.opacity(0.7), lineWidth: TaktMetrics.hairlineWidth(scale: displayScale))
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
-                }
-                .padding(.horizontal, 7)
-                .frame(height: 28)
-                .background(isHovered ? theme.bgHover.color : .clear)
-                .clipShape(RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous))
-            }
-            .buttonStyle(TopBarPressScaleStyle(reduceMotion: reduceMotion))
-            .help("Search & Commands (⌘K)")
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
-            .onHover { isHovered = $0 }
-
-            TopBarIconButton(
-                systemImage: "magnifyingglass",
-                helpText: "Search & Commands (⌘K)",
-                isActive: false,
-                action: action
-            )
-        }
+        TopBarIconButton(
+            systemImage: "magnifyingglass",
+            helpText: "Search events (⌘K)",
+            isActive: false,
+            action: action
+        )
     }
 }
 

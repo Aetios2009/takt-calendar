@@ -199,6 +199,7 @@ public final class TimeGridCanvasView: NSView {
     private static let wrappingStyle: NSParagraphStyle = {
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byWordWrapping
+        style.lineBreakStrategy = []
         return style
     }()
 
@@ -811,8 +812,6 @@ public final class TimeGridCanvasView: NSView {
         currentTimeDotHaloLayer.backgroundColor = theme.nowLine.withOpacity(0.18).cgColor
         currentTimeDotLayer.backgroundColor = theme.nowLine.cgColor
 
-        let dotSize = TaktMetrics.nowDotDiameter
-        let haloSize = dotSize + 6
         let rawScale = window?.backingScaleFactor ?? 2.0
         let scale = rawScale.isFinite && rawScale > 0 ? rawScale : 2.0
         let px = TaktMetrics.hairlineWidth(scale: scale)
@@ -829,35 +828,24 @@ public final class TimeGridCanvasView: NSView {
                 return
             }
             currentTimeLayer.isHidden = false
-            currentTimeDotHaloLayer.isHidden = false
+            currentTimeDotHaloLayer.isHidden = true
             currentTimeDotLayer.isHidden = false
             currentTimeLayer.frame = CGRect(x: todayX, y: y - 0.75, width: colWidth, height: 1.5)
-            currentTimeDotHaloLayer.frame = CGRect(
-                x: todayX - haloSize / 2,
-                y: y - haloSize / 2,
-                width: haloSize,
-                height: haloSize
-            )
-            currentTimeDotLayer.frame = CGRect(
-                x: todayX - dotSize / 2,
-                y: y - dotSize / 2,
-                width: dotSize,
-                height: dotSize
-            )
+            // Crisp vertical cap tick at today's leading edge.
+            currentTimeDotLayer.cornerRadius = 1.0
+            currentTimeDotLayer.frame = CGRect(x: todayX - 1.0, y: y - 4.0, width: 2.0, height: 8.0)
 
-            // Non-today columns get a quiet 1 px hairline at 0.14 opacity, clamped to canvas bounds.
-            ensureNonTodayNowLayers(count: 2)
-            if nonTodayNowLayers.indices.contains(0), nonTodayNowLayers.indices.contains(1) {
-                let leftWidth = max(0, min(bounds.width, todayX))
-                nonTodayNowLayers[0].isHidden = leftWidth <= 0
-                nonTodayNowLayers[0].backgroundColor = theme.nowLine.withOpacity(0.14).cgColor
-                nonTodayNowLayers[0].frame = CGRect(x: 0, y: y - px / 2, width: leftWidth, height: px)
-
-                let rightX = max(0, todayX + colWidth)
-                let rightWidth = max(0, bounds.width - rightX)
-                nonTodayNowLayers[1].isHidden = rightWidth <= 0
-                nonTodayNowLayers[1].backgroundColor = theme.nowLine.withOpacity(0.14).cgColor
-                nonTodayNowLayers[1].frame = CGRect(x: rightX, y: y - px / 2, width: rightWidth, height: px)
+            // Faint full-width hairline across all visible columns beneath today's thicker bar.
+            ensureNonTodayNowLayers(count: 1)
+            if let fullLine = nonTodayNowLayers.first {
+                fullLine.isHidden = false
+                fullLine.backgroundColor = theme.nowLine.withOpacity(0.18).cgColor
+                fullLine.frame = CGRect(x: 0, y: y - px / 2, width: bounds.width, height: px)
+            }
+            if nonTodayNowLayers.count > 1 {
+                for extra in nonTodayNowLayers.dropFirst() {
+                    extra.isHidden = true
+                }
             }
         } else {
             currentTimeLayer.isHidden = true
@@ -992,7 +980,7 @@ public final class TimeGridCanvasView: NSView {
         }
 
         // 3. Softened vertical day column dividers aligned with panOffsetX.
-        theme.borderGridVertical.nsColor.withAlphaComponent(theme.borderGridVertical.alpha * 0.45).setFill()
+        theme.borderGridVertical.nsColor.withAlphaComponent(theme.borderGridVertical.alpha * 0.40).setFill()
         for renderIdx in 0...renderDays.count {
             let visibleIdx = renderIdx - bufferDayCount
             let x = floor((CGFloat(visibleIdx) * colWidth - panOffsetX) * scale) / scale
@@ -1206,7 +1194,7 @@ public final class TimeGridCanvasView: NSView {
             )
         }
 
-        // Crisp 2.5 pt rounded inner accent bar (uses calendar color when the event has a color override).
+        // Flush 3 pt left accent bar clipped directly inside `cardPath` matching rounded left corners.
         if !event.isDeclined {
             let accentBarToken = event.hasEventColorOverride
                 ? theme.eventCardTokens(forBaseColor: event.calendarColor).bar
@@ -1220,15 +1208,12 @@ public final class TimeGridCanvasView: NSView {
                 barColor = accentBarToken.nsColor.withAlphaComponent(alpha)
             }
             barColor.setFill()
-            let barWidth = max(2.5, TaktMetrics.eventAccentBarWidth - 0.5)
-            let barInsetY: CGFloat = rect.height > 12 ? 3 : 1.5
-            let barRect = NSRect(
-                x: rect.minX + 1.5,
-                y: rect.minY + barInsetY,
-                width: barWidth,
-                height: max(4, rect.height - barInsetY * 2)
-            )
-            NSBezierPath(roundedRect: barRect, xRadius: barWidth / 2, yRadius: barWidth / 2).fill()
+            NSRect(
+                x: rect.minX,
+                y: rect.minY,
+                width: TaktMetrics.eventAccentBarWidth,
+                height: rect.height
+            ).fill()
         }
         NSGraphicsContext.restoreGraphicsState()
 
@@ -1271,10 +1256,18 @@ public final class TimeGridCanvasView: NSView {
             ? theme.textMuted.nsColor.withAlphaComponent(alpha)
             : tokens.textMeta.nsColor.withAlphaComponent(alpha)
 
-        let leftPadding: CGFloat = presentation.isCompact
-            ? (TaktMetrics.eventAccentBarWidth + 5)
-            : (TaktMetrics.eventAccentBarWidth + 8)
-        let rightPadding: CGFloat = 6
+        let isNarrow = rect.width < 52
+        let leftPadding: CGFloat
+        let rightPadding: CGFloat
+        if isNarrow {
+            leftPadding = TaktMetrics.eventAccentBarWidth + 3
+            rightPadding = 2
+        } else {
+            leftPadding = presentation.isCompact
+                ? (TaktMetrics.eventAccentBarWidth + 5)
+                : (TaktMetrics.eventAccentBarWidth + 8)
+            rightPadding = 6
+        }
         var contentX = rect.minX + leftPadding
         var availableWidth = max(0, rect.maxX - rightPadding - contentX)
 
@@ -1308,10 +1301,12 @@ public final class TimeGridCanvasView: NSView {
             inlineTimeAttrs[.foregroundColor] = metaColor
             let timeSize = (startText as NSString).size(withAttributes: inlineTimeAttrs)
             let showInlineTime = availableWidth >= timeSize.width + 36
-            let titleWidth = showInlineTime ? max(0, availableWidth - timeSize.width - 5) : availableWidth
-
             compactTitleAttrs[.foregroundColor] = titleColor
             compactTitleAttrs[.strikethroughStyle] = strikeRaw
+            let rawTitleWidth = (event.title as NSString).size(withAttributes: compactTitleAttrs).width
+            let titleWidth = showInlineTime
+                ? min(ceil(rawTitleWidth), max(0, availableWidth - timeSize.width - 5))
+                : availableWidth
             let titleHeight = Self.lineHeight(for: TaktTypography.eventCompactTitleNSFont)
             let textY = rect.midY - titleHeight / 2
             (event.title as NSString).draw(
@@ -1322,8 +1317,9 @@ public final class TimeGridCanvasView: NSView {
             if showInlineTime {
                 let timeHeight = Self.lineHeight(for: TaktTypography.eventTimeNSFont)
                 let drawTimeHeight = max(timeSize.height, timeHeight)
+                let timeX = contentX + titleWidth + 5
                 let timeRect = NSRect(
-                    x: rect.maxX - rightPadding - timeSize.width,
+                    x: timeX,
                     y: rect.midY - drawTimeHeight / 2,
                     width: timeSize.width,
                     height: drawTimeHeight
@@ -1352,7 +1348,12 @@ public final class TimeGridCanvasView: NSView {
             let bottomPad: CGFloat = 3
             let lineGap: CGFloat = 1
             let titleDrawHeight: CGFloat
-            if rect.height >= 42 {
+            let longestWordWidth = event.title
+                .split(whereSeparator: { $0.isWhitespace })
+                .map { (String($0) as NSString).size(withAttributes: titleAttrs).width }
+                .max() ?? 0
+            let canWordWrap = rect.height >= 42 && !isNarrow && longestWordWidth <= titleWidth
+            if canWordWrap {
                 wrappingTitleAttrs[.foregroundColor] = titleColor
                 wrappingTitleAttrs[.strikethroughStyle] = strikeRaw
                 let maxTitleHeight = max(titleLineHeight, rect.height - topPad - bottomPad - timeLineHeight - lineGap)

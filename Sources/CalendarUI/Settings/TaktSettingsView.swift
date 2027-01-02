@@ -130,39 +130,34 @@ public struct TaktSettingsView: View {
 
     public var body: some View {
         let currentTheme = theme
-        TabView(selection: $state.activeSettingsTab) {
-            GeneralSettingsTab(
-                state: state,
-                actionDelegate: actionDelegate,
-                launchAtLoginService: launchAtLoginService
-            )
-            .tabItem {
-                Label(SettingsTab.general.displayName, systemImage: SettingsTab.general.systemImage)
-            }
-            .tag(SettingsTab.general)
-            .accessibilityIdentifier(TaktAccessibilityID.Settings.tabGeneral)
+        VStack(spacing: 0) {
+            settingsTabBar(theme: currentTheme)
 
-            AccountsSettingsTab(
-                state: state,
-                actionDelegate: actionDelegate,
-                authState: authState,
-                oauthClientSourceLabel: oauthClientSourceLabel,
-                onSelectBYOOAuthFile: onSelectBYOOAuthFile,
-                onResetBYOClient: onResetBYOClient,
-                onCancelGoogleSignIn: onCancelGoogleSignIn
-            )
-            .tabItem {
-                Label(SettingsTab.accounts.displayName, systemImage: SettingsTab.accounts.systemImage)
-            }
-            .tag(SettingsTab.accounts)
-            .accessibilityIdentifier(TaktAccessibilityID.Settings.tabAccounts)
-
-            ShortcutsSettingsTab()
-                .tabItem {
-                    Label(SettingsTab.shortcuts.displayName, systemImage: SettingsTab.shortcuts.systemImage)
+            Group {
+                switch state.activeSettingsTab {
+                case .general:
+                    GeneralSettingsTab(
+                        state: state,
+                        actionDelegate: actionDelegate,
+                        launchAtLoginService: launchAtLoginService
+                    )
+                case .accounts:
+                    AccountsSettingsTab(
+                        state: state,
+                        actionDelegate: actionDelegate,
+                        authState: authState,
+                        oauthClientSourceLabel: oauthClientSourceLabel,
+                        onSelectBYOOAuthFile: onSelectBYOOAuthFile,
+                        onResetBYOClient: onResetBYOClient,
+                        onCancelGoogleSignIn: onCancelGoogleSignIn
+                    )
+                case .shortcuts:
+                    ShortcutsSettingsTab()
                 }
-                .tag(SettingsTab.shortcuts)
-                .accessibilityIdentifier(TaktAccessibilityID.Settings.tabShortcuts)
+            }
+            .id(state.activeSettingsTab)
+            .transition(.opacity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .animation(MotionSpec.animation(MotionSpec.tabCrossfade, reduceMotion: reduceMotion), value: state.activeSettingsTab)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -172,6 +167,70 @@ public struct TaktSettingsView: View {
         .taktTheme(currentTheme)
         .preferredColorScheme(currentTheme.colorScheme)
         .accessibilityIdentifier(TaktAccessibilityID.Settings.root)
+    }
+
+    private func settingsTabBar(theme currentTheme: TaktTheme) -> some View {
+        HStack(spacing: 4) {
+            settingsTabButton(.general, id: TaktAccessibilityID.Settings.tabGeneral, theme: currentTheme)
+            settingsTabButton(.accounts, id: TaktAccessibilityID.Settings.tabAccounts, theme: currentTheme)
+            settingsTabButton(.shortcuts, id: TaktAccessibilityID.Settings.tabShortcuts, theme: currentTheme)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .center)
+        .background(currentTheme.bgSidebar.color)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(currentTheme.borderSubtle.color)
+                .frame(height: 1)
+        }
+    }
+
+    private func settingsTabButton(_ tab: SettingsTab, id: String, theme currentTheme: TaktTheme) -> some View {
+        SettingsTabButton(
+            tab: tab,
+            isSelected: state.activeSettingsTab == tab,
+            theme: currentTheme,
+            accessibilityID: id
+        ) {
+            state.activeSettingsTab = tab
+        }
+    }
+}
+
+private struct SettingsTabButton: View {
+    let tab: SettingsTab
+    let isSelected: Bool
+    let theme: TaktTheme
+    let accessibilityID: String
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: tab.systemImage)
+                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                Text(tab.displayName)
+                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+            }
+            .foregroundStyle(isSelected ? theme.textPrimary.color : (isHovered ? theme.textPrimary.color : theme.textSecondary.color))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(isSelected ? theme.bgElevated.color : (isHovered ? theme.bgHover.color : Color.clear))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(isSelected ? theme.borderSubtle.color : Color.clear, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityIdentifier(accessibilityID)
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 }
 

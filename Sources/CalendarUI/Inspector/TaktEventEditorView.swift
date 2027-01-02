@@ -1319,16 +1319,6 @@ public struct TaktEventEditorView: View {
         }
     }
 
-    private var upcomingOccurrences: [EventOccurrence] {
-        let now = Date()
-        return Array(
-            state.visibleOccurrences
-                .filter { $0.masterEvent.status != .cancelled && $0.occurrenceEnd > now }
-                .sorted { $0.occurrenceStart < $1.occurrenceStart }
-                .prefix(5)
-        )
-    }
-
     private static let usefulShortcuts: [(label: String, keycap: String)] = [
         ("Command menu", "⌘K"),
         ("Toggle sidebar", "["),
@@ -1338,175 +1328,42 @@ public struct TaktEventEditorView: View {
     ]
 
     private var emptyInspectorState: some View {
-        let upcoming = upcomingOccurrences
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Useful shortcuts")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(theme.textMuted.color)
 
-        return ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
-                usefulShortcutsSection
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Self.usefulShortcuts, id: \.label) { shortcut in
+                        HStack(spacing: 8) {
+                            Text(shortcut.label)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(theme.textSecondary.color)
+                                .lineLimit(1)
 
-                sectionDivider
-                    .padding(.vertical, 12)
+                            Spacer(minLength: 10)
 
-                upNextSection(upcoming: upcoming)
+                            Text(shortcut.keycap)
+                                .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                                .foregroundStyle(theme.textMuted.color)
+                                .padding(.horizontal, 6)
+                                .frame(minWidth: 22, minHeight: 20)
+                                .background(theme.bgElevated.color)
+                                .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                        .strokeBorder(theme.borderSubtle.color, lineWidth: TaktMetrics.hairlineWidth())
+                                }
+                        }
+                    }
+                }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 14)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private var usefulShortcutsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button {
-                if let newDraft = EventEditorLogic.makeNewDraft(
-                    selectedDate: state.selectedDate,
-                    calendars: state.calendars,
-                    accounts: state.accounts,
-                    visibleCalendarIDs: state.visibleCalendarIDs,
-                    defaultDurationMinutes: state.preferences.defaultEventDurationMinutes,
-                    defaultReminderMinutes: state.preferences.defaultReminderMinutes
-                ) {
-                    state.activeDraft = newDraft
-                    state.presentEvent(id: nil)
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 10.5, weight: .semibold))
-                    Text("New event")
-                        .font(.system(size: 12, weight: .medium))
-                    Spacer(minLength: 4)
-                    Text("C")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                        .foregroundStyle(theme.textMuted.color)
-                        .padding(.horizontal, 5)
-                        .frame(minWidth: 18, minHeight: 17)
-                        .background(theme.bgSidebar.color)
-                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .strokeBorder(theme.borderSubtle.color, lineWidth: TaktMetrics.hairlineWidth())
-                        }
-                }
-                .foregroundStyle(theme.textPrimary.color)
-                .padding(.horizontal, 9)
-                .frame(height: 30)
-                .background(theme.bgElevated.color)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(theme.borderSubtle.color, lineWidth: TaktMetrics.hairlineWidth())
-                }
-            }
-            .buttonStyle(.plain)
-            .padding(.bottom, 4)
-
-            Text("Useful shortcuts")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(theme.textMuted.color)
-
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(Self.usefulShortcuts, id: \.label) { shortcut in
-                    HStack(spacing: 8) {
-                        Text(shortcut.label)
-                            .font(.system(size: 12))
-                            .foregroundStyle(theme.textSecondary.color)
-                            .lineLimit(1)
-
-                        Spacer(minLength: 8)
-
-                        Text(shortcut.keycap)
-                            .font(.system(size: 10, weight: .semibold, design: .rounded))
-                            .foregroundStyle(theme.textSecondary.color)
-                            .padding(.horizontal, 5.5)
-                            .frame(minWidth: 21, minHeight: 19)
-                            .background(theme.bgElevated.color)
-                            .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                                    .strokeBorder(theme.borderStrong.color.opacity(0.65), lineWidth: TaktMetrics.hairlineWidth())
-                            }
-                            .shadow(color: Color.black.opacity(theme.isDark ? 0.25 : 0.06), radius: 0, x: 0, y: 1)
-                    }
-                }
-            }
-        }
-    }
-
-    private func upNextSection(upcoming: [EventOccurrence]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Up Next")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(theme.textMuted.color)
-
-            if upcoming.isEmpty {
-                Text("No upcoming events")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(theme.textMuted.color)
-                    .padding(.vertical, 2)
-            } else {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(upcoming) { occ in
-                        upNextRow(occurrence: occ)
-                    }
-                }
-            }
-        }
-    }
-
-    private func upNextRow(occurrence: EventOccurrence) -> some View {
-        let event = occurrence.masterEvent
-        let accent = state.color(for: event).color
-        let title = event.title.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        return Button {
-            state.presentEvent(id: event.id)
-        } label: {
-            HStack(spacing: 8) {
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .fill(accent)
-                    .frame(width: 3, height: 28)
-
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text(title.isEmpty ? "(No title)" : title)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(theme.textPrimary.color)
-                        .lineLimit(1)
-                    Text(formatUpNextSubtitle(occurrence: occurrence))
-                        .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(theme.textMuted.color)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 5)
-            .background(theme.bgElevated.color.opacity(0.6))
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func formatUpNextSubtitle(occurrence: EventOccurrence) -> String {
-        let cal = Calendar.current
-        let start = occurrence.occurrenceStart
-        let dayLabel: String
-        if cal.isDateInToday(start) {
-            dayLabel = "Today"
-        } else if cal.isDateInTomorrow(start) {
-            dayLabel = "Tomorrow"
-        } else {
-            dayLabel = TaktGridFormatting.formattedDate(start, format: "EEE, MMM d", timeZone: .current)
-        }
-        if occurrence.masterEvent.isAllDay {
-            return "\(dayLabel) · All-day"
-        }
-        let timeFormat = state.effectiveUses24HourTime ? "HH:mm" : "h:mm a"
-        let timeText = TaktGridFormatting.formattedDate(start, format: timeFormat, timeZone: .current)
-        return "\(dayLabel) · \(timeText)"
     }
 
     private var sectionDivider: some View {

@@ -33,6 +33,7 @@ struct GeneralSettingsTab: View {
             .padding(.vertical, 16)
         }
         .scrollContentBackground(.hidden)
+        .tint(theme.accentPrimary.color)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(theme.bgCanvas.color)
         .onAppear(perform: refreshLoginStatus)

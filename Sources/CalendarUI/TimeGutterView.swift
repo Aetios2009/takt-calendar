@@ -264,7 +264,7 @@ public final class TimeGutterView: NSView {
         let primaryOriginX: CGFloat = secondaryTimeZone == nil ? 0 : Self.secondaryRailWidth
 
         // Subtle vertical divider between secondary and primary rails.
-        let dividerColor = theme.borderGridVertical.nsColor.withAlphaComponent(theme.borderGridVertical.alpha * 0.45)
+        let dividerColor = theme.borderGridVertical.nsColor.withAlphaComponent(theme.borderGridVertical.alpha * 0.40)
         if secondaryTimeZone != nil {
             dividerColor.setFill()
             let dividerX = floor(Self.secondaryRailWidth * scale) / scale
@@ -315,7 +315,9 @@ public final class TimeGutterView: NSView {
                     timeZone: primaryTimeZone
                 )
 
-                let pillWidth = TaktMetrics.nowBadgeWidth
+                let nsText = nowText as NSString
+                let size = nsText.size(withAttributes: nowBadgeAttrs)
+                let pillWidth = min(Self.primaryRailWidth - 4, max(TaktMetrics.nowBadgeWidth, ceil(size.width) + 6))
                 let pillHeight = TaktMetrics.nowBadgeHeight
                 let pillX = primaryOriginX + (Self.primaryRailWidth - pillWidth) / 2
                 let pillRect = NSRect(x: pillX, y: pillY - pillHeight / 2, width: pillWidth, height: pillHeight)
@@ -326,8 +328,6 @@ public final class TimeGutterView: NSView {
                     yRadius: TaktMetrics.nowBadgeCornerRadius
                 ).fill()
 
-                let nsText = nowText as NSString
-                let size = nsText.size(withAttributes: nowBadgeAttrs)
                 let drawRect = NSRect(
                     x: pillRect.minX,
                     y: pillRect.midY - size.height / 2,

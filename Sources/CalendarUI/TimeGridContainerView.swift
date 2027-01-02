@@ -83,7 +83,9 @@ internal enum TimeGridRenderCache {
     }
 
     static func nowBadgeLabel(date: Date, use24HourTime: Bool, timeZone: TimeZone) -> String {
-        dateFormatter(format: use24HourTime ? "HH:mm" : "h:mm", timeZone: timeZone).string(from: date)
+        dateFormatter(format: use24HourTime ? "HH:mm" : "h:mma", timeZone: timeZone)
+            .string(from: date)
+            .uppercased()
     }
 
     static func timeRange(start: Date, end: Date, use24HourTime: Bool, timeZone: TimeZone) -> String {
@@ -497,6 +499,27 @@ public final class TimeGridContainerView: NSView {
         scrollView.contentView.postsBoundsChangedNotifications = true
         scrollView.onScrollWheel = { [weak self] event in
             self?.handleScrollWheel(event) ?? false
+        }
+        dayHeaderView.onScrollWheel = { [weak self] event in
+            self?.handleScrollWheel(event) ?? false
+        }
+        allDayStripView.onScrollWheel = { [weak self] event in
+            self?.handleScrollWheel(event) ?? false
+        }
+        allDayStripView.onExpandedChanged = { [weak self] newHeight in
+            guard let self, let constraint = self.allDayHeightConstraint else { return }
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.18
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    ctx.allowsImplicitAnimation = true
+                    constraint.animator().constant = newHeight
+                    self.layoutSubtreeIfNeeded()
+                }
+            } else {
+                constraint.constant = newHeight
+                self.needsLayout = true
+            }
         }
 
         addSubview(timezoneHeaderView)
@@ -1268,7 +1291,7 @@ private final class TimezoneGutterHeaderView: NSView {
         cachedAttributedAcronym?.draw(in: NSRect(x: 4, y: 11, width: max(0, bounds.width - 12), height: 14))
 
         // Right & bottom hairlines.
-        theme.borderGridVertical.nsColor.withAlphaComponent(theme.borderGridVertical.alpha * 0.45).setFill()
+        theme.borderGridVertical.nsColor.withAlphaComponent(theme.borderGridVertical.alpha * 0.40).setFill()
         NSRect(x: bounds.width - px, y: 0, width: px, height: bounds.height).fill()
         theme.borderSubtle.nsColor.setFill()
         NSRect(x: 0, y: bounds.height - px, width: bounds.width, height: px).fill()
@@ -1336,6 +1359,7 @@ private final class DayHeaderRowView: NSView {
     }
     var onSelectDate: ((Date) -> Void)?
     var onDrillDownDay: ((Date) -> Void)?
+    var onScrollWheel: ((NSEvent) -> Bool)?
 
     private var hoveredBufferedIndex: Int?
     private var didSetHandCursor = false
@@ -1483,12 +1507,12 @@ private final class DayHeaderRowView: NSView {
 
             let weekdaySize = (weekdayText as NSString).size(withAttributes: weekdayAttrs)
             let numberSize = (dayNumText as NSString).size(withAttributes: numberAttrs)
-            let pillWidth: CGFloat = isToday ? max(26, numberSize.width + 10) : numberSize.width
-            let pillHeight: CGFloat = 22
+            let pillWidth: CGFloat = isToday ? max(24, numberSize.width + 10) : numberSize.width
+            let pillHeight: CGFloat = 20
             let gap: CGFloat = colWidth < 80 ? 3 : 5
             let totalWidth = weekdaySize.width + gap + pillWidth
             let startX = x + (colWidth - totalWidth) / 2
-            let rowCenterY: CGFloat = 17
+            let rowCenterY: CGFloat = bounds.height >= 48 ? 15 : bounds.height / 2
 
             (weekdayText as NSString).draw(
                 at: NSPoint(x: startX, y: rowCenterY - weekdaySize.height / 2),
@@ -1499,7 +1523,7 @@ private final class DayHeaderRowView: NSView {
             if isToday {
                 let pillRect = NSRect(x: numX, y: rowCenterY - pillHeight / 2, width: pillWidth, height: pillHeight)
                 theme.todayPill.nsColor.setFill()
-                NSBezierPath(roundedRect: pillRect, xRadius: 6, yRadius: 6).fill()
+                NSBezierPath(roundedRect: pillRect, xRadius: 5, yRadius: 5).fill()
                 (dayNumText as NSString).draw(
                     at: NSPoint(x: pillRect.midX - numberSize.width / 2, y: pillRect.midY - numberSize.height / 2),
                     withAttributes: numberAttrs
@@ -1513,7 +1537,7 @@ private final class DayHeaderRowView: NSView {
                         height: pillHeight
                     )
                     theme.textMuted.withOpacity(0.45).nsColor.setStroke()
-                    let ring = NSBezierPath(roundedRect: ringRect, xRadius: 6, yRadius: 6)
+                    let ring = NSBezierPath(roundedRect: ringRect, xRadius: 5, yRadius: 5)
                     ring.lineWidth = px
                     ring.stroke()
                 }
@@ -1557,7 +1581,7 @@ private final class DayHeaderRowView: NSView {
 
             // Vertical column separator (softened to recede behind event cards).
             if visibleIdx > 0 || panOffsetX != 0 {
-                theme.borderGridVertical.nsColor.withAlphaComponent(theme.borderGridVertical.alpha * 0.45).setFill()
+                theme.borderGridVertical.nsColor.withAlphaComponent(theme.borderGridVertical.alpha * 0.40).setFill()
                 let dividerX = floor(x * scale) / scale
                 NSRect(x: dividerX, y: 0, width: px, height: bounds.height).fill()
             }
@@ -1597,6 +1621,13 @@ private final class DayHeaderRowView: NSView {
             NSCursor.arrow.set()
             didSetHandCursor = false
         }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if onScrollWheel?(event) == true {
+            return
+        }
+        super.scrollWheel(with: event)
     }
 
     override func mouseDown(with event: NSEvent) {

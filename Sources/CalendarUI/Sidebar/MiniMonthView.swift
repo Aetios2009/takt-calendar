@@ -264,15 +264,21 @@ public struct MiniMonthView: View {
 
     public var body: some View {
         VStack(spacing: 4) {
-            // Header row (24 pt): Month + Year, contextual Today pill & chevron buttons
-            HStack(spacing: 5) {
-                Text(MiniMonthGridBuilder.monthTitle(for: displayedMonth))
-                    .font(TaktTypography.sidebarMiniMonthTitleFont)
-                    .tracking(-0.13)
-                    .foregroundStyle(theme.textPrimary.color)
-                Text(MiniMonthGridBuilder.yearString(for: displayedMonth))
-                    .font(.system(size: 13, weight: .regular).monospacedDigit())
-                    .foregroundStyle(theme.textMuted.color)
+            // Header row (24 pt): Month + Year, contextual Today icon button & chevron buttons
+            HStack(spacing: 4) {
+                HStack(spacing: 4) {
+                    Text(MiniMonthGridBuilder.monthTitle(for: displayedMonth))
+                        .font(TaktTypography.sidebarMiniMonthTitleFont)
+                        .tracking(-0.13)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .lineLimit(1)
+                    Text(MiniMonthGridBuilder.yearString(for: displayedMonth))
+                        .font(.system(size: 13, weight: .regular).monospacedDigit())
+                        .foregroundStyle(theme.textMuted.color)
+                        .lineLimit(1)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
 
                 Spacer(minLength: 4)
 
@@ -400,13 +406,12 @@ private struct MiniMonthTodayPill: View {
 
     var body: some View {
         Button(action: action) {
-            Text("Today")
+            Image(systemName: "arrow.uturn.left")
                 .font(.system(size: 9.5, weight: .semibold))
                 .foregroundStyle(theme.nowLine.color)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(theme.nowLine.withOpacity(isHovered ? 0.22 : 0.13).color)
-                .clipShape(Capsule())
+                .frame(width: 18, height: 18)
+                .background(theme.nowLine.withOpacity(isHovered ? 0.22 : 0.12).color)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
         }
         .buttonStyle(.plain)
         .help("Jump to Today")
