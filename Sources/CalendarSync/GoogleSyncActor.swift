@@ -29,7 +29,8 @@ public enum GoogleSyncError: LocalizedError, Sendable, Equatable {
             return "Google Calendar API error (HTTP \(statusCode))."
         case let .rateLimited(retryAfter):
             if let retryAfter, retryAfter.isFinite, retryAfter >= 0 {
-                return "Google Calendar API rate limited (retry after \(Int(retryAfter))s)."
+                let clamped = min(retryAfter, GoogleSyncActor.maxRetryAfterSeconds)
+                return "Google Calendar API rate limited (retry after \(Int(clamped))s)."
             }
             return "Google Calendar API rate limited."
         case .gone410:
@@ -257,12 +258,16 @@ public actor GoogleSyncActor {
         } while pageToken != nil
 
         let existingCalendars = try await eventStore.fetchCalendars(accountID: accountID)
-        let existingByRemoteID = Dictionary(uniqueKeysWithValues: existingCalendars.map { ($0.remoteID, $0) })
+        let existingByRemoteID = Dictionary(
+            existingCalendars.map { ($0.remoteID, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
 
         var syncedCalendars: [CalendarSource] = []
         var syncedIndexByRemoteID: [String: Int] = [:]
         var activeRemoteIDs: Set<String> = []
         for entry in fetchedEntries {
+            guard !entry.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
             activeRemoteIDs.insert(entry.id)
             if let tz = entry.timeZone?.trimmingCharacters(in: .whitespacesAndNewlines), !tz.isEmpty {
                 calendarTimeZonesByRemoteID[entry.id] = tz
@@ -465,7 +470,7 @@ public actor GoogleSyncActor {
 
         // Pass 1: masters and non-recurring events so master IDs exist before exceptions resolve.
         for dto in mastersAndSingles {
-            guard let remoteID = dto.id else { continue }
+            guard let remoteID = dto.id, !remoteID.isEmpty else { continue }
             let existing = existingByRemoteID[remoteID]
 
             // Never clobber or delete local dirty events during delta or 410 full resync.
@@ -512,7 +517,8 @@ public actor GoogleSyncActor {
 
         // Pass 2: modified and cancelled single occurrences (`recurringEventId != nil`).
         for dto in exceptions {
-            guard let remoteID = dto.id, let masterRemoteID = dto.recurringEventId else { continue }
+            guard let remoteID = dto.id, !remoteID.isEmpty,
+                  let masterRemoteID = dto.recurringEventId, !masterRemoteID.isEmpty else { continue }
             let existing = existingByRemoteID[remoteID]
 
             // Never clobber local dirty exceptions during delta or 410 full resync.
@@ -521,8 +527,8 @@ public actor GoogleSyncActor {
                 continue
             }
 
-            // Prune orphan cancelled exceptions whose master was deleted in Pass 1.
-            if deletedMasterRemoteIDs.contains(masterRemoteID) && dto.status == "cancelled" {
+            // Prune orphan exceptions (cancelled or non-cancelled) whose master was deleted in Pass 1.
+            if deletedMasterRemoteIDs.contains(masterRemoteID) {
                 if let existingID = existing?.id {
                     deletedEventIDs.append(existingID)
                     remoteToLocalID.removeValue(forKey: remoteID)

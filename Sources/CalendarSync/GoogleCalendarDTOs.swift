@@ -13,6 +13,8 @@ public enum JSONValue: Codable, Sendable, Equatable {
     case array([JSONValue])
     case null
 
+    public static let maxNestingDepth = 64
+
     public init(from decoder: any Decoder) throws {
         let container = try decoder.singleValueContainer()
         if container.decodeNil() {
@@ -23,6 +25,11 @@ public enum JSONValue: Codable, Sendable, Equatable {
             self = .number(number)
         } else if let string = try? container.decode(String.self) {
             self = .string(string)
+        } else if decoder.codingPath.count >= Self.maxNestingDepth {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "JSON nesting depth exceeded maximum limit"
+            )
         } else if let array = try? container.decode([JSONValue].self) {
             self = .array(array)
         } else if let object = try? container.decode([String: JSONValue].self) {
@@ -41,7 +48,11 @@ public enum JSONValue: Codable, Sendable, Equatable {
         case let .string(value):
             try container.encode(value)
         case let .number(value):
-            try container.encode(value)
+            if value.isFinite {
+                try container.encode(value)
+            } else {
+                try container.encodeNil()
+            }
         case let .bool(value):
             try container.encode(value)
         case let .object(value):
@@ -54,12 +65,37 @@ public enum JSONValue: Codable, Sendable, Equatable {
     }
 }
 
+private struct LossyDecodable<T: Decodable>: Decodable {
+    let value: T?
+
+    init(from decoder: any Decoder) throws {
+        do {
+            value = try T(from: decoder)
+        } catch {
+            value = nil
+        }
+    }
+}
+
+private extension String {
+    var trimmedNilIfEmpty: String? {
+        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
 // MARK: - Calendar List DTOs
 
 public struct GoogleCalendarListResponse: Codable, Sendable, Equatable {
     public let items: [GoogleCalendarListEntry]?
     public let nextPageToken: String?
     public let nextSyncToken: String?
+
+    enum CodingKeys: String, CodingKey {
+        case items
+        case nextPageToken
+        case nextSyncToken
+    }
 
     public init(
         items: [GoogleCalendarListEntry]? = nil,
@@ -69,6 +105,17 @@ public struct GoogleCalendarListResponse: Codable, Sendable, Equatable {
         self.items = items
         self.nextPageToken = nextPageToken
         self.nextSyncToken = nextSyncToken
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let lossyItems = try? container.decodeIfPresent([LossyDecodable<GoogleCalendarListEntry>].self, forKey: .items) {
+            items = lossyItems.compactMap(\.value)
+        } else {
+            items = nil
+        }
+        nextPageToken = try? container.decodeIfPresent(String.self, forKey: .nextPageToken)
+        nextSyncToken = try? container.decodeIfPresent(String.self, forKey: .nextSyncToken)
     }
 }
 
@@ -113,8 +160,8 @@ public struct GoogleCalendarListEntry: Codable, Sendable, Equatable {
         existingCalendar: CalendarSource? = nil
     ) -> CalendarSource {
         let role = accessRole.flatMap(CalendarAccessRole.init(rawValue:)) ?? .owner
-        let title = summaryOverride ?? summary ?? id
-        let colorHex = backgroundColor ?? existingCalendar?.colorHex ?? "#0A84FF"
+        let title = summaryOverride?.trimmedNilIfEmpty ?? summary?.trimmedNilIfEmpty ?? id
+        let colorHex = backgroundColor?.trimmedNilIfEmpty ?? existingCalendar?.colorHex ?? "#0A84FF"
         let isVisible = existingCalendar?.isVisible ?? (selected ?? true)
         return CalendarSource(
             id: existingCalendar?.id ?? UUID(),
@@ -126,7 +173,7 @@ public struct GoogleCalendarListEntry: Codable, Sendable, Equatable {
             isReadOnly: role.isReadOnly,
             isPrimary: primary ?? false,
             syncToken: existingCalendar?.syncToken,
-            colorID: colorId,
+            colorID: colorId?.trimmedNilIfEmpty,
             accessRole: role
         )
     }
@@ -139,6 +186,12 @@ public struct GoogleEventsListResponse: Codable, Sendable, Equatable {
     public let nextPageToken: String?
     public let nextSyncToken: String?
 
+    enum CodingKeys: String, CodingKey {
+        case items
+        case nextPageToken
+        case nextSyncToken
+    }
+
     public init(
         items: [GoogleEventDTO]? = nil,
         nextPageToken: String? = nil,
@@ -147,6 +200,17 @@ public struct GoogleEventsListResponse: Codable, Sendable, Equatable {
         self.items = items
         self.nextPageToken = nextPageToken
         self.nextSyncToken = nextSyncToken
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let lossyItems = try? container.decodeIfPresent([LossyDecodable<GoogleEventDTO>].self, forKey: .items) {
+            items = lossyItems.compactMap(\.value)
+        } else {
+            items = nil
+        }
+        nextPageToken = try? container.decodeIfPresent(String.self, forKey: .nextPageToken)
+        nextSyncToken = try? container.decodeIfPresent(String.self, forKey: .nextSyncToken)
     }
 }
 
@@ -327,10 +391,33 @@ public struct GoogleConferenceData: Codable, Sendable, Equatable {
     }
 
     public var primaryVideoURL: URL? {
-        guard let raw = entryPoints?.first(where: { $0.entryPointType == "video" })?.uri else {
+        guard let raw = entryPoints?.first(where: { $0.entryPointType == "video" })?.uri?.trimmedNilIfEmpty else {
             return nil
         }
         return URL(string: raw)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case createRequest
+        case entryPoints
+        case conferenceSolution
+        case conferenceId
+        case notes
+        case signature
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        createRequest = try? container.decodeIfPresent(GoogleConferenceCreateRequest.self, forKey: .createRequest)
+        if let lossy = try? container.decodeIfPresent([LossyDecodable<GoogleConferenceEntryPoint>].self, forKey: .entryPoints) {
+            entryPoints = lossy.compactMap(\.value)
+        } else {
+            entryPoints = nil
+        }
+        conferenceSolution = try? container.decodeIfPresent(GoogleConferenceSolution.self, forKey: .conferenceSolution)
+        conferenceId = try? container.decodeIfPresent(String.self, forKey: .conferenceId)
+        notes = try? container.decodeIfPresent(String.self, forKey: .notes)
+        signature = try? container.decodeIfPresent(String.self, forKey: .signature)
     }
 }
 
@@ -348,9 +435,24 @@ public struct GoogleEventReminders: Codable, Sendable, Equatable {
     public let useDefault: Bool?
     public let overrides: [GoogleEventReminderOverride]?
 
+    enum CodingKeys: String, CodingKey {
+        case useDefault
+        case overrides
+    }
+
     public init(useDefault: Bool? = nil, overrides: [GoogleEventReminderOverride]? = nil) {
         self.useDefault = useDefault
         self.overrides = overrides
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        useDefault = try? container.decodeIfPresent(Bool.self, forKey: .useDefault)
+        if let lossy = try? container.decodeIfPresent([LossyDecodable<GoogleEventReminderOverride>].self, forKey: .overrides) {
+            overrides = lossy.compactMap(\.value)
+        } else {
+            overrides = nil
+        }
     }
 }
 
@@ -493,43 +595,53 @@ public struct GoogleEventDTO: Codable, Sendable, Equatable {
         self.unknownFields = unknownFields
     }
 
+    public static let maxUnknownFields = 256
+
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        id = try container.decodeIfPresent(String.self, forKey: .id)
-        iCalUID = try container.decodeIfPresent(String.self, forKey: .iCalUID)
-        status = try container.decodeIfPresent(String.self, forKey: .status)
-        summary = try container.decodeIfPresent(String.self, forKey: .summary)
-        description = try container.decodeIfPresent(String.self, forKey: .description)
-        location = try container.decodeIfPresent(String.self, forKey: .location)
-        hangoutLink = try container.decodeIfPresent(String.self, forKey: .hangoutLink)
-        start = try container.decodeIfPresent(GoogleEventDateTime.self, forKey: .start)
-        end = try container.decodeIfPresent(GoogleEventDateTime.self, forKey: .end)
-        recurrence = try container.decodeIfPresent([String].self, forKey: .recurrence)
-        recurringEventId = try container.decodeIfPresent(String.self, forKey: .recurringEventId)
-        originalStartTime = try container.decodeIfPresent(GoogleEventDateTime.self, forKey: .originalStartTime)
-        etag = try container.decodeIfPresent(String.self, forKey: .etag)
-        updated = try container.decodeIfPresent(String.self, forKey: .updated)
-        eventType = try container.decodeIfPresent(String.self, forKey: .eventType)
-        colorId = try container.decodeIfPresent(String.self, forKey: .colorId)
-        transparency = try container.decodeIfPresent(String.self, forKey: .transparency)
-        visibility = try container.decodeIfPresent(String.self, forKey: .visibility)
-        organizer = try container.decodeIfPresent(GoogleEventOrganizer.self, forKey: .organizer)
-        guestsCanModify = try container.decodeIfPresent(Bool.self, forKey: .guestsCanModify)
-        guestsCanInviteOthers = try container.decodeIfPresent(Bool.self, forKey: .guestsCanInviteOthers)
-        guestsCanSeeOtherGuests = try container.decodeIfPresent(Bool.self, forKey: .guestsCanSeeOtherGuests)
-        attendees = try container.decodeIfPresent([GoogleEventAttendee].self, forKey: .attendees)
-        conferenceData = try container.decodeIfPresent(GoogleConferenceData.self, forKey: .conferenceData)
-        reminders = try container.decodeIfPresent(GoogleEventReminders.self, forKey: .reminders)
-        focusTimeProperties = try container.decodeIfPresent(JSONValue.self, forKey: .focusTimeProperties)
-        workingLocationProperties = try container.decodeIfPresent(JSONValue.self, forKey: .workingLocationProperties)
-        outOfOfficeProperties = try container.decodeIfPresent(JSONValue.self, forKey: .outOfOfficeProperties)
+        id = try? container.decodeIfPresent(String.self, forKey: .id)
+        iCalUID = try? container.decodeIfPresent(String.self, forKey: .iCalUID)
+        status = try? container.decodeIfPresent(String.self, forKey: .status)
+        summary = try? container.decodeIfPresent(String.self, forKey: .summary)
+        description = try? container.decodeIfPresent(String.self, forKey: .description)
+        location = try? container.decodeIfPresent(String.self, forKey: .location)
+        hangoutLink = try? container.decodeIfPresent(String.self, forKey: .hangoutLink)
+        start = try? container.decodeIfPresent(GoogleEventDateTime.self, forKey: .start)
+        end = try? container.decodeIfPresent(GoogleEventDateTime.self, forKey: .end)
+        recurrence = try? container.decodeIfPresent([String].self, forKey: .recurrence)
+        recurringEventId = try? container.decodeIfPresent(String.self, forKey: .recurringEventId)
+        originalStartTime = try? container.decodeIfPresent(GoogleEventDateTime.self, forKey: .originalStartTime)
+        etag = try? container.decodeIfPresent(String.self, forKey: .etag)
+        updated = try? container.decodeIfPresent(String.self, forKey: .updated)
+        eventType = try? container.decodeIfPresent(String.self, forKey: .eventType)
+        colorId = try? container.decodeIfPresent(String.self, forKey: .colorId)
+        transparency = try? container.decodeIfPresent(String.self, forKey: .transparency)
+        visibility = try? container.decodeIfPresent(String.self, forKey: .visibility)
+        organizer = try? container.decodeIfPresent(GoogleEventOrganizer.self, forKey: .organizer)
+        guestsCanModify = try? container.decodeIfPresent(Bool.self, forKey: .guestsCanModify)
+        guestsCanInviteOthers = try? container.decodeIfPresent(Bool.self, forKey: .guestsCanInviteOthers)
+        guestsCanSeeOtherGuests = try? container.decodeIfPresent(Bool.self, forKey: .guestsCanSeeOtherGuests)
+        if let lossyAttendees = try? container.decodeIfPresent([LossyDecodable<GoogleEventAttendee>].self, forKey: .attendees) {
+            attendees = lossyAttendees.compactMap(\.value)
+        } else {
+            attendees = nil
+        }
+        conferenceData = try? container.decodeIfPresent(GoogleConferenceData.self, forKey: .conferenceData)
+        reminders = try? container.decodeIfPresent(GoogleEventReminders.self, forKey: .reminders)
+        focusTimeProperties = try? container.decodeIfPresent(JSONValue.self, forKey: .focusTimeProperties)
+        workingLocationProperties = try? container.decodeIfPresent(JSONValue.self, forKey: .workingLocationProperties)
+        outOfOfficeProperties = try? container.decodeIfPresent(JSONValue.self, forKey: .outOfOfficeProperties)
 
         let knownKeys = Set(CodingKeys.allCases.map(\.rawValue))
-        let dynamicContainer = try decoder.container(keyedBy: DynamicCodingKey.self)
         var extras: [String: JSONValue] = [:]
-        for key in dynamicContainer.allKeys where !knownKeys.contains(key.stringValue) {
-            if let value = try? dynamicContainer.decode(JSONValue.self, forKey: key) {
-                extras[key.stringValue] = value
+        if let dynamicContainer = try? decoder.container(keyedBy: DynamicCodingKey.self) {
+            for key in dynamicContainer.allKeys where !knownKeys.contains(key.stringValue) {
+                if extras.count >= Self.maxUnknownFields {
+                    break
+                }
+                if let value = try? dynamicContainer.decode(JSONValue.self, forKey: key) {
+                    extras[key.stringValue] = value
+                }
             }
         }
         unknownFields = extras.isEmpty ? nil : extras
@@ -670,7 +782,7 @@ public struct GoogleEventDTO: Codable, Sendable, Equatable {
             guestsCanSeeOtherGuests: guestsCanSeeOtherGuests ?? true,
             transparency: mappedTransparency,
             visibility: mappedVisibility,
-            colorID: colorId,
+            colorID: colorId?.trimmedNilIfEmpty,
             conferenceJSON: conferenceJSON,
             remindersJSON: remindersJSON
         )
@@ -939,6 +1051,7 @@ public enum GoogleDateParser {
 
     public static func parseAllDayDate(_ raw: String, timeZoneID: String? = nil) -> Date? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
         let tz = timeZoneID.flatMap(TimeZone.init(identifier:)) ?? .current
         let formatter = cachedGregorianFormatter(timeZone: tz, dateFormat: "yyyy-MM-dd")
         return formatter.date(from: trimmed)

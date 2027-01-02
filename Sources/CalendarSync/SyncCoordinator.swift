@@ -165,7 +165,7 @@ public actor SyncCoordinator {
         }
         let clampedIndex = min(max(0, attempt), backgroundBackoffSchedule.count - 1)
         let base = backgroundBackoffSchedule[clampedIndex]
-        let clampedJitter = min(max(jitterFactor, 0.0), 1.0)
+        let clampedJitter = jitterFactor.isFinite ? min(max(jitterFactor, 0.0), 1.0) : 0.0
         return base + (base * 0.2 * clampedJitter)
     }
 
@@ -233,7 +233,9 @@ public actor SyncCoordinator {
         retryTasks[accountID]?.cancel()
         retryTasks.removeValue(forKey: accountID)
         guard networkState.isSatisfied else { return }
-        let clampedDelay = min(max(0, delaySeconds), GoogleSyncActor.maxRetryAfterSeconds)
+        let clampedDelay = delaySeconds.isFinite
+            ? min(max(0, delaySeconds), GoogleSyncActor.maxRetryAfterSeconds)
+            : 0
         retryTasks[accountID] = Task { [weak self] in
             try? await Task.sleep(for: .seconds(clampedDelay))
             guard !Task.isCancelled, let self else { return }
@@ -522,23 +524,26 @@ public actor SyncCoordinator {
                 if !flushResult.conflicts.isEmpty {
                     conflicts.append(contentsOf: flushResult.conflicts)
                 }
-                state.lastErrorSummary = nil
-                state.pendingMutationCount = pendingCount
-                accountStates[accountID] = state
+                var updatedState = accountStates[accountID] ?? state
+                updatedState.lastErrorSummary = nil
+                updatedState.pendingMutationCount = pendingCount
+                accountStates[accountID] = updatedState
                 notifyStateChanged()
             } catch GoogleSyncError.needsReauth {
                 guard isActiveEpoch(epoch, for: accountID, actor: actor) else { return }
-                state.needsReauth = true
-                state.lastErrorSummary = GoogleSyncError.needsReauth.errorDescription
-                accountStates[accountID] = state
+                var updatedState = accountStates[accountID] ?? state
+                updatedState.needsReauth = true
+                updatedState.lastErrorSummary = GoogleSyncError.needsReauth.errorDescription
+                accountStates[accountID] = updatedState
                 notifyStateChanged()
             } catch {
                 guard isActiveEpoch(epoch, for: accountID, actor: actor) else { return }
                 let pendingCount = (try? await eventStore.countPendingMutations(accountID: accountID)) ?? 0
                 guard isActiveEpoch(epoch, for: accountID, actor: actor) else { return }
-                state.lastErrorSummary = (error as? LocalizedError)?.errorDescription ?? "Failed to sync change."
-                state.pendingMutationCount = pendingCount
-                accountStates[accountID] = state
+                var updatedState = accountStates[accountID] ?? state
+                updatedState.lastErrorSummary = (error as? LocalizedError)?.errorDescription ?? "Failed to sync change."
+                updatedState.pendingMutationCount = pendingCount
+                accountStates[accountID] = updatedState
                 logBuffer.log(
                     RedactedLogEntry(
                         level: .error,
