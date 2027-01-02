@@ -89,10 +89,10 @@ public final class SystemLaunchAtLoginService: LaunchAtLoginServicing {
     }
 }
 
-// MARK: - Root Settings View (`560 × 540 pt`, 3 Tabs)
+// MARK: - Root Settings View (`680 × 520 pt`, Notion Calendar 2-Column Layout)
 
-/// Compact native macOS Settings view (`VISUAL_SPEC.md` §11) with 3 focused tabs:
-/// `General` (incl. 4×2 Theme Picker), `Accounts`, and read-only `Shortcuts`.
+/// Monochrome 2-column Settings view (`680 × 520 pt`) with a `176 pt` sidebar rail
+/// and borderless detail pane for General, Appearance, Accounts, Shortcuts, and Diagnostics.
 public struct TaktSettingsView: View {
     @Bindable private var state: CalendarAppState
     private weak var actionDelegate: (any CalendarUIActionDelegate)?
@@ -126,14 +126,82 @@ public struct TaktSettingsView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
+
     private var theme: TaktTheme {
         state.resolvedTheme
     }
 
     public var body: some View {
         let currentTheme = theme
+        HStack(spacing: 0) {
+            settingsSidebar(theme: currentTheme)
+
+            Rectangle()
+                .fill(currentTheme.borderSubtle.color.opacity(0.65))
+                .frame(width: 1)
+
+            settingsDetailPane(theme: currentTheme)
+        }
+        .frame(width: 680, height: 520)
+        .background(currentTheme.bgCanvas.color)
+        .background(SettingsWindowAppearanceConfigurator(theme: currentTheme, windowRef: hostingWindowRef))
+        .taktTheme(currentTheme)
+        .preferredColorScheme(currentTheme.colorScheme)
+        .accessibilityIdentifier(TaktAccessibilityID.Settings.root)
+    }
+
+    // MARK: - Left Sidebar Rail (`176 pt`)
+
+    private func settingsSidebar(theme currentTheme: TaktTheme) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("SETTINGS")
+                .font(.system(size: 10, weight: .semibold))
+                .tracking(0.75)
+                .foregroundStyle(currentTheme.textMuted.color)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
+
+            ForEach(SettingsTab.allCases) { tab in
+                SettingsSidebarRow(
+                    tab: tab,
+                    isSelected: state.activeSettingsTab == tab,
+                    theme: currentTheme,
+                    accessibilityID: accessibilityID(for: tab)
+                ) {
+                    state.activeSettingsTab = tab
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 18)
+        .padding(.bottom, 14)
+        .frame(width: 176)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .background(currentTheme.bgSidebar.color)
+    }
+
+    // MARK: - Right Detail Pane
+
+    private func settingsDetailPane(theme currentTheme: TaktTheme) -> some View {
         VStack(spacing: 0) {
-            settingsHeaderBar(theme: currentTheme)
+            HStack(spacing: 12) {
+                Text(state.activeSettingsTab.displayName)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(currentTheme.textPrimary.color)
+
+                Spacer()
+
+                SettingsCloseButton(theme: currentTheme, action: closeSettings)
+            }
+            .padding(.horizontal, 24)
+            .frame(height: 50)
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(currentTheme.borderSubtle.color.opacity(0.55))
+                    .frame(height: 1)
+            }
 
             Group {
                 switch state.activeSettingsTab {
@@ -142,6 +210,11 @@ public struct TaktSettingsView: View {
                         state: state,
                         actionDelegate: actionDelegate,
                         launchAtLoginService: launchAtLoginService
+                    )
+                case .appearance:
+                    AppearanceSettingsTab(
+                        state: state,
+                        actionDelegate: actionDelegate
                     )
                 case .accounts:
                     AccountsSettingsTab(
@@ -155,57 +228,31 @@ public struct TaktSettingsView: View {
                     )
                 case .shortcuts:
                     ShortcutsSettingsTab()
+                case .diagnostics:
+                    DiagnosticsSettingsTab(
+                        actionDelegate: actionDelegate
+                    )
                 }
             }
             .id(state.activeSettingsTab)
             .transition(.opacity)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .animation(MotionSpec.animation(MotionSpec.tabCrossfade, reduceMotion: reduceMotion), value: state.activeSettingsTab)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .frame(width: max(TaktMetrics.settingsWidth, 560), height: max(TaktMetrics.settingsHeight, 540))
+        .animation(
+            MotionSpec.animation(MotionSpec.tabCrossfade, reduceMotion: reduceMotion),
+            value: state.activeSettingsTab
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(currentTheme.bgCanvas.color)
-        .background(SettingsWindowAppearanceConfigurator(theme: currentTheme, windowRef: hostingWindowRef))
-        .taktTheme(currentTheme)
-        .preferredColorScheme(currentTheme.colorScheme)
-        .accessibilityIdentifier(TaktAccessibilityID.Settings.root)
     }
 
-    private func settingsHeaderBar(theme currentTheme: TaktTheme) -> some View {
-        ZStack {
-            HStack(spacing: 3) {
-                settingsTabButton(.general, id: TaktAccessibilityID.Settings.tabGeneral, theme: currentTheme)
-                settingsTabButton(.accounts, id: TaktAccessibilityID.Settings.tabAccounts, theme: currentTheme)
-                settingsTabButton(.shortcuts, id: TaktAccessibilityID.Settings.tabShortcuts, theme: currentTheme)
-            }
-            .padding(3)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(currentTheme.bgCanvas.color.opacity(currentTheme.isDark ? 0.55 : 0.7))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(currentTheme.borderSubtle.color, lineWidth: 1)
-            )
-
-            HStack {
-                Text("Settings")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(currentTheme.textSecondary.color)
-
-                Spacer()
-
-                SettingsCloseButton(theme: currentTheme, action: closeSettings)
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity)
-        .background(currentTheme.bgSidebar.color)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(currentTheme.borderSubtle.color)
-                .frame(height: 1)
+    private func accessibilityID(for tab: SettingsTab) -> String {
+        switch tab {
+        case .general: return TaktAccessibilityID.Settings.tabGeneral
+        case .appearance: return "settings.tab.appearance"
+        case .accounts: return TaktAccessibilityID.Settings.tabAccounts
+        case .shortcuts: return TaktAccessibilityID.Settings.tabShortcuts
+        case .diagnostics: return "settings.tab.diagnostics"
         }
     }
 
@@ -216,17 +263,6 @@ public struct TaktSettingsView: View {
             dismiss()
         }
     }
-
-    private func settingsTabButton(_ tab: SettingsTab, id: String, theme currentTheme: TaktTheme) -> some View {
-        SettingsTabButton(
-            tab: tab,
-            isSelected: state.activeSettingsTab == tab,
-            theme: currentTheme,
-            accessibilityID: id
-        ) {
-            state.activeSettingsTab = tab
-        }
-    }
 }
 
 @MainActor
@@ -234,41 +270,7 @@ private final class SettingsHostingWindowRef {
     weak var window: NSWindow?
 }
 
-private struct SettingsCloseButton: View {
-    let theme: TaktTheme
-    let action: () -> Void
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Text("Done")
-                    .font(.system(size: 12, weight: .medium))
-                Image(systemName: "xmark")
-                    .font(.system(size: 9.5, weight: .semibold))
-            }
-            .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textSecondary.color)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(isHovered ? theme.bgHover.color : theme.bgElevated.color)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(isHovered ? theme.borderStrong.color : theme.borderSubtle.color, lineWidth: 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .keyboardShortcut(.cancelAction)
-        .onHover { isHovered = $0 }
-        .help("Close Settings (Esc)")
-        .accessibilityLabel("Close Settings")
-    }
-}
-
-private struct SettingsTabButton: View {
+private struct SettingsSidebarRow: View {
     let tab: SettingsTab
     let isSelected: Bool
     let theme: TaktTheme
@@ -278,29 +280,68 @@ private struct SettingsTabButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5.5) {
+            HStack(spacing: 8) {
                 Image(systemName: tab.systemImage)
-                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                    .frame(width: 16, alignment: .center)
+                    .foregroundStyle(
+                        isSelected
+                            ? theme.textPrimary.color
+                            : (isHovered ? theme.textPrimary.color : theme.textSecondary.color)
+                    )
+
                 Text(tab.displayName)
-                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                    .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
+                    .foregroundStyle(
+                        isSelected
+                            ? theme.textPrimary.color
+                            : (isHovered ? theme.textPrimary.color : theme.textSecondary.color)
+                    )
+                    .lineLimit(1)
+
+                Spacer(minLength: 0)
             }
-            .foregroundStyle(isSelected ? theme.textPrimary.color : (isHovered ? theme.textPrimary.color : theme.textSecondary.color))
-            .padding(.horizontal, 11)
-            .padding(.vertical, 5.5)
+            .padding(.horizontal, 10)
+            .frame(height: 28)
             .background(
-                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                    .fill(isSelected ? theme.bgElevated.color : (isHovered ? theme.bgHover.color : Color.clear))
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? theme.bgSegmentActive.color
+                            : (isHovered ? theme.bgHover.color : Color.clear)
+                    )
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                    .strokeBorder(isSelected ? theme.borderSubtle.color : Color.clear, lineWidth: 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .accessibilityIdentifier(accessibilityID)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
+}
+
+private struct SettingsCloseButton: View {
+    let theme: TaktTheme
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textMuted.color)
+                .frame(width: 24, height: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isHovered ? theme.bgHover.color : Color.clear)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut(.cancelAction)
+        .onHover { isHovered = $0 }
+        .help("Close Settings (Esc)")
+        .accessibilityLabel("Close Settings")
     }
 }
 
@@ -345,9 +386,9 @@ private struct SettingsWindowAppearanceConfigurator: NSViewRepresentable {
     }
 }
 
-// MARK: - Shared Settings Surface Helpers
+// MARK: - Shared Borderless Settings Primitives
 
-struct SettingsSectionCard<Content: View>: View {
+struct SettingsSectionGroup<Content: View>: View {
     @Environment(\.taktTheme) private var theme
     let title: String?
     @ViewBuilder let content: Content
@@ -358,28 +399,19 @@ struct SettingsSectionCard<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
             if let title {
                 Text(title.uppercased())
                     .font(.system(size: 10, weight: .semibold))
-                    .tracking(0.75)
+                    .tracking(0.7)
                     .foregroundStyle(theme.textMuted.color)
-                    .padding(.horizontal, 3)
+                    .padding(.bottom, 6)
             }
 
-            VStack(alignment: .leading, spacing: 11) {
+            VStack(alignment: .leading, spacing: 0) {
                 content
             }
-            .padding(13)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(theme.bgElevated.color)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(theme.borderSubtle.color, lineWidth: 1)
-            )
         }
     }
 }
@@ -389,7 +421,35 @@ struct SettingsRowDivider: View {
 
     var body: some View {
         Rectangle()
-            .fill(theme.borderSubtle.color)
+            .fill(theme.borderSubtle.color.opacity(0.55))
             .frame(height: 1)
+    }
+}
+
+struct SettingsToastPill: View {
+    let message: String
+    @Environment(\.taktTheme) private var theme
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(taktSymbol: .checkCircle)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(theme.accentPrimary.color)
+            Text(message)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(theme.textPrimary.color)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(theme.bgElevated.color)
+                .shadow(color: Color.black.opacity(theme.isDark ? 0.3 : 0.1), radius: 5, y: 2)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(theme.borderSubtle.color, lineWidth: 1)
+        )
+        .allowsHitTesting(false)
     }
 }

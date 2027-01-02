@@ -351,7 +351,7 @@ public struct TaktEventEditorView: View {
         .background(theme.bgSidebar.color)
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(theme.borderSubtle.color)
+                .fill(theme.borderSubtle.color.opacity(0.55))
                 .frame(height: TaktMetrics.hairlineWidth())
         }
     }
@@ -368,22 +368,22 @@ public struct TaktEventEditorView: View {
                         .fill(swatch)
                         .frame(width: 9, height: 9)
                     Text(cal?.title ?? "Calendar")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(theme.textSecondary.color)
                         .lineLimit(1)
                     if isReadOnly {
                         Image(systemName: "lock.fill")
-                            .font(.system(size: 9))
+                            .font(.system(size: 9.5))
                             .foregroundStyle(theme.textMuted.color)
                         Text("Read-only")
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(theme.textMuted.color)
                     }
                 }
                 .padding(.horizontal, 7)
-                .frame(height: 22)
+                .frame(height: 24)
                 .background(theme.bgElevated.color)
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             } else {
                 Menu {
                     ForEach(writableCalendars) { candidate in
@@ -406,7 +406,7 @@ public struct TaktEventEditorView: View {
                             .fill(swatch)
                             .frame(width: 9, height: 9)
                         Text(cal?.title ?? "Calendar")
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(theme.textPrimary.color)
                             .lineLimit(1)
                         Image(systemName: "chevron.down")
@@ -414,9 +414,9 @@ public struct TaktEventEditorView: View {
                             .foregroundStyle(theme.textMuted.color)
                     }
                     .padding(.horizontal, 7)
-                    .frame(height: 22)
+                    .frame(height: 24)
                     .background(theme.bgElevated.color)
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
@@ -470,6 +470,7 @@ public struct TaktEventEditorView: View {
 
             Spacer(minLength: 0)
         }
+        .padding(.leading, -2)
         .padding(.vertical, 2)
     }
 
@@ -588,12 +589,12 @@ public struct TaktEventEditorView: View {
                     isShowingDatePicker.toggle()
                 } label: {
                     Text(formatShortDate(draft.wrappedValue.startDate, timeZone: tz))
-                        .font(.system(size: 12, weight: .medium).monospacedDigit())
+                        .font(.system(size: 12.5, weight: .medium).monospacedDigit())
                         .foregroundStyle(theme.textPrimary.color)
                         .padding(.horizontal, 6)
                         .frame(height: 24)
                         .background(theme.bgElevated.color)
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .disabled(isReadOnly)
@@ -632,7 +633,7 @@ public struct TaktEventEditorView: View {
 
                 if !draft.wrappedValue.isAllDay {
                     Text(TaktTimeParser.formatDuration(minutes: durationMinutes))
-                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
                         .foregroundStyle(theme.textMuted.color)
                 }
             }
@@ -678,7 +679,7 @@ public struct TaktEventEditorView: View {
                     HStack(spacing: 4) {
                         Spacer().frame(width: 14)
                         Text("\(localStart) → \(localEnd) \(abbr) (your time)")
-                            .font(.system(size: 10.5).monospacedDigit())
+                            .font(.system(size: 11).monospacedDigit())
                             .foregroundStyle(theme.textMuted.color)
                             .lineLimit(1)
                     }
@@ -693,7 +694,7 @@ public struct TaktEventEditorView: View {
                                     .addingTimeInterval(TimeInterval(minutes * 60))
                             }
                             .buttonStyle(.plain)
-                            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                            .font(.system(size: 11, weight: .medium).monospacedDigit())
                             .foregroundStyle(
                                 durationMinutes == minutes ? theme.accent.color : theme.textSecondary.color
                             )
@@ -702,7 +703,7 @@ public struct TaktEventEditorView: View {
                             .background(
                                 durationMinutes == minutes ? theme.bgSelection.color : theme.bgElevated.color
                             )
-                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
                     }
                 }
@@ -726,7 +727,7 @@ public struct TaktEventEditorView: View {
                     )
                 )
                     .toggleStyle(.checkbox)
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(theme.textSecondary.color)
                     .disabled(isReadOnly)
 
@@ -736,12 +737,12 @@ public struct TaktEventEditorView: View {
                     isShowingTimeZonePicker.toggle()
                 } label: {
                     Text(tz.abbreviation(for: draft.wrappedValue.startDate) ?? "UTC")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(theme.textSecondary.color)
                         .padding(.horizontal, 6)
                         .frame(height: 20)
                         .background(theme.bgElevated.color)
-                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .disabled(isReadOnly)
@@ -758,7 +759,7 @@ public struct TaktEventEditorView: View {
 
                 if isReadOnly {
                     Text(EventEditorLogic.describeRRULE(draft.wrappedValue.rrule))
-                        .font(.system(size: 12))
+                        .font(.system(size: 12.5))
                         .foregroundStyle(theme.textSecondary.color)
                 } else {
                     Menu {
@@ -780,7 +781,7 @@ public struct TaktEventEditorView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Text(EventEditorLogic.describeRRULE(draft.wrappedValue.rrule))
-                                .font(.system(size: 12))
+                                .font(.system(size: 12.5))
                                 .foregroundStyle(theme.textSecondary.color)
                                 .lineLimit(1)
                             Image(systemName: "chevron.down")
@@ -819,17 +820,17 @@ public struct TaktEventEditorView: View {
         return VStack(spacing: 6) {
             TextField("Search time zone", text: $timeZoneSearch)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
+                .font(.system(size: 12.5))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
                 .background(theme.bgElevated.color)
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
                     if identifiers.isEmpty {
                         Text("No matching time zones")
-                            .font(.system(size: 11.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(theme.textMuted.color)
                             .frame(maxWidth: .infinity, alignment: .center)
                             .padding(.vertical, 20)
@@ -841,7 +842,7 @@ public struct TaktEventEditorView: View {
                             } label: {
                                 HStack {
                                     Text(tzID)
-                                        .font(.system(size: 11.5))
+                                        .font(.system(size: 12.5))
                                         .foregroundStyle(
                                             tzID == draft.wrappedValue.timeZoneID
                                                 ? theme.accent.color
@@ -924,7 +925,7 @@ public struct TaktEventEditorView: View {
                         .font(.system(size: 11.5))
                         .foregroundStyle(draft.wrappedValue.requestGoogleMeet ? theme.accent.color : theme.textMuted.color)
                     Text(draft.wrappedValue.requestGoogleMeet ? "Google Meet will be added on save" : "Add Google Meet")
-                        .font(.system(size: 12, weight: .regular))
+                        .font(.system(size: 12.5, weight: .regular))
                         .foregroundStyle(draft.wrappedValue.requestGoogleMeet ? theme.textPrimary.color : theme.textSecondary.color)
                     Spacer()
                 }
@@ -1022,7 +1023,7 @@ public struct TaktEventEditorView: View {
                             updateSelfRSVP(status: status, eventID: eventID, draft: draft)
                         } label: {
                             Text(label)
-                                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
                                 .foregroundStyle(isSelected ? theme.textPrimary.color : theme.textSecondary.color)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 26)
@@ -1054,7 +1055,7 @@ public struct TaktEventEditorView: View {
                     actionDelegate.openMeetingURL(url)
                 } label: {
                     Text(url.host ?? url.absoluteString)
-                        .font(.system(size: 12))
+                        .font(.system(size: 12.5))
                         .foregroundStyle(theme.accent.color)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -1115,7 +1116,7 @@ public struct TaktEventEditorView: View {
                     .padding(.top, 6)
             } label: {
                 Text("More options")
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(theme.textMuted.color)
             }
         }
@@ -1136,7 +1137,7 @@ public struct TaktEventEditorView: View {
         return VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Text("Availability")
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(theme.textMuted.color)
                 Spacer()
                 Menu {
@@ -1161,7 +1162,7 @@ public struct TaktEventEditorView: View {
 
             HStack {
                 Text("Visibility")
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(theme.textMuted.color)
                 Spacer()
                 Menu {
@@ -1191,7 +1192,7 @@ public struct TaktEventEditorView: View {
 
             HStack {
                 Text("Reminder")
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(theme.textMuted.color)
                 Spacer()
                 Menu {
@@ -1233,7 +1234,7 @@ public struct TaktEventEditorView: View {
                     set: { selectedSendUpdates = $0 ? .all : .none }
                 ))
                 .toggleStyle(.checkbox)
-                .font(.system(size: 11.5))
+                .font(.system(size: 12.5))
                 .foregroundStyle(theme.textSecondary.color)
             }
         }
@@ -1247,7 +1248,7 @@ public struct TaktEventEditorView: View {
                     .frame(width: 8, height: 8)
             }
             Text(text)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(theme.textPrimary.color)
                 .lineLimit(1)
             Image(systemName: "chevron.up.chevron.down")
@@ -1255,12 +1256,12 @@ public struct TaktEventEditorView: View {
                 .foregroundStyle(theme.textMuted.color)
         }
         .padding(.horizontal, 8)
-        .frame(height: 23)
+        .frame(height: 24)
         .background(theme.bgElevated.color)
-        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .strokeBorder(theme.borderSubtle.color, lineWidth: TaktMetrics.hairlineWidth())
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(theme.borderSubtle.color.opacity(0.55), lineWidth: TaktMetrics.hairlineWidth())
         }
     }
 
@@ -1288,7 +1289,7 @@ public struct TaktEventEditorView: View {
                 handleClose()
             }
             .buttonStyle(.plain)
-            .font(.system(size: 12, weight: .medium))
+            .font(.system(size: 12.5, weight: .medium))
             .foregroundStyle(theme.textSecondary.color)
             .padding(.horizontal, 10)
             .frame(height: 26)
@@ -1301,7 +1302,7 @@ public struct TaktEventEditorView: View {
                 beginSave()
             }
             .buttonStyle(.plain)
-            .font(.system(size: 12, weight: .semibold))
+            .font(.system(size: 12.5, weight: .semibold))
             .foregroundStyle(primaryCTAForeground)
             .padding(.horizontal, 14)
             .frame(height: 26)
@@ -1314,7 +1315,7 @@ public struct TaktEventEditorView: View {
         .background(theme.bgSidebar.color)
         .overlay(alignment: .top) {
             Rectangle()
-                .fill(theme.borderSubtle.color)
+                .fill(theme.borderSubtle.color.opacity(0.55))
                 .frame(height: TaktMetrics.hairlineWidth())
         }
     }
@@ -1331,7 +1332,7 @@ public struct TaktEventEditorView: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Useful shortcuts")
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(theme.textMuted.color)
 
                 VStack(alignment: .leading, spacing: 10) {
@@ -1345,15 +1346,18 @@ public struct TaktEventEditorView: View {
                             Spacer(minLength: 10)
 
                             Text(shortcut.keycap)
-                                .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                                .font(.system(size: 11, weight: .medium, design: .rounded))
                                 .foregroundStyle(theme.textMuted.color)
                                 .padding(.horizontal, 6)
                                 .frame(minWidth: 22, minHeight: 20)
-                                .background(theme.bgElevated.color)
-                                .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                                .background(theme.bgHover.color)
+                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                                 .overlay {
-                                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                                        .strokeBorder(theme.borderSubtle.color, lineWidth: TaktMetrics.hairlineWidth())
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .strokeBorder(
+                                            theme.borderSubtle.color.opacity(0.6),
+                                            lineWidth: TaktMetrics.hairlineWidth()
+                                        )
                                 }
                         }
                     }
@@ -1368,7 +1372,7 @@ public struct TaktEventEditorView: View {
 
     private var sectionDivider: some View {
         Rectangle()
-            .fill(theme.borderSubtle.color.opacity(0.6))
+            .fill(theme.borderSubtle.color.opacity(0.55))
             .frame(height: TaktMetrics.hairlineWidth())
     }
 
@@ -1627,7 +1631,7 @@ private struct AttendeeChipRow: View {
                 .help(attendee.responseStatus.rawValue)
 
             Text(attendee.displayName ?? attendee.email)
-                .font(.system(size: 12))
+                .font(.system(size: 12.5))
                 .foregroundStyle(theme.textPrimary.color)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -1668,7 +1672,7 @@ private struct EditorHeaderIconButton: View {
                 .foregroundStyle(tint ?? (isHovered ? theme.textPrimary.color : theme.textSecondary.color))
                 .frame(width: 22, height: 22)
                 .background(isHovered ? theme.bgHover.color : .clear)
-                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
         .help(helpText)
@@ -1754,11 +1758,11 @@ private struct CustomRRULEBuilderView: View {
 
             HStack(spacing: 6) {
                 Text("Every")
-                    .font(.system(size: 12))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(theme.textSecondary.color)
                 Stepper(value: $interval, in: 1...99) {
                     Text("\(interval)")
-                        .font(.system(size: 12, weight: .medium).monospacedDigit())
+                        .font(.system(size: 12.5, weight: .medium).monospacedDigit())
                         .frame(minWidth: 20)
                 }
                 Picker("", selection: $frequency) {
@@ -1786,11 +1790,11 @@ private struct CustomRRULEBuilderView: View {
                         } label: {
                             let label = day.rawValue.prefix(1) + day.rawValue.dropFirst().prefix(1).lowercased()
                             Text(label)
-                                .font(.system(size: 10.5, weight: .semibold))
+                                .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(isSelected ? accentForeground : theme.textSecondary.color)
                                 .frame(width: 28, height: 24)
                                 .background(isSelected ? theme.accent.color : theme.bgElevated.color)
-                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }
@@ -1810,7 +1814,7 @@ private struct CustomRRULEBuilderView: View {
             } else if endMode == .afterCount {
                 Stepper(value: $occurrenceCount, in: 1...999) {
                     Text("\(occurrenceCount) occurrences")
-                        .font(.system(size: 12).monospacedDigit())
+                        .font(.system(size: 12.5).monospacedDigit())
                 }
             }
 
@@ -1822,7 +1826,7 @@ private struct CustomRRULEBuilderView: View {
                 Spacer()
                 Button("Cancel", action: onCancel)
                     .buttonStyle(.plain)
-                    .font(.system(size: 12))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(theme.textSecondary.color)
                     .padding(.horizontal, 10)
                     .frame(height: 24)
@@ -1831,12 +1835,12 @@ private struct CustomRRULEBuilderView: View {
                     onApply(builtRule.rruleString)
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(accentForeground)
                 .padding(.horizontal, 12)
                 .frame(height: 24)
                 .background(theme.accent.color)
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .keyboardShortcut(.defaultAction)
             }
         }

@@ -320,7 +320,7 @@ public final class AllDayStripView: NSView {
                 for col in firstCol...lastCol where col > 0 || panOffsetX != 0 {
                     let x = floor((CGFloat(col) * colWidth - panOffsetX) * scale) / scale
                     if x >= -2 && x <= bounds.width + 2 {
-                        NSRect(x: x, y: 0, width: px, height: bounds.height).fill()
+                        NSRect(x: x, y: 0, width: px, height: max(0, bounds.height - px)).fill()
                     }
                 }
             }
@@ -365,7 +365,7 @@ public final class AllDayStripView: NSView {
                 dayCount: dayCount
             )
             let alpha: CGFloat = event.isDeclined ? CGFloat(TaktMetrics.declinedEventOpacity) : 1.0
-            let path = Self.barPath(rect: rect, radius: 4.5, flatLeft: clipped.flatLeft, flatRight: clipped.flatRight)
+            let path = Self.barPath(rect: rect, radius: 4, flatLeft: clipped.flatLeft, flatRight: clipped.flatRight)
             fillColor.withAlphaComponent(fillColor.alphaComponent * alpha).setFill()
             path.fill()
 
@@ -384,7 +384,7 @@ public final class AllDayStripView: NSView {
             borderColor.withAlphaComponent(borderColor.alphaComponent * alpha).setStroke()
             let strokePath = Self.barPath(
                 rect: rect.insetBy(dx: borderWidth / 2, dy: borderWidth / 2),
-                radius: 4.5,
+                radius: 4,
                 flatLeft: clipped.flatLeft,
                 flatRight: clipped.flatRight
             )

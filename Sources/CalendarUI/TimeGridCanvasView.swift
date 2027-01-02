@@ -233,6 +233,13 @@ public final class TimeGridCanvasView: NSView {
         return style
     }()
 
+    private static let ultraShortTinyTitleFont: NSFont = .systemFont(ofSize: 8.5, weight: .semibold)
+    private static let ultraShortTinyTimeFont: NSFont = .monospacedDigitSystemFont(ofSize: 8.0, weight: .regular)
+    private static let ultraShortSmallTitleFont: NSFont = .systemFont(ofSize: 9.5, weight: .semibold)
+    private static let ultraShortSmallTimeFont: NSFont = .monospacedDigitSystemFont(ofSize: 8.5, weight: .regular)
+    private static let ultraShortMedTitleFont: NSFont = .systemFont(ofSize: 10.5, weight: .semibold)
+    private static let ultraShortMedTimeFont: NSFont = .monospacedDigitSystemFont(ofSize: 9.5, weight: .regular)
+
     private lazy var cachedCalendar: Calendar = TimeGridRenderCache.gregorianCalendar(for: primaryTimeZone)
     private lazy var titleAttrs: [NSAttributedString.Key: Any] = [
         .font: TaktTypography.eventTitleNSFont,
@@ -245,6 +252,13 @@ public final class TimeGridCanvasView: NSView {
     private lazy var compactTitleAttrs: [NSAttributedString.Key: Any] = [
         .font: TaktTypography.eventCompactTitleNSFont,
         .paragraphStyle: TimeGridRenderCache.truncatingTailStyle
+    ]
+    private lazy var ultraShortTitleAttrs: [NSAttributedString.Key: Any] = [
+        .font: Self.ultraShortMedTitleFont,
+        .paragraphStyle: TimeGridRenderCache.truncatingTailStyle
+    ]
+    private lazy var ultraShortTimeAttrs: [NSAttributedString.Key: Any] = [
+        .font: Self.ultraShortMedTimeFont
     ]
     private lazy var timeAttrs: [NSAttributedString.Key: Any] = [
         .font: TaktTypography.eventTimeNSFont,
@@ -1033,7 +1047,8 @@ public final class TimeGridCanvasView: NSView {
             for placed in dayEvents {
                 let drawRect = placed.frame.offsetBy(dx: -panOffsetX, dy: 0)
                 guard drawRect.insetBy(dx: -6, dy: -6).intersects(dirtyRect) else { continue }
-                let airyRect = drawRect.insetBy(dx: 0.75, dy: 0.75)
+                let verticalInset: CGFloat = drawRect.height < 18 ? 0.5 : 0.75
+                let airyRect = drawRect.insetBy(dx: 0.75, dy: verticalInset)
                 guard airyRect.width > 2, airyRect.height > 2 else { continue }
                 drawEventCard(
                     placed: placed,
@@ -1095,7 +1110,9 @@ public final class TimeGridCanvasView: NSView {
             let rect = NSRect(x: x, y: y, width: width, height: height)
             guard rect.insetBy(dx: -4, dy: -4).intersects(dirtyRect) else { continue }
 
-            let radius = Self.eventCardCornerRadius
+            let radius: CGFloat = rect.height < 14
+                ? min(Self.eventCardCornerRadius, max(3, rect.height / 3))
+                : Self.eventCardCornerRadius
             let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
             tokens.bar.nsColor.withAlphaComponent(0.16).setFill()
             path.fill()
@@ -1170,7 +1187,10 @@ public final class TimeGridCanvasView: NSView {
         let alpha: CGFloat = (isPast && !event.isDeclined && !isSelected && !isHovered)
             ? min(1.0, baseOpacity * 1.18)
             : baseOpacity
-        let radius = Self.eventCardCornerRadius
+        let isUltraShort = rect.height < 18
+        let radius: CGFloat = rect.height < 14
+            ? min(Self.eventCardCornerRadius, max(3, rect.height / 3))
+            : Self.eventCardCornerRadius
 
         // Cutout border for Notion hybrid stagger overlay card.
         if placed.isStaggeredOverlay {
@@ -1305,6 +1325,9 @@ public final class TimeGridCanvasView: NSView {
         } else if isBusyMultiDay && rect.width < 88 {
             leftPadding = TaktMetrics.eventAccentBarWidth + 4
             rightPadding = 3
+        } else if isUltraShort {
+            leftPadding = TaktMetrics.eventAccentBarWidth + 4
+            rightPadding = 3
         } else {
             leftPadding = presentation.isCompact
                 ? (TaktMetrics.eventAccentBarWidth + 5)
@@ -1321,9 +1344,11 @@ public final class TimeGridCanvasView: NSView {
         // Leading special-type glyph (`headphones` for Focus Time, `nosign` for Out of Office).
         if presentation.showFocusGlyph || presentation.showOutOfOfficeGlyph {
             let symbolName = presentation.showFocusGlyph ? "headphones" : "nosign"
-            let glyphSize: CGFloat = 10.5
+            let glyphSize: CGFloat = isUltraShort ? min(9, max(7, rect.height - 2)) : 10.5
             if availableWidth >= glyphSize + 4 {
-                let glyphY = presentation.isCompact ? rect.midY - glyphSize / 2 : rect.minY + 6
+                let glyphY = (presentation.isCompact || isUltraShort)
+                    ? rect.midY - glyphSize / 2
+                    : rect.minY + 6
                 if let tinted = TimeGridRenderCache.tintedSymbol(name: symbolName, pointSize: glyphSize, color: metaColor) {
                     tinted.draw(in: NSRect(x: contentX, y: glyphY, width: glyphSize, height: glyphSize))
                 }
@@ -1334,32 +1359,56 @@ public final class TimeGridCanvasView: NSView {
 
         let strikeRaw = presentation.useStrikethrough ? NSUnderlineStyle.single.rawValue : 0
 
-        if presentation.isCompact {
-            // Strictly single-line `Title` + `10.5 pt` start time; zero trailing icons.
+        if presentation.isCompact || isUltraShort {
+            // Strictly single-line `Title` + start time; ultra-short cards use tight centered typography.
             let startText = TimeGridRenderCache.compactStartTime(
                 date: event.startDate,
                 use24HourTime: use24HourTime,
                 timeZone: primaryTimeZone
             )
-            inlineTimeAttrs[.foregroundColor] = metaColor
-            let timeSize = (startText as NSString).size(withAttributes: inlineTimeAttrs)
-            let minTitleWidth: CGFloat = isBusyMultiDay ? 44 : 38
+            let activeTitleFont: NSFont
+            let activeTimeFont: NSFont
+            if isUltraShort {
+                if rect.height < 12 {
+                    activeTitleFont = Self.ultraShortTinyTitleFont
+                    activeTimeFont = Self.ultraShortTinyTimeFont
+                } else if rect.height < 15 {
+                    activeTitleFont = Self.ultraShortSmallTitleFont
+                    activeTimeFont = Self.ultraShortSmallTimeFont
+                } else {
+                    activeTitleFont = Self.ultraShortMedTitleFont
+                    activeTimeFont = Self.ultraShortMedTimeFont
+                }
+                ultraShortTitleAttrs[.font] = activeTitleFont
+                ultraShortTitleAttrs[.foregroundColor] = titleColor
+                ultraShortTitleAttrs[.strikethroughStyle] = strikeRaw
+                ultraShortTimeAttrs[.font] = activeTimeFont
+                ultraShortTimeAttrs[.foregroundColor] = metaColor
+            } else {
+                activeTitleFont = TaktTypography.eventCompactTitleNSFont
+                activeTimeFont = TaktTypography.eventTimeNSFont
+                compactTitleAttrs[.foregroundColor] = titleColor
+                compactTitleAttrs[.strikethroughStyle] = strikeRaw
+                inlineTimeAttrs[.foregroundColor] = metaColor
+            }
+            let activeTitleAttrs = isUltraShort ? ultraShortTitleAttrs : compactTitleAttrs
+            let activeTimeAttrs = isUltraShort ? ultraShortTimeAttrs : inlineTimeAttrs
+            let timeSize = (startText as NSString).size(withAttributes: activeTimeAttrs)
+            let minTitleWidth: CGFloat = isBusyMultiDay ? 44 : (isUltraShort ? 32 : 38)
             let showInlineTime = availableWidth >= timeSize.width + minTitleWidth
-            compactTitleAttrs[.foregroundColor] = titleColor
-            compactTitleAttrs[.strikethroughStyle] = strikeRaw
-            let rawTitleWidth = (event.title as NSString).size(withAttributes: compactTitleAttrs).width
+            let rawTitleWidth = (event.title as NSString).size(withAttributes: activeTitleAttrs).width
             let titleWidth = showInlineTime
                 ? min(ceil(rawTitleWidth), max(0, availableWidth - timeSize.width - 5))
                 : availableWidth
-            let titleHeight = Self.lineHeight(for: TaktTypography.eventCompactTitleNSFont)
+            let titleHeight = Self.lineHeight(for: activeTitleFont)
             let textY = rect.midY - titleHeight / 2
             (event.title as NSString).draw(
                 in: NSRect(x: contentX, y: textY, width: titleWidth, height: titleHeight),
-                withAttributes: compactTitleAttrs
+                withAttributes: activeTitleAttrs
             )
 
             if showInlineTime {
-                let timeHeight = Self.lineHeight(for: TaktTypography.eventTimeNSFont)
+                let timeHeight = Self.lineHeight(for: activeTimeFont)
                 let drawTimeHeight = max(timeSize.height, timeHeight)
                 let timeX = contentX + titleWidth + 5
                 let timeRect = NSRect(
@@ -1368,7 +1417,7 @@ public final class TimeGridCanvasView: NSView {
                     width: timeSize.width,
                     height: drawTimeHeight
                 )
-                (startText as NSString).draw(in: timeRect, withAttributes: inlineTimeAttrs)
+                (startText as NSString).draw(in: timeRect, withAttributes: activeTimeAttrs)
             }
         } else {
             // Standard card (`>= 45 min` or `31...44 min` without badges).

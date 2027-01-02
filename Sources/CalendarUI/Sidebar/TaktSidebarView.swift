@@ -119,7 +119,7 @@ public struct TaktSidebarView: View {
             }
 
             Rectangle()
-                .fill(theme.borderSubtle.color.opacity(0.5))
+                .fill(theme.borderSubtle.color.opacity(0.55))
                 .frame(height: TaktMetrics.hairlineWidth(scale: displayScale))
                 .padding(.horizontal, 12)
 
@@ -307,8 +307,8 @@ private struct SidebarAccountHeaderRow: View {
                     )
 
                     Text(account.emailOrHandle ?? account.displayName)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textSecondary.color)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textMuted.color)
                         .lineLimit(1)
                         .truncationMode(.middle)
 
@@ -322,7 +322,7 @@ private struct SidebarAccountHeaderRow: View {
                     Spacer(minLength: 2)
 
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 8.5, weight: .semibold))
+                        .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(theme.textMuted.color)
                         .rotationEffect(.degrees(isCollapsed ? 0 : 90))
                         .opacity(isHovered || isCollapsed ? 0.85 : 0)
@@ -338,12 +338,12 @@ private struct SidebarAccountHeaderRow: View {
             if needsReauth {
                 Button(action: onReconnect) {
                     Text("Reconnect")
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(theme.rsvpTentative.color)
                         .padding(.horizontal, 6)
                         .frame(height: 18)
                         .background(theme.rsvpTentative.withOpacity(0.14).color)
-                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .padding(.trailing, 4)
@@ -375,9 +375,9 @@ private struct SidebarAddAccountMenu: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 13, weight: .regular))
                 Text("Add calendar account")
-                    .font(.system(size: 12, weight: .regular))
+                    .font(.system(size: 12.5, weight: .regular))
                 Spacer(minLength: 0)
             }
             .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textMuted.color)
@@ -403,7 +403,7 @@ private struct SidebarShortcutsButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "questionmark.circle")
-                .font(.system(size: 12.5, weight: .regular))
+                .font(.system(size: 13, weight: .regular))
                 .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textMuted.color)
                 .frame(width: 26, height: 26)
                 .background(isHovered ? theme.bgHover.color : .clear)
@@ -492,7 +492,7 @@ private struct SidebarCalendarRowView: View {
                         .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.78), value: isVisible)
 
                         Text(calendar.title)
-                            .font(.system(size: 12, weight: .regular))
+                            .font(.system(size: 12.5, weight: .regular))
                             .tracking(-0.08)
                             .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textSecondary.color)
                             .opacity(isVisible ? 1.0 : 0.45)
@@ -503,7 +503,7 @@ private struct SidebarCalendarRowView: View {
 
                         if calendar.isReadOnly && !isHovered {
                             Image(systemName: "lock.fill")
-                                .font(.system(size: 9.5))
+                                .font(.system(size: 11))
                                 .foregroundStyle(theme.textMuted.color)
                                 .opacity(0.45)
                                 .help("Read-only calendar")
@@ -533,14 +533,14 @@ private struct SidebarCalendarRowView: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(theme.textSecondary.color)
-                        .frame(width: 18, height: 18)
+                        .frame(width: 20, height: 20)
                         .contentShape(Rectangle())
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .frame(width: 18, height: 18)
+                .frame(width: 20, height: 20)
                 .opacity(isHovered ? 1 : 0)
                 .allowsHitTesting(isHovered)
                 .help("Calendar actions")

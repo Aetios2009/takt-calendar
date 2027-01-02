@@ -760,19 +760,13 @@ struct TaktCommandMenuView: View {
                             executeSelected()
                         }
 
-                    Text("esc")
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(theme.textMuted.color)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(theme.bgHover.color)
-                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    keycapBadge("esc")
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 44)
 
                 Rectangle()
-                    .fill(theme.borderSubtle.color.opacity(0.75))
+                    .fill(theme.borderSubtle.color.opacity(0.55))
                     .frame(height: TaktMetrics.hairlineWidth(scale: displayScale))
 
                 if items.isEmpty {
@@ -788,7 +782,7 @@ struct TaktCommandMenuView: View {
                                 ForEach(groupedItems, id: \.group) { section in
                                     if section.group != groupedItems.first?.group {
                                         Rectangle()
-                                            .fill(theme.borderSubtle.color.opacity(0.65))
+                                            .fill(theme.borderSubtle.color.opacity(0.55))
                                             .frame(height: TaktMetrics.hairlineWidth(scale: displayScale))
                                             .padding(.horizontal, 10)
                                             .padding(.top, 6)
@@ -847,7 +841,7 @@ struct TaktCommandMenuView: View {
                     }
 
                     Rectangle()
-                        .fill(theme.borderSubtle.color.opacity(0.75))
+                        .fill(theme.borderSubtle.color.opacity(0.55))
                         .frame(height: TaktMetrics.hairlineWidth(scale: displayScale))
 
                     HStack(spacing: 10) {
@@ -955,13 +949,7 @@ struct TaktCommandMenuView: View {
             Spacer(minLength: 8)
 
             if let shortcut = item.shortcut {
-                Text(shortcut)
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(theme.textMuted.color)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(theme.bgCanvas.color.opacity(0.7))
-                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                keycapBadge(shortcut)
             }
         }
         .padding(.horizontal, 10)
@@ -997,17 +985,28 @@ struct TaktCommandMenuView: View {
 
     private func footerHint(keys: String, label: String) -> some View {
         HStack(spacing: 4) {
-            Text(keys)
-                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(theme.textMuted.color)
-                .padding(.horizontal, 4)
-                .padding(.vertical, 1)
-                .background(theme.bgHover.color.opacity(0.75))
-                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+            keycapBadge(keys)
             Text(label)
                 .font(.system(size: 10.5))
                 .foregroundStyle(theme.textMuted.color)
         }
+    }
+
+    private func keycapBadge(_ label: String) -> some View {
+        Text(label)
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .foregroundStyle(theme.textMuted.color)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(theme.bgHover.color)
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .strokeBorder(
+                        theme.borderSubtle.color.opacity(0.6),
+                        lineWidth: TaktMetrics.hairlineWidth(scale: displayScale)
+                    )
+            )
     }
 
     private func moveSelection(by delta: Int) {

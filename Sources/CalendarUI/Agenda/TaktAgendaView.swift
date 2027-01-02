@@ -220,7 +220,7 @@ public struct TaktAgendaView: View {
                     }
                 } label: {
                     Text(chip.rawValue)
-                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                        .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? theme.accentPrimary.color : theme.textSecondary.color)
                         .padding(.horizontal, 10)
                         .frame(height: 24)
@@ -231,7 +231,7 @@ public struct TaktAgendaView: View {
                         .overlay(
                             Capsule(style: .continuous)
                                 .strokeBorder(
-                                    isSelected ? theme.accentPrimary.withOpacity(0.35).color : theme.borderSubtle.withOpacity(0.7).color,
+                                    isSelected ? theme.accentPrimary.withOpacity(0.35).color : theme.borderSubtle.withOpacity(0.55).color,
                                     lineWidth: TaktMetrics.hairlineWidth()
                                 )
                         )
@@ -277,7 +277,7 @@ public struct TaktAgendaView: View {
             )
             .overlay(
                 Capsule(style: .continuous)
-                    .strokeBorder(theme.borderSubtle.withOpacity(0.9).color, lineWidth: TaktMetrics.hairlineWidth())
+                    .strokeBorder(theme.borderSubtle.withOpacity(0.55).color, lineWidth: TaktMetrics.hairlineWidth())
             )
             .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
         }
@@ -303,19 +303,19 @@ public struct TaktAgendaView: View {
                 HStack(spacing: 5) {
                     if let primary = section.primaryLabel {
                         Text(primary.uppercased())
-                            .font(.system(size: 10.5, weight: .bold))
+                            .font(.system(size: 11, weight: .semibold))
                             .tracking(0.4)
                             .foregroundStyle(section.isToday ? theme.accentPrimary.color : theme.textSecondary.color)
                         Text("·")
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(theme.textMuted.color)
                     }
                     Text(weekday)
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(theme.textPrimary.color)
                 }
                 Text(monthYear)
-                    .font(.system(size: 10.5, weight: .regular))
+                    .font(.system(size: 11, weight: .regular))
                     .foregroundStyle(theme.textMuted.color)
             }
 
@@ -343,7 +343,7 @@ public struct TaktAgendaView: View {
                         .foregroundStyle(isCopied ? theme.accentPrimary.color : theme.textMuted.color)
                         .frame(width: 24, height: 24)
                         .background(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(theme.bgHover.withOpacity(isHovered || isCopied ? 0.8 : 0).color)
                         )
                 }
@@ -358,7 +358,7 @@ public struct TaktAgendaView: View {
                         .foregroundStyle(theme.textMuted.color)
                         .frame(width: 24, height: 24)
                         .background(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(theme.bgHover.withOpacity(isHovered ? 0.8 : 0).color)
                         )
                 }
@@ -373,7 +373,7 @@ public struct TaktAgendaView: View {
         .background(theme.bgCanvas.color.opacity(0.96))
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(theme.borderSubtle.withOpacity(0.7).color)
+                .fill(theme.borderSubtle.withOpacity(0.55).color)
                 .frame(height: TaktMetrics.hairlineWidth())
         }
         .contentShape(Rectangle())
@@ -423,7 +423,7 @@ public struct TaktAgendaView: View {
                                 Image(systemName: showEarlierToday ? "chevron.down" : "chevron.right")
                                     .font(.system(size: 9.5, weight: .semibold))
                                 Text("\(earlierRows.count) earlier today")
-                                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                                    .font(.system(size: 11, weight: .medium).monospacedDigit())
                             }
                             .foregroundStyle(theme.textMuted.color)
                             .padding(.horizontal, 8)
@@ -475,31 +475,31 @@ public struct TaktAgendaView: View {
                             .fill(item.isDeclined ? theme.borderSubtle.color : item.color.color)
                             .frame(width: 6, height: 6)
                         Text(item.title)
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: 11, weight: .medium))
                             .strikethrough(item.isDeclined)
                             .foregroundStyle(item.isOutOfOffice ? theme.textSecondary.color : tokens.textTitle.color)
                             .lineLimit(1)
                         if let badge = row.multiDayBadge {
                             Text(badge)
-                                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                                .font(.system(size: 11, weight: .regular).monospacedDigit())
                                 .foregroundStyle(theme.textMuted.color)
                         }
                     }
                     .padding(.horizontal, 9)
                     .frame(height: 24)
                     .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
                             .fill(isSelected ? tokens.fillSelected.color : tokens.fillDefault.color)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
                             .strokeBorder(
                                 isSelected ? tokens.borderSelected.color : tokens.borderDefault.color,
                                 lineWidth: TaktMetrics.hairlineWidth()
                             )
                     )
                     .opacity(item.isDeclined ? TaktMetrics.declinedEventOpacity : 1.0)
-                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                     .onTapGesture {
                         selectedOccurrenceID = item.id
                         state.presentEvent(id: item.masterEventID)
@@ -515,11 +515,12 @@ public struct TaktAgendaView: View {
     }
 
     private func nowDivider(now: Date) -> some View {
-        let timeStr = TaktGridFormatting.formattedDate(
+        let rawTime = TaktGridFormatting.formattedDate(
             now,
             format: state.effectiveUses24HourTime ? "HH:mm" : "h:mm a",
             timeZone: primaryTimeZone
         )
+        let timeStr = state.effectiveUses24HourTime ? rawTime : rawTime.uppercased()
         let red = theme.todayPill.color
 
         return HStack(spacing: 6) {
@@ -545,7 +546,7 @@ public struct TaktAgendaView: View {
     private func freeGapPill(_ gap: AgendaFreeGap) -> some View {
         HStack(spacing: 8) {
             Rectangle()
-                .fill(theme.borderSubtle.withOpacity(0.45).color)
+                .fill(theme.borderSubtle.withOpacity(0.55).color)
                 .frame(width: 104, height: 0.5)
 
             Button {
@@ -555,7 +556,7 @@ public struct TaktAgendaView: View {
                     Image(systemName: "plus")
                         .font(.system(size: 9, weight: .semibold))
                     Text(gap.formattedLabel)
-                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
                 }
                 .foregroundStyle(theme.textMuted.color)
                 .padding(.horizontal, 8)
@@ -566,7 +567,7 @@ public struct TaktAgendaView: View {
                 )
                 .overlay(
                     Capsule(style: .continuous)
-                        .strokeBorder(theme.borderSubtle.withOpacity(0.65).color, lineWidth: TaktMetrics.hairlineWidth())
+                        .strokeBorder(theme.borderSubtle.withOpacity(0.55).color, lineWidth: TaktMetrics.hairlineWidth())
                 )
             }
             .buttonStyle(.plain)
@@ -604,12 +605,13 @@ public struct TaktAgendaView: View {
         if item.isAllDay {
             timeText = "All-day"
         } else {
-            timeText = TaktGridFormatting.timeRange(
+            let rawRange = TaktGridFormatting.timeRange(
                 start: item.startDate,
                 end: item.endDate,
                 use24HourTime: state.effectiveUses24HourTime,
                 timeZone: primaryTimeZone
             )
+            timeText = state.effectiveUses24HourTime ? rawRange : rawRange.uppercased()
         }
 
         let barColor: Color = item.isOutOfOffice
@@ -619,7 +621,7 @@ public struct TaktAgendaView: View {
         return HStack(spacing: 0) {
             // Fixed 104 pt time column.
             Text(timeText)
-                .font(.system(size: 12, weight: .regular).monospacedDigit())
+                .font(.system(size: 11, weight: .regular).monospacedDigit())
                 .foregroundStyle(theme.textSecondary.color)
                 .frame(width: 104, alignment: .leading)
                 .lineLimit(1)
@@ -646,7 +648,7 @@ public struct TaktAgendaView: View {
                     }
 
                     Text(item.title)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 12.5, weight: .semibold))
                         .strikethrough(item.isDeclined)
                         .foregroundStyle(item.isOutOfOffice ? theme.textSecondary.color : theme.textPrimary.color)
                         .lineLimit(1)
@@ -654,7 +656,7 @@ public struct TaktAgendaView: View {
 
                     if let multiDayBadge = row.multiDayBadge {
                         Text(multiDayBadge)
-                            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                            .font(.system(size: 11, weight: .medium).monospacedDigit())
                             .foregroundStyle(theme.textMuted.color)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
@@ -685,7 +687,7 @@ public struct TaktAgendaView: View {
                                         .font(.system(size: 9.5, weight: .medium))
                                         .accessibilityHidden(true)
                                     Text(videoProviderLabel(for: meetingURL))
-                                        .font(.system(size: 11.5, weight: .medium))
+                                        .font(.system(size: 11, weight: .medium))
                                 }
                                 .foregroundStyle(theme.accentPrimary.color)
                                 .padding(.horizontal, 6)
@@ -700,7 +702,7 @@ public struct TaktAgendaView: View {
 
                         if let location = item.location, !location.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             Label(location, systemImage: "mappin")
-                                .font(.system(size: 11.5, weight: .regular))
+                                .font(.system(size: 11, weight: .regular))
                                 .foregroundStyle(theme.textMuted.color)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
@@ -708,7 +710,7 @@ public struct TaktAgendaView: View {
 
                         if !item.calendarTitle.isEmpty {
                             Text(item.calendarTitle)
-                                .font(.system(size: 11.5, weight: .regular))
+                                .font(.system(size: 11, weight: .regular))
                                 .foregroundStyle(theme.textMuted.withOpacity(0.8).color)
                                 .lineLimit(1)
                         }
@@ -726,7 +728,7 @@ public struct TaktAgendaView: View {
                         Image(systemName: "video.fill")
                             .font(.system(size: 10, weight: .semibold))
                         Text("Join")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: 11, weight: .semibold))
                     }
                     .foregroundStyle(isLiveOrSoon ? .white : theme.accentPrimary.color)
                     .padding(.horizontal, 10)
@@ -785,19 +787,19 @@ public struct TaktAgendaView: View {
     }
 
     private var overallEmptyState: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             ZStack {
                 Circle()
                     .fill(theme.accentPrimary.withOpacity(0.10).color)
-                    .frame(width: 52, height: 52)
+                    .frame(width: 48, height: 48)
                 Image(systemName: activeFilter == .all ? "calendar" : "line.3.horizontal.decrease.circle")
-                    .font(.system(size: 22, weight: .medium))
+                    .font(.system(size: 20, weight: .medium))
                     .foregroundStyle(theme.accentPrimary.color)
                     .accessibilityHidden(true)
             }
 
             Text(activeFilter == .all ? "No upcoming events" : "No matching events")
-                .font(TaktTypography.agendaDayHeaderFont)
+                .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(theme.textPrimary.color)
 
             Text(
@@ -805,7 +807,7 @@ public struct TaktAgendaView: View {
                     ? "Your schedule is clear. Create an event to get started."
                     : "Try switching filters or creating a new event."
             )
-            .font(TaktTypography.inspectorFieldFont)
+            .font(.system(size: 11, weight: .regular))
             .foregroundStyle(theme.textMuted.color)
             .multilineTextAlignment(.center)
 
@@ -820,7 +822,7 @@ public struct TaktAgendaView: View {
                     Image(systemName: activeFilter == .all ? "plus" : "xmark")
                         .font(.system(size: 11, weight: .semibold))
                     Text(activeFilter == .all ? "New Event" : "Clear Filter")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 12.5, weight: .medium))
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 14)
@@ -834,14 +836,15 @@ public struct TaktAgendaView: View {
             .padding(.top, 2)
         }
         .padding(.horizontal, 28)
-        .padding(.vertical, 26)
+        .padding(.vertical, 24)
+        .frame(maxWidth: 320)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(theme.bgElevated.withOpacity(0.65).color)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(theme.borderSubtle.withOpacity(0.7).color, lineWidth: TaktMetrics.hairlineWidth())
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(theme.borderSubtle.withOpacity(0.55).color, lineWidth: TaktMetrics.hairlineWidth())
         )
     }
 

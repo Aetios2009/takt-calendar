@@ -322,7 +322,7 @@ public struct MiniMonthView: View {
                     Text(symbol)
                         .font(TaktTypography.sidebarWeekdayFont)
                         .tracking(0.21)
-                        .foregroundStyle(theme.textMuted.color)
+                        .foregroundStyle(theme.textMuted.color.opacity(0.75))
                         .frame(maxWidth: .infinity)
                         .frame(height: 20)
                 }
@@ -418,7 +418,7 @@ private struct MiniMonthTodayPill: View {
                 .foregroundStyle(theme.nowLine.color)
                 .frame(width: 18, height: 18)
                 .background(theme.nowLine.withOpacity(isHovered ? 0.22 : 0.12).color)
-                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
         .help("Jump to Today")
@@ -440,7 +440,7 @@ private struct MiniMonthWeekNumberButton: View {
                 .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textMuted.color.opacity(0.7))
                 .frame(width: width - 2, height: 18)
                 .background(isHovered ? theme.bgHover.color : .clear)
-                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
         .frame(width: width, height: 22, alignment: .leading)
@@ -463,7 +463,7 @@ private struct MiniMonthChevronButton: View {
                 .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textSecondary.color)
                 .frame(width: 16, height: 16)
                 .background(isHovered ? theme.bgHover.color : .clear)
-                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
         .help(helpText)
@@ -484,8 +484,8 @@ private struct MiniMonthDayCell: View {
         Button(action: action) {
             ZStack {
                 if day.isInVisibleRange {
-                    let leadingRadius: CGFloat = connectsLeading ? 0 : 7
-                    let trailingRadius: CGFloat = connectsTrailing ? 0 : 7
+                    let leadingRadius: CGFloat = connectsLeading ? 0 : 6
+                    let trailingRadius: CGFloat = connectsTrailing ? 0 : 6
                     UnevenRoundedRectangle(
                         topLeadingRadius: leadingRadius,
                         bottomLeadingRadius: leadingRadius,
@@ -501,27 +501,17 @@ private struct MiniMonthDayCell: View {
                 }
 
                 if day.isToday {
-                    Circle()
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(theme.nowLine.color)
                         .frame(width: 20, height: 20)
-                } else if day.isSelected {
-                    Circle()
-                        .strokeBorder(theme.textMuted.withOpacity(0.45).color, lineWidth: 1)
+                } else if showFocusRing {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(theme.textPrimary.withOpacity(isHovered ? 0.12 : 0.08).color)
                         .frame(width: 20, height: 20)
                 } else if isHovered {
-                    Circle()
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(theme.bgHover.color)
-                        .overlay(
-                            Circle()
-                                .strokeBorder(theme.borderSubtle.color.opacity(0.6), lineWidth: 0.5)
-                        )
                         .frame(width: 20, height: 20)
-                }
-
-                if showFocusRing {
-                    Circle()
-                        .strokeBorder(theme.accent.withOpacity(0.75).color, lineWidth: 1.5)
-                        .frame(width: 21, height: 21)
                 }
 
                 VStack(spacing: 1) {

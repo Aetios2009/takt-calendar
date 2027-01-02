@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Read-only `Settings → Shortcuts` tab showing MVP-active shortcuts only (`VISUAL_SPEC.md` §11.3).
+/// Read-only `Settings → Shortcuts` tab styled with Notion Calendar's borderless row rhythm.
 struct ShortcutsSettingsTab: View {
     @Environment(\.taktTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -60,7 +60,7 @@ struct ShortcutsSettingsTab: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 20) {
                 HStack(spacing: 8) {
                     HStack(spacing: 6) {
                         Image(taktSymbol: .search)
@@ -68,7 +68,7 @@ struct ShortcutsSettingsTab: View {
                             .foregroundStyle(theme.textMuted.color)
                         TextField("Filter shortcuts…", text: $searchQuery)
                             .textFieldStyle(.plain)
-                            .font(.system(size: 12))
+                            .font(.system(size: 12.5))
                             .foregroundStyle(theme.textPrimary.color)
                             .accessibilityIdentifier(TaktAccessibilityID.Settings.shortcutsSearch)
                         if !searchQuery.isEmpty {
@@ -84,13 +84,13 @@ struct ShortcutsSettingsTab: View {
                         }
                     }
                     .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
+                    .frame(height: 28)
                     .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(theme.bgElevated.color)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .strokeBorder(theme.borderSubtle.color, lineWidth: 1)
                     )
 
@@ -107,31 +107,29 @@ struct ShortcutsSettingsTab: View {
 
                 if filteredNavigationShortcuts.isEmpty && filteredEventAndAppShortcuts.isEmpty {
                     Text("No shortcuts match \"\(trimmedQuery)\".")
-                        .font(.system(size: 12))
+                        .font(.system(size: 12.5))
                         .foregroundStyle(theme.textMuted.color)
                         .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 28)
+                        .padding(.vertical, 32)
                 } else {
-                    HStack(alignment: .top, spacing: 14) {
-                        if !filteredNavigationShortcuts.isEmpty {
-                            shortcutColumn(title: "Navigation", items: filteredNavigationShortcuts)
-                        }
-                        if !filteredEventAndAppShortcuts.isEmpty {
-                            shortcutColumn(title: "Events & App", items: filteredEventAndAppShortcuts)
-                        }
+                    if !filteredNavigationShortcuts.isEmpty {
+                        shortcutSection(title: "Navigation", items: filteredNavigationShortcuts)
+                    }
+                    if !filteredEventAndAppShortcuts.isEmpty {
+                        shortcutSection(title: "Events & App", items: filteredEventAndAppShortcuts)
                     }
                 }
 
                 Text("Custom shortcut editing, inline search (Cmd+F), and Go to Date (Cmd+G) are planned for a future release.")
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(theme.textMuted.color)
-                    .padding(.horizontal, 2)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 16)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .scrollContentBackground(.hidden)
+        .tint(theme.accentPrimary.color)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(theme.bgCanvas.color)
         .onDisappear {
@@ -181,36 +179,34 @@ struct ShortcutsSettingsTab: View {
         }
     }
 
-    private func shortcutColumn(title: String, items: [ShortcutItem]) -> some View {
-        SettingsSectionCard(title: title) {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    if index > 0 {
-                        SettingsRowDivider()
-                    }
-                    HStack(spacing: 8) {
-                        Text(item.action)
-                            .font(.system(size: 12))
-                            .foregroundStyle(theme.textPrimary.color)
-                            .lineLimit(1)
+    private func shortcutSection(title: String, items: [ShortcutItem]) -> some View {
+        SettingsSectionGroup(title: title) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                if index > 0 {
+                    SettingsRowDivider()
+                }
+                HStack(spacing: 10) {
+                    Text(item.action)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(theme.textPrimary.color)
+                        .lineLimit(1)
 
-                        Spacer(minLength: 4)
+                    Spacer(minLength: 8)
 
-                        HStack(spacing: 3) {
-                            ForEach(Array(item.keys.enumerated()), id: \.offset) { keyIndex, key in
-                                if keyIndex > 0 && !item.separator.isEmpty {
-                                    Text(item.separator)
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(theme.textMuted.color)
-                                }
-                                KeycapBadge(label: key)
+                    HStack(spacing: 3) {
+                        ForEach(Array(item.keys.enumerated()), id: \.offset) { keyIndex, key in
+                            if keyIndex > 0 && !item.separator.isEmpty {
+                                Text(item.separator)
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(theme.textMuted.color)
                             }
+                            KeycapBadge(label: key)
                         }
                     }
                 }
+                .padding(.vertical, 8)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 }
 
@@ -222,15 +218,15 @@ private struct KeycapBadge: View {
         Text(label)
             .font(TaktTypography.keycapFont)
             .foregroundStyle(theme.textPrimary.color)
-            .padding(.horizontal, 5)
+            .padding(.horizontal, 6)
             .padding(.vertical, 2.5)
             .background(
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(theme.bgCanvas.color)
+                    .fill(theme.bgElevated.color)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .strokeBorder(theme.borderStrong.color, lineWidth: 1)
+                    .strokeBorder(theme.borderSubtle.color, lineWidth: 1)
             )
             .fixedSize()
     }

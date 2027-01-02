@@ -1,9 +1,8 @@
 import CalendarCore
 import SwiftUI
 
-/// `Settings → Accounts` tab (`VISUAL_SPEC.md` §11.2).
-/// Supports multiple Google accounts, local `.ics` import/export, and a collapsed
-/// `Advanced` disclosure for BYO Google OAuth `client_secret.json` (zero raw secrets shown).
+/// `Settings → Accounts` tab styled with Notion Calendar's borderless row rhythm.
+/// Supports multiple Google accounts, local `.ics` import/export, and collapsed BYO OAuth config.
 struct AccountsSettingsTab: View {
     @Bindable var state: CalendarAppState
     weak var actionDelegate: (any CalendarUIActionDelegate)?
@@ -35,8 +34,6 @@ struct AccountsSettingsTab: View {
         !state.isOnline || state.syncStatus == .offline
     }
 
-    // `TaktSettingsView` does not expose a separate boolean for BYO config yet;
-    // keep the Clear button scoped to an explicit custom client status label.
     private var isCustomOAuthClientConfigured: Bool {
         guard let label = oauthClientSourceLabel?
             .trimmingCharacters(in: .whitespacesAndNewlines) else {
@@ -54,16 +51,17 @@ struct AccountsSettingsTab: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 24) {
                 googleAccountsSection
                 localCalendarsSection
                 advancedSection
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 16)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
         }
         .scrollContentBackground(.hidden)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .tint(theme.accentPrimary.color)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(theme.bgCanvas.color)
         .alert(
             "Sign out of Google account?",
@@ -103,7 +101,7 @@ struct AccountsSettingsTab: View {
     // MARK: - Google Accounts
 
     private var googleAccountsSection: some View {
-        SettingsSectionCard(title: "Google Accounts") {
+        SettingsSectionGroup(title: "Google Accounts") {
             if isOffline {
                 HStack(spacing: 6) {
                     Image(systemName: "wifi.slash")
@@ -118,20 +116,23 @@ struct AccountsSettingsTab: View {
                 }
                 .foregroundStyle(theme.textMuted.color)
                 .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(theme.bgCanvas.color)
+                .padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(theme.bgElevated.color)
+                )
                 .overlay(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(theme.borderSubtle.color, lineWidth: 1)
+                        .strokeBorder(theme.borderSubtle.color.opacity(0.65), lineWidth: 1)
                 )
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .padding(.bottom, 6)
             }
 
             if googleAccounts.isEmpty {
                 Text("No Google accounts connected.")
                     .font(.system(size: 12.5))
                     .foregroundStyle(theme.textMuted.color)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 10)
             } else {
                 ForEach(Array(googleAccounts.enumerated()), id: \.element.id) { index, account in
                     if index > 0 {
@@ -157,12 +158,15 @@ struct AccountsSettingsTab: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
-                .background(theme.nowLine.withOpacity(0.12).color)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(theme.nowLine.withOpacity(0.1).color)
+                )
                 .overlay(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(theme.nowLine.withOpacity(0.35).color, lineWidth: 1)
+                        .strokeBorder(theme.nowLine.withOpacity(0.28).color, lineWidth: 1)
                 )
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .padding(.top, 8)
             }
 
             HStack(spacing: 8) {
@@ -200,6 +204,7 @@ struct AccountsSettingsTab: View {
                     Spacer()
                 }
             }
+            .padding(.top, 10)
         }
     }
 
@@ -217,30 +222,30 @@ struct AccountsSettingsTab: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(account.displayName)
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(theme.textPrimary.color)
                         .lineLimit(1)
 
                     if calendarCount > 0 {
                         Text("\(calendarCount) \(calendarCount == 1 ? "cal" : "cals")")
-                            .font(.system(size: 10, weight: .medium).monospacedDigit())
-                            .foregroundStyle(theme.textSecondary.color)
+                            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(theme.textMuted.color)
                             .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
+                            .padding(.vertical, 1)
                             .background(
-                                Capsule(style: .continuous)
-                                    .fill(theme.bgCanvas.color)
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .fill(theme.bgElevated.color)
                             )
                             .overlay(
-                                Capsule(style: .continuous)
-                                    .strokeBorder(theme.borderSubtle.color, lineWidth: 1)
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .strokeBorder(theme.borderSubtle.color.opacity(0.65), lineWidth: 1)
                             )
                     }
                 }
 
                 if let email = account.emailOrHandle, !email.isEmpty {
                     Text(email)
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(theme.textSecondary.color)
                         .lineLimit(1)
                 }
@@ -256,10 +261,10 @@ struct AccountsSettingsTab: View {
                 }
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(theme.todayText.color)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
                 .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(theme.rsvpTentative.color)
                 )
                 .buttonStyle(.plain)
@@ -278,7 +283,7 @@ struct AccountsSettingsTab: View {
             .font(.system(size: 11.5, weight: .medium))
             .controlSize(.small)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 10)
     }
 
     @ViewBuilder
@@ -334,7 +339,7 @@ struct AccountsSettingsTab: View {
     // MARK: - Local & .ics Calendars
 
     private var localCalendarsSection: some View {
-        SettingsSectionCard(title: "Local & .ics Calendars") {
+        SettingsSectionGroup(title: "Local & .ics Calendars") {
             HStack(spacing: 8) {
                 Button("Import .ics…") {
                     actionDelegate?.importICS()
@@ -366,35 +371,34 @@ struct AccountsSettingsTab: View {
 
                 Spacer()
             }
+            .padding(.vertical, 8)
 
             if !localCalendars.isEmpty {
-                SettingsRowDivider()
+                ForEach(localCalendars) { calendar in
+                    SettingsRowDivider()
+                    HStack(spacing: 8) {
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(state.color(for: calendar).color)
+                            .frame(width: 10, height: 10)
 
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(localCalendars) { calendar in
-                        HStack(spacing: 8) {
-                            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                .fill(state.color(for: calendar).color)
-                                .frame(width: 11, height: 11)
+                        Text(calendar.title)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(theme.textPrimary.color)
+                            .lineLimit(1)
 
-                            Text(calendar.title)
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(theme.textPrimary.color)
-                                .lineLimit(1)
+                        Spacer()
 
-                            Spacer()
+                        Text(calendar.isReadOnly ? "Read-only" : "Local")
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.textMuted.color)
 
-                            Text(calendar.isReadOnly ? "Read-only" : "Local")
-                                .font(.system(size: 11))
-                                .foregroundStyle(theme.textMuted.color)
-
-                            Button("Delete", role: .destructive) {
-                                localCalendarPendingDelete = calendar
-                            }
-                            .font(.system(size: 11.5, weight: .medium))
-                            .controlSize(.small)
+                        Button("Delete", role: .destructive) {
+                            localCalendarPendingDelete = calendar
                         }
+                        .font(.system(size: 11.5, weight: .medium))
+                        .controlSize(.small)
                     }
+                    .padding(.vertical, 9)
                 }
             }
         }
@@ -403,14 +407,16 @@ struct AccountsSettingsTab: View {
     // MARK: - Advanced (BYO Google OAuth)
 
     private var advancedSection: some View {
-        SettingsSectionCard {
+        SettingsSectionGroup(title: "Advanced") {
+            SettingsRowDivider()
+
             DisclosureGroup(isExpanded: $isAdvancedExpanded) {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     Text(
                         "Optionally supply your own Google Cloud Desktop OAuth client_secret.json file. "
                             + "Credentials are stored securely and secrets are never displayed here."
                     )
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(theme.textSecondary.color)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -421,8 +427,8 @@ struct AccountsSettingsTab: View {
                                     ? "Status: Custom OAuth client configured"
                                     : "Status: Default Takt OAuth client")
                         )
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(theme.textMuted.color)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(theme.textMuted.color)
 
                         Spacer()
 
@@ -444,11 +450,13 @@ struct AccountsSettingsTab: View {
                     }
                 }
                 .padding(.top, 8)
+                .padding(.bottom, 4)
             } label: {
-                Text("Advanced")
-                    .font(.system(size: 12.5, weight: .medium))
+                Text("Custom Google OAuth client")
+                    .font(.system(size: 12.5))
                     .foregroundStyle(theme.textPrimary.color)
             }
+            .padding(.vertical, 10)
         }
     }
 
@@ -502,7 +510,7 @@ private struct AccountAvatarView: View {
     private var initialsCircle: some View {
         ZStack {
             Circle()
-                .fill(theme.accentPrimary.color.opacity(theme.isDark ? 0.28 : 0.16))
+                .fill(theme.accentPrimary.color.opacity(theme.isDark ? 0.25 : 0.14))
             Text(initials)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(theme.accentPrimary.color)

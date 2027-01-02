@@ -11,6 +11,8 @@ public struct TaktTimeGridView: NSViewRepresentable {
     public let secondaryTimeZone: TimeZone?
     public let attendeesByEventID: [UUID: [EventAttendee]]
 
+    @State private var weatherByDayKey: [String: DailyWeatherSummary] = [:]
+
     public init(
         state: CalendarAppState,
         actionDelegate: (any CalendarUIActionDelegate)? = nil,
@@ -25,18 +27,32 @@ public struct TaktTimeGridView: NSViewRepresentable {
         self.attendeesByEventID = attendeesByEventID
     }
 
+    public final class Coordinator {
+        var lastWeatherFetchKey: String?
+        nonisolated(unsafe) var weatherFetchTask: Task<Void, Never>?
+
+        deinit {
+            weatherFetchTask?.cancel()
+        }
+    }
+
+    public func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     public func makeNSView(context: Context) -> TimeGridContainerView {
         let view = TimeGridContainerView()
-        applyState(to: view)
+        applyState(to: view, coordinator: context.coordinator)
         return view
     }
 
     public func updateNSView(_ nsView: TimeGridContainerView, context: Context) {
-        applyState(to: nsView)
+        applyState(to: nsView, coordinator: context.coordinator)
     }
 
     @MainActor
-    private func applyState(to view: TimeGridContainerView) {
+    private func applyState(to view: TimeGridContainerView, coordinator: Coordinator) {
+        syncWeatherIfNeeded(coordinator: coordinator)
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = primaryTimeZone
         calendar.firstWeekday = state.preferences.weekStartsOn.firstWeekday
@@ -170,8 +186,40 @@ public struct TaktTimeGridView: NSViewRepresentable {
             primaryTimeZone: primaryTimeZone,
             secondaryTimeZone: secondaryTimeZone,
             availableCalendars: state.calendars,
+            weatherByDayKey: state.preferences.showWeatherInHeaders ? weatherByDayKey : [:],
+            weatherUseCelsius: state.preferences.weatherUseCelsius,
             menuHandlers: menuHandlers,
             callbacks: callbacks
         )
+    }
+
+    @MainActor
+    private func syncWeatherIfNeeded(coordinator: Coordinator) {
+        guard state.preferences.showWeatherInHeaders else {
+            coordinator.weatherFetchTask?.cancel()
+            coordinator.weatherFetchTask = nil
+            coordinator.lastWeatherFetchKey = nil
+            if !weatherByDayKey.isEmpty {
+                let weatherBinding = $weatherByDayKey
+                Task { @MainActor in
+                    weatherBinding.wrappedValue = [:]
+                }
+            }
+            return
+        }
+
+        let lat = state.preferences.weatherLatitude
+        let lon = state.preferences.weatherLongitude
+        let fetchKey = String(format: "%.2f,%.2f", lat, lon)
+        guard coordinator.lastWeatherFetchKey != fetchKey else { return }
+        coordinator.lastWeatherFetchKey = fetchKey
+        coordinator.weatherFetchTask?.cancel()
+
+        let weatherBinding = $weatherByDayKey
+        coordinator.weatherFetchTask = Task { @MainActor in
+            let fetched = await TaktWeatherService.shared.forecast(latitude: lat, longitude: lon)
+            guard !Task.isCancelled else { return }
+            weatherBinding.wrappedValue = fetched
+        }
     }
 }

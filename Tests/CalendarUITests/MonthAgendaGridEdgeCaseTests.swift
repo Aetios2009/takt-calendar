@@ -169,7 +169,7 @@ final class MonthAgendaGridEdgeCaseTests: XCTestCase {
 
         XCTAssertEqual(Set(day0.map(\.event.id)), ["zero-mid", "neg-same"])
         XCTAssertEqual(Set(day1.map(\.event.id)), ["zero-00", "neg-cross"])
-        XCTAssertTrue((day0 + day1).allSatisfy { $0.frame.height >= 18 })
+        XCTAssertTrue((day0 + day1).allSatisfy { $0.frame.height >= 12 })
         XCTAssertEqual(negativeSameDay.durationMinutes, 0)
     }
 

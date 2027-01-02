@@ -72,7 +72,7 @@ public struct TaktTopBarView: View {
                     state.jumpToToday()
                 }
 
-                HStack(spacing: 1) {
+                HStack(spacing: 2) {
                     TopBarIconButton(
                         systemImage: "chevron.left",
                         helpText: "Previous Period (←)",
@@ -89,6 +89,7 @@ public struct TaktTopBarView: View {
                         state.stepPeriod(by: 1)
                     }
                 }
+                .padding(.horizontal, 2)
 
                 TopBarIconButton(
                     systemImage: "sidebar.right",
@@ -100,7 +101,7 @@ public struct TaktTopBarView: View {
                     }
                 }
             }
-            .padding(.trailing, 14)
+            .padding(.trailing, 12)
             .opacity(inactiveOpacity)
         }
         .frame(height: Self.alignedTopBarHeight)
@@ -108,7 +109,7 @@ public struct TaktTopBarView: View {
         .background(theme.bgCanvas.color)
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(theme.borderSubtle.color.opacity(0.65))
+                .fill(theme.borderSubtle.color.opacity(0.55))
                 .frame(height: TaktMetrics.hairlineWidth(scale: displayScale))
         }
     }
@@ -150,10 +151,13 @@ public struct TaktTopBarView: View {
                         .padding(.vertical, 2)
                         .background(theme.bgElevated.color.opacity(0.75))
                         .overlay(
-                            Capsule()
-                                .strokeBorder(theme.borderSubtle.color.opacity(0.65), lineWidth: TaktMetrics.hairlineWidth(scale: displayScale))
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .strokeBorder(
+                                    theme.borderSubtle.color.opacity(0.55),
+                                    lineWidth: TaktMetrics.hairlineWidth(scale: displayScale)
+                                )
                         )
-                        .clipShape(Capsule())
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                         .lineLimit(1)
                         .help(weekTooltip)
                 }
@@ -496,10 +500,10 @@ private struct StatusBadgeChip: View {
             .frame(height: 22)
             .background(theme.bgElevated.color.opacity(0.9))
             .overlay(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .strokeBorder(theme.borderSubtle.color.opacity(0.7), lineWidth: 1)
+                RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous)
+                    .strokeBorder(theme.borderSubtle.color.opacity(0.55), lineWidth: 1)
             )
-            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: TaktMetrics.controlCornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
         .help(helpText ?? label)

@@ -8,7 +8,10 @@ public enum TaktGridLayoutEngine {
         let event: TaktGridEventItem
         let startMinute: Int
         let endMinute: Int
-        let effectiveEndMinute: Int
+
+        var collisionEndMinute: Int {
+            max(startMinute + 1, endMinute)
+        }
     }
 
     /// Filters declined events according to `showDeclinedEvents` (`View → Show Declined Events`).
@@ -102,34 +105,55 @@ public enum TaktGridLayoutEngine {
             let startMin = max(0, min(dayDurationMinutes - 1, Int(floor(clampedStart.timeIntervalSince(dayStart) / 60.0))))
             let rawEndMin = Int(ceil(clampedEnd.timeIntervalSince(dayStart) / 60.0))
             let endMin = max(startMin, min(dayDurationMinutes, rawEndMin))
-            let effectiveEnd = min(dayDurationMinutes, max(endMin, startMin + minVisualMinutes))
 
             slices.append(
                 TimedSlice(
                     event: event,
                     startMinute: startMin,
-                    endMinute: endMin,
-                    effectiveEndMinute: effectiveEnd
+                    endMinute: endMin
                 )
             )
         }
 
         guard !slices.isEmpty else { return [] }
 
-        // Sort deterministically: start ascending, duration descending, id ascending.
+        // Sort deterministically: start ascending, true duration descending, id ascending.
         slices.sort { lhs, rhs in
             if lhs.startMinute != rhs.startMinute {
                 return lhs.startMinute < rhs.startMinute
             }
-            let lhsDur = lhs.effectiveEndMinute - lhs.startMinute
-            let rhsDur = rhs.effectiveEndMinute - rhs.startMinute
+            let lhsDur = lhs.collisionEndMinute - lhs.startMinute
+            let rhsDur = rhs.collisionEndMinute - rhs.startMinute
             if lhsDur != rhsDur {
                 return lhsDur > rhsDur
             }
             return lhs.event.id < rhs.event.id
         }
 
-        // Partition into connected overlap clusters.
+        // Sorted start minutes for O(log n) visual-height capping against the next event.
+        let sortedStartMinutes = slices.map(\.startMinute)
+        let floorTileHeight = min(minTileHeight, 12)
+        let visualHeightFor: (TimedSlice) -> CGFloat = { slice in
+            let rawH = (CGFloat(max(1, slice.endMinute - slice.startMinute)) / 60.0) * hourHeight
+            let desiredH = max(floorTileHeight, rawH)
+            let targetStart = slice.collisionEndMinute
+            var lo = 0
+            var hi = sortedStartMinutes.count
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if sortedStartMinutes[mid] < targetStart {
+                    lo = mid + 1
+                } else {
+                    hi = mid
+                }
+            }
+            guard lo < sortedStartMinutes.count else { return desiredH }
+            let nextStart = sortedStartMinutes[lo]
+            let maxH = (CGFloat(max(1, nextStart - slice.startMinute)) / 60.0) * hourHeight
+            return min(desiredH, max(rawH, maxH))
+        }
+
+        // Partition into connected overlap clusters using true event end times.
         var clusters: [[TimedSlice]] = []
         var currentCluster: [TimedSlice] = []
         var clusterMaxEnd = Int.min
@@ -137,11 +161,11 @@ public enum TaktGridLayoutEngine {
         for slice in slices {
             if currentCluster.isEmpty || slice.startMinute < clusterMaxEnd {
                 currentCluster.append(slice)
-                clusterMaxEnd = max(clusterMaxEnd, slice.effectiveEndMinute)
+                clusterMaxEnd = max(clusterMaxEnd, slice.collisionEndMinute)
             } else {
                 clusters.append(currentCluster)
                 currentCluster = [slice]
-                clusterMaxEnd = slice.effectiveEndMinute
+                clusterMaxEnd = slice.collisionEndMinute
             }
         }
         if !currentCluster.isEmpty {
@@ -164,22 +188,20 @@ public enum TaktGridLayoutEngine {
 
                 let fullWidth = max(4, usableWidth)
                 let earlierY = (CGFloat(earlier.startMinute) / 60.0) * hourHeight
-                let earlierRawH = (CGFloat(max(1, earlier.endMinute - earlier.startMinute)) / 60.0) * hourHeight
                 let earlierFrame = CGRect(
                     x: baseOriginX,
                     y: earlierY,
                     width: fullWidth,
-                    height: max(minTileHeight, earlierRawH)
+                    height: visualHeightFor(earlier)
                 )
 
                 let indent = (usableWidth * TaktMetrics.eventOverlapIndentFraction).rounded()
                 let laterY = (CGFloat(later.startMinute) / 60.0) * hourHeight
-                let laterRawH = (CGFloat(max(1, later.endMinute - later.startMinute)) / 60.0) * hourHeight
                 let laterFrame = CGRect(
                     x: baseOriginX + indent,
                     y: laterY,
                     width: max(12, fullWidth - indent),
-                    height: max(minTileHeight, laterRawH)
+                    height: visualHeightFor(later)
                 )
 
                 result.append(
@@ -219,7 +241,7 @@ public enum TaktGridLayoutEngine {
                     var chosenColumn: Int?
                     for col in 0..<columnEnds.count where columnEnds[col] <= slice.startMinute {
                         chosenColumn = col
-                        columnEnds[col] = slice.effectiveEndMinute
+                        columnEnds[col] = slice.collisionEndMinute
                         slicesByColumn[col].append(slice)
                         break
                     }
@@ -228,7 +250,7 @@ public enum TaktGridLayoutEngine {
                         resolvedColumn = existingColumn
                     } else {
                         resolvedColumn = columnEnds.count
-                        columnEnds.append(slice.effectiveEndMinute)
+                        columnEnds.append(slice.collisionEndMinute)
                         slicesByColumn.append([slice])
                     }
                     assignedColumns.append(resolvedColumn)
@@ -245,8 +267,8 @@ public enum TaktGridLayoutEngine {
                     while colIndex + colSpan < totalColumns {
                         let nextCol = colIndex + colSpan
                         let collides = slicesByColumn[nextCol].contains { other in
-                            slice.startMinute < other.effectiveEndMinute
-                                && other.startMinute < slice.effectiveEndMinute
+                            slice.startMinute < other.collisionEndMinute
+                                && other.startMinute < slice.collisionEndMinute
                         }
                         if collides { break }
                         colSpan += 1
@@ -260,8 +282,7 @@ public enum TaktGridLayoutEngine {
                     let x = baseOriginX + CGFloat(colIndex) * colWidth + (totalColumns > 1 ? innerGutter / 2 : 0)
                     let width = max(4, totalColumns > 1 ? CGFloat(colSpan) * colWidth - innerGutter : colWidth)
                     let y = (CGFloat(slice.startMinute) / 60.0) * hourHeight
-                    let rawHeight = (CGFloat(max(1, slice.endMinute - slice.startMinute)) / 60.0) * hourHeight
-                    let height = max(minTileHeight, rawHeight)
+                    let height = visualHeightFor(slice)
 
                     result.append(
                         TaktPlacedTimedEvent(

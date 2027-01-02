@@ -169,7 +169,7 @@ public struct TaktWelcomeView: View {
                         .padding(.top, 14)
 
                     Text("Local-first · Zero telemetry · Tokens stay in macOS Keychain")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .multilineTextAlignment(.center)
                         .foregroundStyle(theme.textSecondary.color)
                         .frame(maxWidth: 360)
@@ -188,12 +188,12 @@ public struct TaktWelcomeView: View {
                             actionDelegate.cancelGoogleSignIn()
                         }
                         .buttonStyle(.plain)
-                        .font(.system(size: 12, weight: .regular))
+                        .font(.system(size: 12.5, weight: .regular))
                         .foregroundStyle(theme.textMuted.color)
                         .padding(.top, 8)
                     } else if case .cancelled = authState {
                         Text("Sign-in cancelled")
-                            .font(.system(size: 11.5, weight: .regular))
+                            .font(.system(size: 11, weight: .regular))
                             .foregroundStyle(theme.textMuted.color)
                             .padding(.top, 8)
                     }
@@ -214,7 +214,7 @@ public struct TaktWelcomeView: View {
         .clipShape(RoundedRectangle(cornerRadius: TaktMetrics.windowCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: TaktMetrics.windowCornerRadius, style: .continuous)
-                .strokeBorder(theme.borderSubtle.color, lineWidth: TaktMetrics.hairlineWidth())
+                .strokeBorder(theme.borderSubtle.withOpacity(0.55).color, lineWidth: TaktMetrics.hairlineWidth())
         )
         .taktTheme(theme)
         .preferredColorScheme(theme.colorScheme)
@@ -239,7 +239,7 @@ public struct TaktWelcomeView: View {
                     applyAppearancePeek(mode)
                 } label: {
                     Text(mode.rawValue)
-                        .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                        .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? theme.textPrimary.color : theme.textMuted.color)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 3)
@@ -258,7 +258,7 @@ public struct TaktWelcomeView: View {
         )
         .overlay(
             Capsule(style: .continuous)
-                .strokeBorder(theme.borderSubtle.color, lineWidth: 1)
+                .strokeBorder(theme.borderSubtle.withOpacity(0.55).color, lineWidth: TaktMetrics.hairlineWidth())
         )
         .accessibilityIdentifier(TaktAccessibilityID.Welcome.themePeekPicker)
     }
@@ -300,7 +300,7 @@ public struct TaktWelcomeView: View {
                         .controlSize(.small)
                         .tint(primaryCTAForeground)
                     Text("Waiting for Google sign-in…")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 12.5, weight: .medium))
                 } else {
                     Text("G")
                         .font(.system(size: 13.5, weight: .bold))
@@ -308,13 +308,13 @@ public struct TaktWelcomeView: View {
                         .background(primaryCTAForeground.opacity(0.16))
                         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                     Text(isErrorState ? "Try Again" : "Connect Google Calendar")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 12.5, weight: .medium))
                 }
             }
             .foregroundStyle(primaryCTAForeground)
             .frame(width: 312, height: 38)
             .background(theme.accent.withOpacity(isAuthorizing ? 0.78 : 1.0).color)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(isAuthorizing)
@@ -327,7 +327,7 @@ public struct TaktWelcomeView: View {
                 .font(.system(size: 11.5))
                 .foregroundStyle(theme.nowLine.color)
             Text(message)
-                .font(.system(size: 11.5, weight: .regular))
+                .font(.system(size: 11, weight: .regular))
                 .foregroundStyle(theme.textPrimary.color)
                 .lineLimit(2)
             Spacer(minLength: 0)
@@ -373,7 +373,7 @@ public struct TaktWelcomeView: View {
                     Image(systemName: isBYOExpanded ? "chevron.down" : "chevron.right")
                         .font(.system(size: 9.5, weight: .semibold))
                     Text("Custom Google OAuth Client ID (Optional)")
-                        .font(.system(size: 11.5, weight: .regular))
+                        .font(.system(size: 11, weight: .regular))
                 }
                 .foregroundStyle(theme.textMuted.color)
                 .contentShape(Rectangle())
@@ -385,62 +385,62 @@ public struct TaktWelcomeView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("Import Google client_secret.json")
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(theme.textSecondary.color)
                         Spacer()
                         Button("Browse…") {
                             presentClientSecretOpenPanel()
                         }
                         .buttonStyle(.plain)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(theme.textPrimary.color)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .background(theme.bgElevated.color)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .strokeBorder(theme.borderSubtle.color, lineWidth: 1)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(theme.borderSubtle.withOpacity(0.55).color, lineWidth: TaktMetrics.hairlineWidth())
                         )
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
 
                     TextField("Client ID", text: $byoClientID)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 11.5).monospaced())
+                        .font(.system(size: 11).monospaced())
                         .foregroundStyle(theme.textPrimary.color)
                         .focused($focusedBYOField, equals: .clientID)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
                         .background(theme.bgElevated.color)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .strokeBorder(
                                     focusedBYOField == .clientID
                                         ? theme.accentPrimary.color.opacity(0.75)
-                                        : theme.borderSubtle.color,
-                                    lineWidth: 1
+                                        : theme.borderSubtle.withOpacity(0.55).color,
+                                    lineWidth: TaktMetrics.hairlineWidth()
                                 )
                         )
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
                     SecureField("Client Secret (Optional)", text: $byoClientSecret)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 11.5).monospaced())
+                        .font(.system(size: 11).monospaced())
                         .foregroundStyle(theme.textPrimary.color)
                         .focused($focusedBYOField, equals: .clientSecret)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
                         .background(theme.bgElevated.color)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .strokeBorder(
                                     focusedBYOField == .clientSecret
                                         ? theme.accentPrimary.color.opacity(0.75)
-                                        : theme.borderSubtle.color,
-                                    lineWidth: 1
+                                        : theme.borderSubtle.withOpacity(0.55).color,
+                                    lineWidth: TaktMetrics.hairlineWidth()
                                 )
                         )
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
                     HStack {
                         if let byoStatusMessage {
@@ -458,12 +458,12 @@ public struct TaktWelcomeView: View {
                             byoStatusMessage = "Credentials saved"
                         }
                         .buttonStyle(.plain)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(theme.textPrimary.color)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .background(theme.bgSegmentActive.color)
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .disabled(byoClientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
@@ -471,10 +471,10 @@ public struct TaktWelcomeView: View {
                 .frame(width: 312)
                 .background(theme.bgSidebar.color)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(theme.borderSubtle.color, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(theme.borderSubtle.withOpacity(0.55).color, lineWidth: TaktMetrics.hairlineWidth())
                 )
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .frame(maxWidth: .infinity, alignment: .center)
             }
         }
@@ -502,17 +502,20 @@ private struct WelcomeLinkButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textSecondary.color)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 7)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(isHovered ? theme.bgHover.color : theme.bgElevated.color)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(isHovered ? theme.borderStrong.color : theme.borderSubtle.color, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(
+                            isHovered ? theme.borderStrong.color : theme.borderSubtle.withOpacity(0.55).color,
+                            lineWidth: TaktMetrics.hairlineWidth()
+                        )
                 )
         }
         .buttonStyle(.plain)

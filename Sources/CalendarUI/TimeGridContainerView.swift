@@ -416,6 +416,19 @@ public final class TimeGridContainerView: NSView {
     private var panSnapStartTime: CFTimeInterval = 0
     private var panSnapDuration: TimeInterval = 0.16
 
+    public var weatherByDayKey: [String: DailyWeatherSummary] = [:] {
+        didSet {
+            guard oldValue != weatherByDayKey else { return }
+            dayHeaderView.weatherByDayKey = weatherByDayKey
+        }
+    }
+    public var weatherUseCelsius: Bool = false {
+        didSet {
+            guard oldValue != weatherUseCelsius else { return }
+            dayHeaderView.weatherUseCelsius = weatherUseCelsius
+        }
+    }
+
     private var currentDays: [Date] = []
     private var currentCallbacks = TimeGridCallbacks()
     private var currentTimeZone: TimeZone = .current
@@ -663,9 +676,13 @@ public final class TimeGridContainerView: NSView {
         primaryTimeZone: TimeZone = .current,
         secondaryTimeZone: TimeZone? = nil,
         availableCalendars: [CalendarSource] = [],
+        weatherByDayKey: [String: DailyWeatherSummary] = [:],
+        weatherUseCelsius: Bool = false,
         menuHandlers: TaktEventContextMenuHandlers = TaktEventContextMenuHandlers(),
         callbacks: TimeGridCallbacks = TimeGridCallbacks()
     ) {
+        self.weatherByDayKey = weatherByDayKey
+        self.weatherUseCelsius = weatherUseCelsius
         let filteredEvents = TaktGridLayoutEngine.filterEvents(events, showDeclinedEvents: preferences.showDeclinedEvents)
         let density = preferences.gridDensity
         let rawHourHeight = density.hourHeight * preferences.hourHeightScale
@@ -787,13 +804,14 @@ public final class TimeGridContainerView: NSView {
         dayHeaderView.panOffsetX = panOffsetX
         dayHeaderView.selectedDate = selectedDate
         dayHeaderView.primaryTimeZone = primaryTimeZone
+        dayHeaderView.weatherByDayKey = weatherByDayKey
+        dayHeaderView.weatherUseCelsius = weatherUseCelsius
         dayHeaderView.onSelectDate = callbacks.onSelectDate
         dayHeaderView.onDrillDownDay = callbacks.onDrillDownDay
 
         dayCountStepperView.theme = theme
         dayCountStepperView.isHidden = callbacks.onChangeDayCount == nil
-        dayCountStepperView.canDecrement = days.count > 1
-        dayCountStepperView.canIncrement = days.count < 31
+        dayCountStepperView.dayCount = max(1, min(31, days.count))
         dayCountStepperView.onStep = callbacks.onChangeDayCount
 
         allDayStripView.theme = theme
@@ -1331,37 +1349,37 @@ private final class TimezoneGutterHeaderView: NSView {
     }
 }
 
-/// Quiet `−` / `+` day-count stepper (`1–31` days) overlaid on the far-right edge of the Day Header row.
+/// Whisper-quiet `±` button overlaid on the far-right edge of the Day Header row.
+/// Opens a compact theme-matched popover with `−` / `N days` / `+` controls and quick presets.
 @MainActor
 private final class DayCountStepperView: NSView {
-    static let preferredWidth: CGFloat = 40
+    static let preferredWidth: CGFloat = 20
     static let preferredHeight: CGFloat = 20
+    static let presets: [Int] = [1, 2, 3, 4, 5, 7, 9, 10, 14, 21, 31]
 
     var theme: TaktTheme = .taktDark {
         didSet {
             guard oldValue != theme else { return }
             applyStyle()
+            popoverController?.update(theme: theme, dayCount: dayCount)
+            if let popover, popover.isShown {
+                popover.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+            }
         }
     }
-    var canDecrement: Bool = true {
+    var dayCount: Int = 7 {
         didSet {
-            guard oldValue != canDecrement else { return }
-            minusButton.isEnabled = canDecrement
-            applyStyle()
-        }
-    }
-    var canIncrement: Bool = true {
-        didSet {
-            guard oldValue != canIncrement else { return }
-            plusButton.isEnabled = canIncrement
-            applyStyle()
+            guard oldValue != dayCount else { return }
+            popoverController?.update(theme: theme, dayCount: dayCount)
         }
     }
     var onStep: ((Int) -> Void)?
 
-    private let minusButton = NSButton()
-    private let plusButton = NSButton()
-    private let separatorLayer = CALayer()
+    private let toggleButton = NSButton()
+    private var trackingArea: NSTrackingArea?
+    private var isHovered = false
+    private var popover: NSPopover?
+    private var popoverController: DayCountPopoverContentViewController?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1373,11 +1391,164 @@ private final class DayCountStepperView: NSView {
         setup()
     }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            popover?.performClose(nil)
+            isHovered = false
+            applyStyle()
+        }
+    }
+
     private func setup() {
         wantsLayer = true
         layer?.cornerRadius = 5
         layer?.masksToBounds = true
-        layer?.borderWidth = 0.5
+
+        toggleButton.translatesAutoresizingMaskIntoConstraints = false
+        toggleButton.isBordered = false
+        toggleButton.imagePosition = .imageOnly
+        toggleButton.setButtonType(.momentaryChange)
+        toggleButton.image = NSImage(
+            systemSymbolName: "plusminus",
+            accessibilityDescription: "Number of displayed days"
+        )?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium))
+        toggleButton.toolTip = "Number of displayed days"
+        toggleButton.target = self
+        toggleButton.action = #selector(togglePopover)
+        addSubview(toggleButton)
+
+        NSLayoutConstraint.activate([
+            toggleButton.leadingAnchor.constraint(equalTo: leadingAnchor),
+            toggleButton.trailingAnchor.constraint(equalTo: trailingAnchor),
+            toggleButton.topAnchor.constraint(equalTo: topAnchor),
+            toggleButton.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+
+        applyStyle()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        NSCursor.pointingHand.set()
+        applyStyle()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        NSCursor.arrow.set()
+        applyStyle()
+    }
+
+    private func applyStyle() {
+        let isOpen = popover?.isShown == true
+        layer?.backgroundColor = (isHovered || isOpen) ? theme.bgHover.cgColor : NSColor.clear.cgColor
+        toggleButton.contentTintColor = (isHovered || isOpen)
+            ? theme.textPrimary.nsColor
+            : theme.textMuted.nsColor
+    }
+
+    @objc private func togglePopover() {
+        if let popover, popover.isShown {
+            popover.performClose(nil)
+            applyStyle()
+            return
+        }
+        let controller = DayCountPopoverContentViewController(
+            theme: theme,
+            dayCount: dayCount,
+            onStep: { [weak self] delta in
+                self?.onStep?(delta)
+            },
+            onSelectPreset: { [weak self] target in
+                guard let self else { return }
+                let delta = target - self.dayCount
+                if delta != 0 {
+                    self.onStep?(delta)
+                }
+                self.popover?.performClose(nil)
+                self.applyStyle()
+            }
+        )
+        popoverController = controller
+
+        let nextPopover = NSPopover()
+        nextPopover.behavior = .transient
+        nextPopover.animates = true
+        nextPopover.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+        nextPopover.contentViewController = controller
+        nextPopover.delegate = self
+        popover = nextPopover
+
+        nextPopover.show(relativeTo: bounds, of: self, preferredEdge: .maxY)
+        applyStyle()
+    }
+}
+
+extension DayCountStepperView: NSPopoverDelegate {
+    func popoverDidClose(_ notification: Notification) {
+        popoverController = nil
+        applyStyle()
+    }
+}
+
+@MainActor
+private final class DayCountPopoverContentViewController: NSViewController {
+    private var theme: TaktTheme
+    private var dayCount: Int
+    private let onStep: (Int) -> Void
+    private let onSelectPreset: (Int) -> Void
+
+    private let minusButton = NSButton()
+    private let countLabel = NSTextField(labelWithString: "")
+    private let plusButton = NSButton()
+    private let dividerView = NSView()
+    private var presetButtons: [(count: Int, button: NSButton)] = []
+
+    init(
+        theme: TaktTheme,
+        dayCount: Int,
+        onStep: @escaping (Int) -> Void,
+        onSelectPreset: @escaping (Int) -> Void
+    ) {
+        self.theme = theme
+        self.dayCount = dayCount
+        self.onStep = onStep
+        self.onSelectPreset = onSelectPreset
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func loadView() {
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 204, height: 98))
+        root.wantsLayer = true
+        view = root
+
+        let stepperStack = NSStackView()
+        stepperStack.translatesAutoresizingMaskIntoConstraints = false
+        stepperStack.orientation = .horizontal
+        stepperStack.alignment = .centerY
+        stepperStack.distribution = .fill
+        stepperStack.spacing = 6
 
         for (button, symbol, tip, action) in [
             (minusButton, "minus", "Fewer days", #selector(decrementClicked)),
@@ -1385,66 +1556,144 @@ private final class DayCountStepperView: NSView {
         ] {
             button.translatesAutoresizingMaskIntoConstraints = false
             button.isBordered = false
+            button.wantsLayer = true
+            button.layer?.cornerRadius = 5
             button.imagePosition = .imageOnly
             button.setButtonType(.momentaryChange)
             button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)?
-                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold))
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold))
             button.toolTip = tip
             button.target = self
             button.action = action
-            addSubview(button)
+            NSLayoutConstraint.activate([
+                button.widthAnchor.constraint(equalToConstant: 26),
+                button.heightAnchor.constraint(equalToConstant: 24)
+            ])
         }
 
-        layer?.addSublayer(separatorLayer)
+        countLabel.translatesAutoresizingMaskIntoConstraints = false
+        countLabel.alignment = .center
+        countLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        countLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        stepperStack.addArrangedSubview(minusButton)
+        stepperStack.addArrangedSubview(countLabel)
+        stepperStack.addArrangedSubview(plusButton)
+
+        dividerView.translatesAutoresizingMaskIntoConstraints = false
+        dividerView.wantsLayer = true
+
+        let row1Presets = [1, 2, 3, 4, 5, 7]
+        let row2Presets = [9, 10, 14, 21, 31]
+
+        let row1 = makePresetRow(row1Presets)
+        let row2 = makePresetRow(row2Presets)
+
+        let presetsStack = NSStackView(views: [row1, row2])
+        presetsStack.translatesAutoresizingMaskIntoConstraints = false
+        presetsStack.orientation = .vertical
+        presetsStack.alignment = .leading
+        presetsStack.spacing = 4
+
+        root.addSubview(stepperStack)
+        root.addSubview(dividerView)
+        root.addSubview(presetsStack)
 
         NSLayoutConstraint.activate([
-            minusButton.leadingAnchor.constraint(equalTo: leadingAnchor),
-            minusButton.topAnchor.constraint(equalTo: topAnchor),
-            minusButton.bottomAnchor.constraint(equalTo: bottomAnchor),
-            minusButton.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.5),
+            root.widthAnchor.constraint(equalToConstant: 204),
+            stepperStack.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
+            stepperStack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
+            stepperStack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
 
-            plusButton.trailingAnchor.constraint(equalTo: trailingAnchor),
-            plusButton.topAnchor.constraint(equalTo: topAnchor),
-            plusButton.bottomAnchor.constraint(equalTo: bottomAnchor),
-            plusButton.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.5)
+            dividerView.topAnchor.constraint(equalTo: stepperStack.bottomAnchor, constant: 8),
+            dividerView.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
+            dividerView.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            dividerView.heightAnchor.constraint(equalToConstant: 0.5),
+
+            presetsStack.topAnchor.constraint(equalTo: dividerView.bottomAnchor, constant: 8),
+            presetsStack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
+            presetsStack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            presetsStack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10)
         ])
 
-        applyStyle()
+        applyAppearance()
     }
 
-    override func layout() {
-        super.layout()
-        let rawScale = window?.backingScaleFactor ?? 2.0
-        let scale = rawScale.isFinite && rawScale > 0 ? rawScale : 2.0
-        let px = TaktMetrics.hairlineWidth(scale: scale)
-        let midX = floor((bounds.width / 2) * scale) / scale
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        separatorLayer.frame = CGRect(x: midX, y: 4, width: px, height: max(0, bounds.height - 8))
-        CATransaction.commit()
+    private func makePresetRow(_ values: [Int]) -> NSStackView {
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 4
+        for value in values {
+            let button = NSButton(title: "\(value)", target: self, action: #selector(presetClicked(_:)))
+            button.translatesAutoresizingMaskIntoConstraints = false
+            button.tag = value
+            button.isBordered = false
+            button.wantsLayer = true
+            button.layer?.cornerRadius = 5
+            button.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+            NSLayoutConstraint.activate([
+                button.widthAnchor.constraint(equalToConstant: 27),
+                button.heightAnchor.constraint(equalToConstant: 22)
+            ])
+            presetButtons.append((value, button))
+            row.addArrangedSubview(button)
+        }
+        return row
     }
 
-    private func applyStyle() {
-        let rawScale = window?.backingScaleFactor ?? 2.0
-        let scale = rawScale.isFinite && rawScale > 0 ? rawScale : 2.0
-        layer?.backgroundColor = theme.bgCanvas.withOpacity(0.92).cgColor
-        layer?.borderColor = theme.borderSubtle.cgColor
-        layer?.borderWidth = TaktMetrics.hairlineWidth(scale: scale)
-        separatorLayer.backgroundColor = theme.borderSubtle.cgColor
-        minusButton.contentTintColor = canDecrement
-            ? theme.textSecondary.nsColor
-            : theme.textMuted.withOpacity(0.35).nsColor
-        plusButton.contentTintColor = canIncrement
-            ? theme.textSecondary.nsColor
-            : theme.textMuted.withOpacity(0.35).nsColor
+    func update(theme: TaktTheme, dayCount: Int) {
+        self.theme = theme
+        self.dayCount = dayCount
+        if isViewLoaded {
+            applyAppearance()
+        }
+    }
+
+    private func applyAppearance() {
+        view.layer?.backgroundColor = theme.bgElevated.cgColor
+        dividerView.layer?.backgroundColor = theme.borderSubtle.cgColor
+
+        countLabel.stringValue = dayCount == 1 ? "1 day" : "\(dayCount) days"
+        countLabel.textColor = theme.textPrimary.nsColor
+
+        let canDec = dayCount > 1
+        let canInc = dayCount < 31
+        minusButton.isEnabled = canDec
+        plusButton.isEnabled = canInc
+        minusButton.layer?.backgroundColor = theme.bgHover.withOpacity(0.65).cgColor
+        plusButton.layer?.backgroundColor = theme.bgHover.withOpacity(0.65).cgColor
+        minusButton.contentTintColor = canDec ? theme.textPrimary.nsColor : theme.textMuted.withOpacity(0.35).nsColor
+        plusButton.contentTintColor = canInc ? theme.textPrimary.nsColor : theme.textMuted.withOpacity(0.35).nsColor
+
+        for (value, button) in presetButtons {
+            let isActive = value == dayCount
+            button.layer?.backgroundColor = isActive
+                ? theme.accent.withOpacity(0.18).cgColor
+                : theme.bgHover.withOpacity(0.35).cgColor
+            button.layer?.borderWidth = isActive ? 0.75 : 0
+            button.layer?.borderColor = isActive ? theme.accent.withOpacity(0.55).cgColor : NSColor.clear.cgColor
+            let textColor = isActive ? theme.accent.nsColor : theme.textSecondary.nsColor
+            button.attributedTitle = NSAttributedString(
+                string: "\(value)",
+                attributes: [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: isActive ? .semibold : .medium),
+                    .foregroundColor: textColor
+                ]
+            )
+        }
     }
 
     @objc private func decrementClicked() {
-        onStep?(-1)
+        onStep(-1)
     }
 
     @objc private func incrementClicked() {
-        onStep?(1)
+        onStep(1)
+    }
+
+    @objc private func presetClicked(_ sender: NSButton) {
+        onSelectPreset(sender.tag)
     }
 }
 
@@ -1507,6 +1756,18 @@ private final class DayHeaderRowView: NSView {
             needsDisplay = true
         }
     }
+    var weatherByDayKey: [String: DailyWeatherSummary] = [:] {
+        didSet {
+            guard oldValue != weatherByDayKey else { return }
+            needsDisplay = true
+        }
+    }
+    var weatherUseCelsius: Bool = false {
+        didSet {
+            guard oldValue != weatherUseCelsius else { return }
+            needsDisplay = true
+        }
+    }
     var onSelectDate: ((Date) -> Void)?
     var onDrillDownDay: ((Date) -> Void)?
     var onScrollWheel: ((NSEvent) -> Bool)?
@@ -1514,6 +1775,7 @@ private final class DayHeaderRowView: NSView {
     private var hoveredBufferedIndex: Int?
     private var didSetHandCursor = false
     private var trackingArea: NSTrackingArea?
+    private var weatherPopover: NSPopover?
     nonisolated(unsafe) private var resignKeyObserver: NSObjectProtocol?
 
     private lazy var cachedCalendar: Calendar = TimeGridRenderCache.gregorianCalendar(for: primaryTimeZone)
@@ -1544,6 +1806,8 @@ private final class DayHeaderRowView: NSView {
             resignKeyObserver = nil
         }
         if newWindow == nil {
+            weatherPopover?.performClose(nil)
+            weatherPopover = nil
             if let existing = trackingArea {
                 removeTrackingArea(existing)
                 trackingArea = nil
@@ -1632,6 +1896,9 @@ private final class DayHeaderRowView: NSView {
         let drawDays = bufferedDays.isEmpty ? days : bufferedDays
         let offset = bufferedDays.isEmpty ? 0 : bufferDayOffset
 
+        let weatherIconSize: CGFloat = 10
+        let weatherGap: CGFloat = 4
+
         for (renderIdx, day) in drawDays.enumerated() {
             let visibleIdx = renderIdx - offset
             let x = CGFloat(visibleIdx) * colWidth - panOffsetX
@@ -1639,7 +1906,6 @@ private final class DayHeaderRowView: NSView {
             guard colRect.intersects(dirtyRect) else { continue }
 
             let isToday = cal.isDate(day, inSameDayAs: now)
-            let isSelected = cal.isDate(day, inSameDayAs: selectedDate)
             let isHovered = hoveredBufferedIndex == renderIdx
 
             // Subtle hover pill over day header.
@@ -1660,7 +1926,11 @@ private final class DayHeaderRowView: NSView {
             let pillWidth: CGFloat = isToday ? max(24, numberSize.width + 10) : numberSize.width
             let pillHeight: CGFloat = 20
             let gap: CGFloat = colWidth < 80 ? 3 : 5
-            let totalWidth = weekdaySize.width + gap + pillWidth
+            let weatherSummary = colWidth >= 56
+                ? weatherByDayKey[DailyWeatherSummary.dayKey(for: day, timeZone: primaryTimeZone)]
+                : nil
+            let weatherWidth: CGFloat = weatherSummary != nil ? (weatherGap + weatherIconSize) : 0
+            let totalWidth = weekdaySize.width + gap + pillWidth + weatherWidth
             let startX = x + (colWidth - totalWidth) / 2
             let rowCenterY: CGFloat = bounds.height >= 48 ? 15 : bounds.height / 2
 
@@ -1679,22 +1949,27 @@ private final class DayHeaderRowView: NSView {
                     withAttributes: numberAttrs
                 )
             } else {
-                if isSelected {
-                    let ringRect = NSRect(
-                        x: numX - 5,
-                        y: rowCenterY - pillHeight / 2,
-                        width: numberSize.width + 10,
-                        height: pillHeight
-                    )
-                    theme.textMuted.withOpacity(0.45).nsColor.setStroke()
-                    let ring = NSBezierPath(roundedRect: ringRect, xRadius: 5, yRadius: 5)
-                    ring.lineWidth = px
-                    ring.stroke()
-                }
                 (dayNumText as NSString).draw(
                     at: NSPoint(x: numX, y: rowCenterY - numberSize.height / 2),
                     withAttributes: numberAttrs
                 )
+            }
+
+            if let weather = weatherSummary {
+                let iconX = numX + pillWidth + weatherGap
+                let iconRect = NSRect(
+                    x: iconX,
+                    y: rowCenterY - weatherIconSize / 2,
+                    width: weatherIconSize,
+                    height: weatherIconSize
+                )
+                if let tinted = TimeGridRenderCache.tintedSymbol(
+                    name: weather.symbolName,
+                    pointSize: weatherIconSize,
+                    color: theme.textMuted.nsColor
+                ) {
+                    tinted.draw(in: iconRect)
+                }
             }
 
             // Working Location slim 18 pt pill in Day Column Header.
@@ -1733,7 +2008,7 @@ private final class DayHeaderRowView: NSView {
             if visibleIdx > 0 || panOffsetX != 0 {
                 theme.borderGridVertical.nsColor.withAlphaComponent(theme.borderGridVertical.alpha * 0.40).setFill()
                 let dividerX = floor(x * scale) / scale
-                NSRect(x: dividerX, y: 0, width: px, height: bounds.height).fill()
+                NSRect(x: dividerX, y: 0, width: px, height: max(0, bounds.height - px)).fill()
             }
         }
 
@@ -1788,11 +2063,71 @@ private final class DayHeaderRowView: NSView {
         guard drawDays.indices.contains(idx) else { return }
         let day = drawDays[idx]
 
+        if let hit = weatherIconHit(at: point, bufferedIndex: idx, day: day) {
+            showWeatherPopover(for: hit.summary, relativeTo: hit.rect)
+            return
+        }
+
         if event.clickCount >= 2 {
             onDrillDownDay?(day)
         } else {
             onSelectDate?(day)
         }
+    }
+
+    private func weatherIconHit(
+        at point: NSPoint,
+        bufferedIndex: Int,
+        day: Date
+    ) -> (rect: NSRect, summary: DailyWeatherSummary)? {
+        guard !days.isEmpty, bounds.width > 0 else { return nil }
+        let colWidth = bounds.width / CGFloat(days.count)
+        guard colWidth >= 56 else { return nil }
+        let dayKey = DailyWeatherSummary.dayKey(for: day, timeZone: primaryTimeZone)
+        guard let summary = weatherByDayKey[dayKey] else { return nil }
+
+        if !hasBuiltAttributes {
+            rebuildCachedAttributes()
+        }
+        let offset = bufferedDays.isEmpty ? 0 : bufferDayOffset
+        let visibleIdx = bufferedIndex - offset
+        let x = CGFloat(visibleIdx) * colWidth - panOffsetX
+        let isToday = cachedCalendar.isDate(day, inSameDayAs: Date())
+        let weekdayText = cachedWeekdayFormatter.string(from: day)
+        let dayNumText = "\(cachedCalendar.component(.day, from: day))"
+        let weekdaySize = (weekdayText as NSString).size(withAttributes: isToday ? weekdayTodayAttrs : weekdayMutedAttrs)
+        let numberSize = (dayNumText as NSString).size(withAttributes: isToday ? numberTodayAttrs : numberPrimaryAttrs)
+        let pillWidth: CGFloat = isToday ? max(24, numberSize.width + 10) : numberSize.width
+        let gap: CGFloat = colWidth < 80 ? 3 : 5
+        let weatherIconSize: CGFloat = 10
+        let weatherGap: CGFloat = 4
+        let totalWidth = weekdaySize.width + gap + pillWidth + weatherGap + weatherIconSize
+        let startX = x + (colWidth - totalWidth) / 2
+        let rowCenterY: CGFloat = bounds.height >= 48 ? 15 : bounds.height / 2
+        let iconRect = NSRect(
+            x: startX + weekdaySize.width + gap + pillWidth + weatherGap,
+            y: rowCenterY - weatherIconSize / 2,
+            width: weatherIconSize,
+            height: weatherIconSize
+        )
+        guard iconRect.insetBy(dx: -4, dy: -4).contains(point) else { return nil }
+        return (iconRect, summary)
+    }
+
+    private func showWeatherPopover(for summary: DailyWeatherSummary, relativeTo rect: NSRect) {
+        weatherPopover?.performClose(nil)
+        let controller = WeatherDetailPopoverViewController(
+            theme: theme,
+            summary: summary,
+            useCelsius: weatherUseCelsius
+        )
+        let nextPopover = NSPopover()
+        nextPopover.behavior = .transient
+        nextPopover.animates = true
+        nextPopover.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+        nextPopover.contentViewController = controller
+        weatherPopover = nextPopover
+        nextPopover.show(relativeTo: rect, of: self, preferredEdge: .maxY)
     }
 
     private func bufferedIndex(at x: CGFloat) -> Int? {
@@ -1807,5 +2142,101 @@ private final class DayHeaderRowView: NSView {
         let offset = bufferedDays.isEmpty ? 0 : bufferDayOffset
         let bufferedIdx = visibleIdx + offset
         return drawDays.indices.contains(bufferedIdx) ? bufferedIdx : nil
+    }
+}
+
+@MainActor
+private final class WeatherDetailPopoverViewController: NSViewController {
+    private let theme: TaktTheme
+    private let summary: DailyWeatherSummary
+    private let useCelsius: Bool
+
+    init(theme: TaktTheme, summary: DailyWeatherSummary, useCelsius: Bool) {
+        self.theme = theme
+        self.summary = summary
+        self.useCelsius = useCelsius
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func loadView() {
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 170, height: 74))
+        root.wantsLayer = true
+        root.layer?.backgroundColor = theme.bgElevated.cgColor
+        view = root
+
+        let content = NSStackView()
+        content.translatesAutoresizingMaskIntoConstraints = false
+        content.orientation = .vertical
+        content.alignment = .leading
+        content.spacing = 4
+
+        let headerRow = NSStackView()
+        headerRow.orientation = .horizontal
+        headerRow.alignment = .centerY
+        headerRow.spacing = 6
+
+        let iconView = NSImageView()
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.image = NSImage(
+            systemSymbolName: summary.symbolName,
+            accessibilityDescription: summary.conditionDescription
+        )?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .medium))
+        iconView.contentTintColor = theme.textPrimary.nsColor
+        NSLayoutConstraint.activate([
+            iconView.widthAnchor.constraint(equalToConstant: 16),
+            iconView.heightAnchor.constraint(equalToConstant: 16)
+        ])
+
+        let conditionLabel = NSTextField(labelWithString: summary.conditionDescription)
+        conditionLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        conditionLabel.textColor = theme.textPrimary.nsColor
+
+        headerRow.addArrangedSubview(iconView)
+        headerRow.addArrangedSubview(conditionLabel)
+        content.addArrangedSubview(headerRow)
+
+        let tempLabel = NSTextField(labelWithString: summary.formattedHighLow(useCelsius: useCelsius))
+        tempLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+        tempLabel.textColor = theme.textSecondary.nsColor
+        content.addArrangedSubview(tempLabel)
+
+        if let precip = summary.precipitationProbability {
+            let precipRow = NSStackView()
+            precipRow.orientation = .horizontal
+            precipRow.alignment = .centerY
+            precipRow.spacing = 4
+
+            let dropView = NSImageView()
+            dropView.translatesAutoresizingMaskIntoConstraints = false
+            dropView.image = NSImage(systemSymbolName: "drop", accessibilityDescription: "Precipitation")?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9.5, weight: .medium))
+            dropView.contentTintColor = theme.textMuted.nsColor
+            NSLayoutConstraint.activate([
+                dropView.widthAnchor.constraint(equalToConstant: 11),
+                dropView.heightAnchor.constraint(equalToConstant: 11)
+            ])
+
+            let precipLabel = NSTextField(labelWithString: "\(precip)% precipitation")
+            precipLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+            precipLabel.textColor = theme.textMuted.nsColor
+
+            precipRow.addArrangedSubview(dropView)
+            precipRow.addArrangedSubview(precipLabel)
+            content.addArrangedSubview(precipRow)
+        }
+
+        root.addSubview(content)
+        NSLayoutConstraint.activate([
+            root.widthAnchor.constraint(greaterThanOrEqualToConstant: 150),
+            content.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
+            content.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            content.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            content.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10)
+        ])
     }
 }

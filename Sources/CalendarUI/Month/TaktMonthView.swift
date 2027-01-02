@@ -147,7 +147,7 @@ public struct TaktMonthView: View {
                     : (isWeekend ? theme.textMuted.withOpacity(0.58).color : theme.textMuted.color)
 
                 Text(label)
-                    .font(isTodayWeekday ? .system(size: 11, weight: .semibold) : TaktTypography.sidebarWeekdayFont)
+                    .font(.system(size: 11, weight: isTodayWeekday ? .semibold : .medium))
                     .foregroundStyle(fgColor)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, 8)
@@ -157,7 +157,7 @@ public struct TaktMonthView: View {
         .background(theme.bgCanvas.color)
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(theme.borderSubtle.withOpacity(0.6).color)
+                .fill(theme.borderSubtle.withOpacity(0.55).color)
                 .frame(height: TaktMetrics.hairlineWidth())
         }
     }
@@ -194,17 +194,14 @@ public struct TaktMonthView: View {
                 ForEach(Array(week.days.enumerated()), id: \.offset) { col, day in
                     let isWeekend = TaktGridFormatting.isWeekend(day, calendar: calendar)
                     let isToday = calendar.isDate(day, inSameDayAs: today)
-                    let isSelected = calendar.isDate(day, inSameDayAs: state.selectedDate)
                     let isCurrentMonth = calendar.component(.month, from: day) == anchorMonth
                     let isHovered = hoveredDay.map { calendar.isDate($0, inSameDayAs: day) } ?? false
 
-                    let cellFill: Color = {
+                    let baseCellFill: Color = {
                         if isToday {
-                            return theme.accentPrimary.withOpacity(isHovered ? 0.085 : 0.055).color
+                            return theme.accentPrimary.withOpacity(0.055).color
                         } else if isWeekend {
-                            return theme.bgOffHours.withOpacity(isHovered ? 0.9 : 0.6).color
-                        } else if isHovered {
-                            return theme.bgHover.withOpacity(0.7).color
+                            return theme.bgOffHours.withOpacity(0.55).color
                         } else {
                             return Color.clear
                         }
@@ -212,12 +209,21 @@ public struct TaktMonthView: View {
 
                     ZStack(alignment: .topTrailing) {
                         Rectangle()
-                            .fill(cellFill)
+                            .fill(baseCellFill)
+
+                        if isHovered {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(
+                                    isToday
+                                        ? theme.accentPrimary.withOpacity(0.05).color
+                                        : theme.bgHover.withOpacity(0.6).color
+                                )
+                                .padding(2)
+                        }
 
                         dayNumberBadge(
                             day: day,
                             isToday: isToday,
-                            isSelected: isSelected,
                             isCurrentMonth: isCurrentMonth
                         )
                         .padding(.top, 3)
@@ -244,7 +250,7 @@ public struct TaktMonthView: View {
                     .overlay(alignment: .trailing) {
                         if col < 6 {
                             Rectangle()
-                                .fill(theme.borderGridVertical.withOpacity(0.32).color)
+                                .fill(theme.borderSubtle.withOpacity(0.55).color)
                                 .frame(width: hairline)
                         }
                     }
@@ -292,7 +298,7 @@ public struct TaktMonthView: View {
         }
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(theme.borderGridHour.withOpacity(0.38).color)
+                .fill(theme.borderSubtle.withOpacity(0.55).color)
                 .frame(height: hairline)
         }
     }
@@ -302,7 +308,6 @@ public struct TaktMonthView: View {
     private func dayNumberBadge(
         day: Date,
         isToday: Bool,
-        isSelected: Bool,
         isCurrentMonth: Bool
     ) -> some View {
         let dayNum = calendar.component(.day, from: day)
@@ -328,11 +333,11 @@ public struct TaktMonthView: View {
 
         let badgeFont: Font
         if isToday {
-            badgeFont = TaktTypography.sidebarMiniMonthTodayFont
+            badgeFont = .system(size: 11, weight: .semibold).monospacedDigit()
         } else if dayNum == 1 {
             badgeFont = .system(size: 11, weight: .medium).monospacedDigit()
         } else {
-            badgeFont = TaktTypography.sidebarMiniMonthDayFont
+            badgeFont = .system(size: 11, weight: .regular).monospacedDigit()
         }
 
         return Text(label)
@@ -344,9 +349,6 @@ public struct TaktMonthView: View {
                 if isToday {
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .fill(theme.todayPill.color)
-                } else if isSelected {
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .strokeBorder(theme.textMuted.withOpacity(0.45).color, lineWidth: TaktMetrics.hairlineWidth())
                 }
             }
     }
@@ -415,7 +417,7 @@ public struct TaktMonthView: View {
             }
 
             Text(item.title)
-                .font(TaktTypography.allDayPillFont)
+                .font(.system(size: 11, weight: .medium))
                 .strikethrough(item.isDeclined)
                 .foregroundStyle(item.isOutOfOffice ? theme.textSecondary.color : tokens.textTitle.color)
                 .lineLimit(1)
@@ -487,12 +489,12 @@ public struct TaktMonthView: View {
                 .frame(width: 6, height: 6)
 
             Text(timeText)
-                .font(TaktTypography.eventTimeFont)
+                .font(.system(size: 11, weight: .regular).monospacedDigit())
                 .foregroundStyle(theme.textMuted.color)
                 .lineLimit(1)
 
             Text(item.title)
-                .font(TaktTypography.allDayPillFont)
+                .font(.system(size: 11, weight: .medium))
                 .strikethrough(item.isDeclined)
                 .foregroundStyle(theme.textPrimary.color)
                 .lineLimit(1)
@@ -549,7 +551,7 @@ public struct TaktMonthView: View {
             overflowPopoverDate = day
         } label: {
             Text("+\(count) more")
-                .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
                 .foregroundStyle(theme.textSecondary.color)
                 .padding(.horizontal, 5)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -584,7 +586,7 @@ public struct TaktMonthView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(headerTitle)
-                    .font(TaktTypography.agendaDayHeaderFont)
+                    .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
                     .foregroundStyle(theme.textPrimary.color)
                 Spacer()
                 Button {
@@ -597,8 +599,9 @@ public struct TaktMonthView: View {
                 .buttonStyle(.plain)
             }
 
-            Divider()
-                .overlay(theme.borderSubtle.color)
+            Rectangle()
+                .fill(theme.borderSubtle.withOpacity(0.55).color)
+                .frame(height: TaktMetrics.hairlineWidth())
 
             ScrollView {
                 VStack(spacing: 4) {
@@ -609,13 +612,13 @@ public struct TaktMonthView: View {
                             state.presentEvent(id: item.masterEventID)
                         } label: {
                             HStack(spacing: 8) {
-                                RoundedRectangle(cornerRadius: 1.5)
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
                                     .fill(item.color.color)
                                     .frame(width: 3, height: 22)
 
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(item.title)
-                                        .font(TaktTypography.eventTitleFont)
+                                        .font(.system(size: 12.5, weight: .medium))
                                         .strikethrough(item.isDeclined)
                                         .foregroundStyle(theme.textPrimary.color)
                                         .lineLimit(1)
@@ -629,7 +632,7 @@ public struct TaktMonthView: View {
                                                 timeZone: primaryTimeZone
                                             )
                                     )
-                                    .font(TaktTypography.eventTimeFont)
+                                    .font(.system(size: 11, weight: .regular).monospacedDigit())
                                     .foregroundStyle(theme.textMuted.color)
                                 }
 
@@ -638,7 +641,7 @@ public struct TaktMonthView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 4)
                             .background(
-                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
                                     .fill(isEventSelected(item) ? theme.bgSelection.color : Color.clear)
                             )
                             .opacity(
@@ -656,8 +659,9 @@ public struct TaktMonthView: View {
             }
             .frame(maxHeight: 280)
 
-            Divider()
-                .overlay(theme.borderSubtle.color)
+            Rectangle()
+                .fill(theme.borderSubtle.withOpacity(0.55).color)
+                .frame(height: TaktMetrics.hairlineWidth())
 
             Button {
                 overflowPopoverDate = nil
@@ -667,7 +671,7 @@ public struct TaktMonthView: View {
                     Image(systemName: "plus")
                         .font(.system(size: 11, weight: .semibold))
                     Text("Add event")
-                        .font(TaktTypography.topBarControlFont)
+                        .font(.system(size: 12.5, weight: .medium))
                 }
                 .foregroundStyle(theme.accentPrimary.color)
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -205,24 +205,30 @@ public enum MenuBarTitleMode: Hashable, Codable, Sendable {
 /// Settings window tabs (`VISUAL_SPEC.md` §11).
 public enum SettingsTab: String, CaseIterable, Codable, Sendable, Identifiable {
     case general
+    case appearance
     case accounts
     case shortcuts
+    case diagnostics
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
         case .general: return "General"
+        case .appearance: return "Appearance"
         case .accounts: return "Accounts"
         case .shortcuts: return "Shortcuts"
+        case .diagnostics: return "Diagnostics"
         }
     }
 
     public var systemImage: String {
         switch self {
         case .general: return "gearshape"
+        case .appearance: return "paintbrush"
         case .accounts: return "person.2"
         case .shortcuts: return "keyboard"
+        case .diagnostics: return "wrench.and.screwdriver"
         }
     }
 }
@@ -378,6 +384,12 @@ public struct TaktPreferences: Codable, Sendable, Equatable {
     public var defaultReminderMinutes: Int
     public var hasCompletedOnboarding: Bool
 
+    public var showWeatherInHeaders: Bool
+    public var weatherCityName: String
+    public var weatherLatitude: Double
+    public var weatherLongitude: Double
+    public var weatherUseCelsius: Bool
+
     public init(
         themePreset: ThemePreset = .taktDark,
         matchSystemAppearance: Bool = false,
@@ -405,7 +417,12 @@ public struct TaktPreferences: Codable, Sendable, Equatable {
         launchAtLogin: Bool = false,
         defaultSendUpdates: SendUpdatesPreference = .none,
         defaultReminderMinutes: Int = 10,
-        hasCompletedOnboarding: Bool = false
+        hasCompletedOnboarding: Bool = false,
+        showWeatherInHeaders: Bool = false,
+        weatherCityName: String = "San Francisco",
+        weatherLatitude: Double = 37.7749,
+        weatherLongitude: Double = -122.4194,
+        weatherUseCelsius: Bool = false
     ) {
         self.themePreset = themePreset
         self.matchSystemAppearance = matchSystemAppearance
@@ -434,6 +451,11 @@ public struct TaktPreferences: Codable, Sendable, Equatable {
         self.defaultSendUpdates = defaultSendUpdates
         self.defaultReminderMinutes = defaultReminderMinutes
         self.hasCompletedOnboarding = hasCompletedOnboarding
+        self.showWeatherInHeaders = showWeatherInHeaders
+        self.weatherCityName = weatherCityName
+        self.weatherLatitude = weatherLatitude.isFinite ? weatherLatitude : 37.7749
+        self.weatherLongitude = weatherLongitude.isFinite ? weatherLongitude : -122.4194
+        self.weatherUseCelsius = weatherUseCelsius
     }
 
     public static let `default` = TaktPreferences()
@@ -498,6 +520,13 @@ public struct TaktPreferences: Codable, Sendable, Equatable {
         defaultSendUpdates = try container.decode(SendUpdatesPreference.self, forKey: .defaultSendUpdates)
         defaultReminderMinutes = try container.decode(Int.self, forKey: .defaultReminderMinutes)
         hasCompletedOnboarding = try container.decode(Bool.self, forKey: .hasCompletedOnboarding)
+        showWeatherInHeaders = try container.decodeIfPresent(Bool.self, forKey: .showWeatherInHeaders) ?? false
+        weatherCityName = try container.decodeIfPresent(String.self, forKey: .weatherCityName) ?? "San Francisco"
+        let lat = try container.decodeIfPresent(Double.self, forKey: .weatherLatitude) ?? 37.7749
+        let lon = try container.decodeIfPresent(Double.self, forKey: .weatherLongitude) ?? -122.4194
+        weatherLatitude = lat.isFinite ? lat : 37.7749
+        weatherLongitude = lon.isFinite ? lon : -122.4194
+        weatherUseCelsius = try container.decodeIfPresent(Bool.self, forKey: .weatherUseCelsius) ?? false
     }
 
     /// Computes the initial grid scroll hour (`now - 2h`, clamped to `07:00...15:00`).

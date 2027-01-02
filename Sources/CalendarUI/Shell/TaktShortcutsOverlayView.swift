@@ -106,13 +106,13 @@ struct TaktShortcutsOverlayView: View {
                 header
 
                 Rectangle()
-                    .fill(theme.borderSubtle.color)
+                    .fill(theme.borderSubtle.color.opacity(0.55))
                     .frame(height: TaktMetrics.hairlineWidth(scale: displayScale))
 
                 searchField
 
                 Rectangle()
-                    .fill(theme.borderSubtle.color.opacity(0.75))
+                    .fill(theme.borderSubtle.color.opacity(0.55))
                     .frame(height: TaktMetrics.hairlineWidth(scale: displayScale))
 
                 if left.isEmpty && right.isEmpty {
@@ -128,7 +128,7 @@ struct TaktShortcutsOverlayView: View {
 
                         if !left.isEmpty && !right.isEmpty {
                             Rectangle()
-                                .fill(theme.borderSubtle.color.opacity(0.65))
+                                .fill(theme.borderSubtle.color.opacity(0.55))
                                 .frame(width: TaktMetrics.hairlineWidth(scale: displayScale))
                         }
 
@@ -184,9 +184,19 @@ struct TaktShortcutsOverlayView: View {
                 .accessibilityLabel("Clear filter")
             }
         }
+        .padding(.horizontal, 10)
+        .frame(height: 30)
+        .background(theme.bgCanvas.color.opacity(0.45))
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(
+                    theme.borderSubtle.color.opacity(0.55),
+                    lineWidth: TaktMetrics.hairlineWidth(scale: displayScale)
+                )
+        )
         .padding(.horizontal, 16)
-        .frame(height: 36)
-        .background(theme.bgCanvas.color.opacity(0.35))
+        .padding(.vertical, 8)
     }
 
     private var header: some View {
@@ -196,7 +206,7 @@ struct TaktShortcutsOverlayView: View {
                 .foregroundStyle(theme.textSecondary.color)
 
             Text("Keyboard Shortcuts")
-                .font(.system(size: 13.5, weight: .semibold))
+                .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(theme.textPrimary.color)
 
             Spacer(minLength: 8)
@@ -209,7 +219,7 @@ struct TaktShortcutsOverlayView: View {
                     .foregroundStyle(theme.textMuted.color)
                     .frame(width: 22, height: 22)
                     .background(theme.bgHover.color.opacity(0.7))
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Close keyboard shortcuts")
@@ -223,7 +233,7 @@ struct TaktShortcutsOverlayView: View {
             ForEach(sections) { section in
                 VStack(alignment: .leading, spacing: 6) {
                     Text(section.title.uppercased())
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(theme.textMuted.color)
                         .tracking(0.4)
 
@@ -240,7 +250,7 @@ struct TaktShortcutsOverlayView: View {
     private func shortcutRow(_ item: ShortcutItem) -> some View {
         HStack(spacing: 8) {
             Text(item.label)
-                .font(.system(size: 12))
+                .font(.system(size: 12.5))
                 .foregroundStyle(theme.textSecondary.color)
                 .lineLimit(1)
 
@@ -250,31 +260,34 @@ struct TaktShortcutsOverlayView: View {
                 ForEach(Array(item.keys.enumerated()), id: \.offset) { index, key in
                     if item.id == "evt-color", index > 0 {
                         Text("then")
-                            .font(.system(size: 9.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(theme.textMuted.color)
                     } else if index > 0 {
                         Text("/")
-                            .font(.system(size: 9.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(theme.textMuted.color)
                     }
                     keycapPill(key)
                 }
             }
         }
-        .frame(height: 20)
+        .frame(height: 22)
     }
 
     private func keycapPill(_ label: String) -> some View {
         Text(label)
             .font(.system(size: 10, weight: .medium, design: .monospaced))
-            .foregroundStyle(theme.textPrimary.color.opacity(0.85))
+            .foregroundStyle(theme.textMuted.color)
             .padding(.horizontal, 5)
             .padding(.vertical, 2)
-            .background(theme.bgCanvas.color.opacity(0.75))
+            .background(theme.bgHover.color)
             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .stroke(theme.borderSubtle.color, lineWidth: TaktMetrics.hairlineWidth(scale: displayScale))
+                    .strokeBorder(
+                        theme.borderSubtle.color.opacity(0.6),
+                        lineWidth: TaktMetrics.hairlineWidth(scale: displayScale)
+                    )
             )
     }
 }

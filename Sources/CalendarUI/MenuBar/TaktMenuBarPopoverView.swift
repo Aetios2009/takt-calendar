@@ -147,7 +147,7 @@ public struct TaktMenuBarPopoverView: View {
         return HStack(spacing: 8) {
             if !summary.isEmpty {
                 Circle()
-                    .fill(summary.isOngoing ? theme.nowLine.color : theme.accentPrimary.color)
+                    .fill(summary.isOngoing ? theme.nowLine.color : theme.textMuted.color)
                     .frame(width: 6, height: 6)
             }
             Text(summary.title)
@@ -187,14 +187,14 @@ public struct TaktMenuBarPopoverView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
                         Text(isLive ? "In progress" : "Starting soon")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(isLive ? theme.nowLine.color : theme.accent.color)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(isLive ? theme.nowLine.color : theme.textSecondary.color)
                         Text("·")
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(theme.textMuted.color)
                         Text(isLive ? "\(remainingText) left" : "in \(untilStartText)")
-                            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                            .foregroundStyle(theme.textSecondary.color)
+                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+                            .foregroundStyle(theme.textMuted.color)
                     }
                     Text(TaktMenuBarFormatter.sanitizedTitle(event.title))
                         .font(.system(size: 12.5, weight: .semibold))
@@ -217,13 +217,13 @@ public struct TaktMenuBarPopoverView: View {
                             Image(systemName: "video.fill")
                                 .font(.system(size: 9.5))
                             Text("Join")
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.system(size: 11, weight: .semibold))
                         }
                         .foregroundStyle(ctaForeground)
                         .padding(.horizontal, 10)
                         .frame(height: 24)
                         .background(theme.accent.color)
-                        .clipShape(Capsule(style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .help(EventEditorLogic.meetingJoinLabel(for: url))
@@ -234,7 +234,7 @@ public struct TaktMenuBarPopoverView: View {
                 GeometryReader { proxy in
                     ZStack(alignment: .leading) {
                         Capsule(style: .continuous)
-                            .fill(theme.borderSubtle.color.opacity(0.6))
+                            .fill(theme.borderSubtle.color.opacity(0.55))
                         Capsule(style: .continuous)
                             .fill(theme.nowLine.color)
                             .frame(width: max(4, proxy.size.width * progress))
@@ -249,7 +249,7 @@ public struct TaktMenuBarPopoverView: View {
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(theme.borderSubtle.color.opacity(0.8), lineWidth: TaktMetrics.hairlineWidth())
+                .strokeBorder(theme.borderSubtle.color.opacity(0.55), lineWidth: TaktMetrics.hairlineWidth())
         }
         .padding(.horizontal, 10)
         .padding(.bottom, 8)
@@ -264,10 +264,10 @@ public struct TaktMenuBarPopoverView: View {
                     .font(.system(size: 20, weight: .light))
                     .foregroundStyle(theme.textMuted.color.opacity(0.85))
                 Text("All clear")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(theme.textPrimary.color)
                 Text("No upcoming events for the next \(horizonDays) days.")
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(theme.textMuted.color)
                     .multilineTextAlignment(.center)
             }
@@ -291,7 +291,7 @@ public struct TaktMenuBarPopoverView: View {
     private func daySectionView(_ section: MenuBarDaySection, theme: TaktTheme) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(section.title)
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(theme.textMuted.color)
                 .padding(.horizontal, 6)
                 .padding(.top, 8)
@@ -321,12 +321,12 @@ public struct TaktMenuBarPopoverView: View {
                 onSelectEvent?(occurrence)
             } label: {
                 HStack(spacing: 8) {
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
                         .fill(accentColor)
                         .frame(width: 3, height: 18)
 
                     Text(timeText)
-                        .font(.system(size: 11.5, weight: .regular).monospacedDigit())
+                        .font(.system(size: 11, weight: .regular).monospacedDigit())
                         .foregroundStyle(theme.textSecondary.color)
                         .frame(width: 58, alignment: .leading)
                         .lineLimit(1)
@@ -363,7 +363,7 @@ public struct TaktMenuBarPopoverView: View {
                         .foregroundStyle(isCopied ? theme.rsvpAccepted.color : theme.textSecondary.color)
                         .frame(width: 22, height: 22)
                         .background(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(theme.bgElevated.color.opacity(0.9))
                         )
                 }
@@ -408,8 +408,8 @@ public struct TaktMenuBarPopoverView: View {
 
     private func hairlineDivider(theme: TaktTheme) -> some View {
         Rectangle()
-            .fill(theme.borderSubtle.color)
-            .frame(height: 1)
+            .fill(theme.borderSubtle.color.opacity(0.55))
+            .frame(height: TaktMetrics.hairlineWidth())
     }
 }
 
@@ -423,13 +423,13 @@ private struct FooterActionButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textSecondary.color)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textMuted.color)
                 .lineLimit(1)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
                 .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(isHovered ? theme.bgHover.color : Color.clear)
                 )
         }
