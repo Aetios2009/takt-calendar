@@ -87,7 +87,7 @@ public enum TaktTypography {
     public static let weekBadgeFont: Font = .system(size: 11, weight: .medium).monospacedDigit()
     public static let topBarControlFont: Font = .system(size: 12, weight: .medium)
 
-    public static let sidebarMiniMonthTitleFont: Font = .system(size: 13, weight: .semibold)
+    public static let sidebarMiniMonthTitleFont: Font = .system(size: 13, weight: .semibold).monospacedDigit()
     public static let sidebarWeekdayFont: Font = .system(size: 10.5, weight: .medium)
     public static let sidebarMiniMonthDayFont: Font = .system(size: 11.5, weight: .regular).monospacedDigit()
     public static let sidebarMiniMonthTodayFont: Font = .system(size: 11.5, weight: .semibold).monospacedDigit()
@@ -104,7 +104,7 @@ public enum TaktTypography {
     public static let eventCompactTitleFont: Font = .system(size: 11.5, weight: .semibold)
     public static let allDayPillFont: Font = .system(size: 11.5, weight: .medium)
 
-    public static let agendaDayHeaderFont: Font = .system(size: 13, weight: .semibold)
+    public static let agendaDayHeaderFont: Font = .system(size: 13, weight: .semibold).monospacedDigit()
     public static let inspectorTitleFont: Font = .system(size: 15, weight: .semibold)
     public static let inspectorFieldFont: Font = .system(size: 12.5, weight: .regular)
     public static let keycapFont: Font = .system(size: 10.5, weight: .medium).monospacedDigit()

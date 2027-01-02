@@ -159,21 +159,17 @@ public enum TaktEventContextMenuBuilder {
             menu.addItem(moveItem)
         }
 
-        // 7. Color (6 theme color slots — writable, non-cancelled Google events)
+        // 7. Color (inline default + Google event colors 1–11 — writable, non-cancelled Google events)
         if event.isWritableGoogleEvent && !event.isReadOnly && event.status != .cancelled {
-            let colorItem = NSMenuItem(title: "Color", action: nil, keyEquivalent: "")
-            let submenu = NSMenu(title: "Color")
-            for (slot, color) in theme.eventPalette.allSlots {
-                let item = makeActionItem(title: slot.displayName) {
-                    handlers.onSetColor?(event, slot.googleEventColorID)
+            let colorItem = makeInlineColorSwatchItem(
+                for: event,
+                availableCalendars: availableCalendars,
+                theme: theme,
+                menu: menu,
+                onSelect: { colorID in
+                    handlers.onSetColor?(event, colorID)
                 }
-                item.image = makeColorSwatchImage(color: color.nsColor)
-                if event.colorID == slot.googleEventColorID {
-                    item.state = .on
-                }
-                submenu.addItem(item)
-            }
-            colorItem.submenu = submenu
+            )
             menu.addItem(colorItem)
         }
 
@@ -213,6 +209,76 @@ public enum TaktEventContextMenuBuilder {
         return item
     }
 
+    private static let googleEventColorOptions: [(id: String, name: String)] = [
+        ("1", "Lavender"),
+        ("2", "Sage"),
+        ("3", "Grape"),
+        ("4", "Flamingo"),
+        ("5", "Banana"),
+        ("6", "Tangerine"),
+        ("7", "Peacock"),
+        ("8", "Graphite"),
+        ("9", "Blueberry"),
+        ("10", "Basil"),
+        ("11", "Tomato")
+    ]
+
+    private static func makeInlineColorSwatchItem(
+        for event: TaktGridEventItem,
+        availableCalendars: [CalendarSource],
+        theme: TaktTheme,
+        menu: NSMenu,
+        onSelect: @escaping @MainActor (String?) -> Void
+    ) -> NSMenuItem {
+        let selectedID = event.colorID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let defaultColor: NSColor
+        if let cal = availableCalendars.first(where: { $0.id == event.calendarID }) {
+            defaultColor = theme.resolveColor(
+                googleColorID: cal.colorID,
+                isEvent: false,
+                originalHex: cal.colorHex
+            ).nsColor
+        } else {
+            defaultColor = theme.eventPalette.blue.nsColor
+        }
+
+        var swatches: [EventColorSwatchRowView.Swatch] = [
+            .init(
+                colorID: nil,
+                name: "Calendar default",
+                color: defaultColor,
+                isSelected: selectedID == nil || selectedID?.isEmpty == true,
+                isDefault: true
+            )
+        ]
+
+        for option in googleEventColorOptions {
+            let color = theme.resolveColor(
+                googleColorID: option.id,
+                isEvent: true,
+                originalHex: TaktColorSlot.googleEventHex(for: option.id)
+            ).nsColor
+            swatches.append(
+                .init(
+                    colorID: option.id,
+                    name: option.name,
+                    color: color,
+                    isSelected: selectedID == option.id,
+                    isDefault: false
+                )
+            )
+        }
+
+        let item = NSMenuItem(title: "Color", action: nil, keyEquivalent: "")
+        item.view = EventColorSwatchRowView(
+            swatches: swatches,
+            ringColor: NSColor.labelColor.withAlphaComponent(0.85),
+            menu: menu,
+            onSelect: onSelect
+        )
+        return item
+    }
+
     private static func makeColorSwatchImage(color: NSColor) -> NSImage {
         let size = NSSize(width: 10, height: 10)
         let image = NSImage(size: size, flipped: false) { rect in
@@ -236,5 +302,155 @@ private final class MenuActionTarget: NSObject {
 
     @objc func invoke() {
         handler()
+    }
+}
+
+@MainActor
+private final class EventColorSwatchRowView: NSView {
+    struct Swatch {
+        let colorID: String?
+        let name: String
+        let color: NSColor
+        let isSelected: Bool
+        let isDefault: Bool
+    }
+
+    private static let horizontalInset: CGFloat = 14
+    private static let buttonSize: CGFloat = 16
+    private static let spacing: CGFloat = 2
+    private static let rowHeight: CGFloat = 28
+
+    private let swatches: [Swatch]
+    private weak var hostMenu: NSMenu?
+    private let onSelect: @MainActor (String?) -> Void
+
+    init(
+        swatches: [Swatch],
+        ringColor: NSColor,
+        menu: NSMenu,
+        onSelect: @escaping @MainActor (String?) -> Void
+    ) {
+        self.swatches = swatches
+        self.hostMenu = menu
+        self.onSelect = onSelect
+
+        let count = CGFloat(swatches.count)
+        let contentWidth = count * Self.buttonSize + max(0, count - 1) * Self.spacing
+        let totalWidth = Self.horizontalInset * 2 + contentWidth
+        super.init(frame: NSRect(x: 0, y: 0, width: totalWidth, height: Self.rowHeight))
+
+        let y = (Self.rowHeight - Self.buttonSize) * 0.5
+        for (index, swatch) in swatches.enumerated() {
+            let x = Self.horizontalInset + CGFloat(index) * (Self.buttonSize + Self.spacing)
+            let button = ColorSwatchDotButton(
+                frame: NSRect(x: x, y: y, width: Self.buttonSize, height: Self.buttonSize),
+                swatchColor: swatch.color,
+                ringColor: ringColor,
+                isSelected: swatch.isSelected,
+                isDefault: swatch.isDefault
+            )
+            button.tag = index
+            button.target = self
+            button.action = #selector(handleSwatchClick(_:))
+            button.toolTip = swatch.name
+            button.setAccessibilityLabel(swatch.name)
+            addSubview(button)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    @objc private func handleSwatchClick(_ sender: NSButton) {
+        let index = sender.tag
+        guard swatches.indices.contains(index) else { return }
+        onSelect(swatches[index].colorID)
+        hostMenu?.cancelTracking()
+    }
+}
+
+@MainActor
+private final class ColorSwatchDotButton: NSButton {
+    private let swatchColor: NSColor
+    private let ringColor: NSColor
+    private let isSelected: Bool
+    private let isDefault: Bool
+    private var isHovered = false
+    private var trackingArea: NSTrackingArea?
+
+    init(
+        frame: NSRect,
+        swatchColor: NSColor,
+        ringColor: NSColor,
+        isSelected: Bool,
+        isDefault: Bool
+    ) {
+        self.swatchColor = swatchColor
+        self.ringColor = ringColor
+        self.isSelected = isSelected
+        self.isDefault = isDefault
+        super.init(frame: frame)
+        isBordered = false
+        title = ""
+        bezelStyle = .shadowlessSquare
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea {
+            removeTrackingArea(trackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let center = NSPoint(x: bounds.midX, y: bounds.midY)
+        let dotDiameter: CGFloat = isHovered ? 11.5 : 10.5
+        let dotRect = NSRect(
+            x: center.x - dotDiameter * 0.5,
+            y: center.y - dotDiameter * 0.5,
+            width: dotDiameter,
+            height: dotDiameter
+        )
+
+        if isSelected {
+            let ringRect = dotRect.insetBy(dx: -2.0, dy: -2.0)
+            let ringPath = NSBezierPath(ovalIn: ringRect)
+            ringPath.lineWidth = 1.25
+            ringColor.setStroke()
+            ringPath.stroke()
+        } else if isDefault {
+            let outlinePath = NSBezierPath(ovalIn: dotRect.insetBy(dx: -0.75, dy: -0.75))
+            outlinePath.lineWidth = 0.75
+            NSColor.labelColor.withAlphaComponent(0.3).setStroke()
+            outlinePath.stroke()
+        }
+
+        swatchColor.setFill()
+        NSBezierPath(ovalIn: dotRect).fill()
     }
 }

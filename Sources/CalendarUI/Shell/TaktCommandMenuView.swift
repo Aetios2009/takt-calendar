@@ -291,12 +291,21 @@ struct TaktCommandMenuView: View {
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 2) {
                                 ForEach(groupedItems, id: \.group) { section in
+                                    if section.group != groupedItems.first?.group {
+                                        Rectangle()
+                                            .fill(theme.borderSubtle.color)
+                                            .frame(height: TaktMetrics.hairlineWidth())
+                                            .padding(.horizontal, 10)
+                                            .padding(.top, 6)
+                                    }
+
                                     Text(section.group.uppercased())
                                         .font(.system(size: 10, weight: .semibold))
                                         .foregroundStyle(theme.textMuted.color)
+                                        .tracking(0.4)
                                         .lineLimit(1)
                                         .padding(.horizontal, 12)
-                                        .padding(.top, 10)
+                                        .padding(.top, 8)
                                         .padding(.bottom, 4)
 
                                     ForEach(section.items, id: \.item.id) { entry in
@@ -322,6 +331,20 @@ struct TaktCommandMenuView: View {
                             }
                         }
                     }
+
+                    Rectangle()
+                        .fill(theme.borderSubtle.color)
+                        .frame(height: TaktMetrics.hairlineWidth())
+
+                    HStack(spacing: 12) {
+                        footerHint(keys: "↑↓", label: "Navigate")
+                        footerHint(keys: "↵", label: "Run")
+                        Spacer(minLength: 0)
+                        footerHint(keys: "?", label: "Shortcuts")
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 28)
+                    .background(theme.bgCanvas.color.opacity(0.45))
                 }
             }
             .frame(width: 500)
@@ -399,6 +422,21 @@ struct TaktCommandMenuView: View {
                 .fill(isSelected ? theme.bgHover.color : Color.clear)
         )
         .contentShape(Rectangle())
+    }
+
+    private func footerHint(keys: String, label: String) -> some View {
+        HStack(spacing: 4) {
+            Text(keys)
+                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(theme.textMuted.color)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .background(theme.bgHover.color.opacity(0.75))
+                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+            Text(label)
+                .font(.system(size: 10.5))
+                .foregroundStyle(theme.textMuted.color)
+        }
     }
 
     private func moveSelection(by delta: Int) {

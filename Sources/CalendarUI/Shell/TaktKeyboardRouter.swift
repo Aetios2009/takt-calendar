@@ -69,6 +69,7 @@ public enum TaktKeyAction: Equatable, Sendable {
     case syncNow
     case openSettings
     case openCommandMenu
+    case toggleShortcutsHelp
     case copySelectedEvent
     case pasteEvent
     case undo
@@ -167,6 +168,11 @@ public enum TaktKeyboardRouter {
             if event.keyCode == keyCodeDelete || event.keyCode == keyCodeForwardDelete {
                 return hasSelectedEvent ? .deleteSelectedEvent : nil
             }
+        }
+
+        // Keyboard shortcuts help overlay (`?`, which is `Shift+/` on US keyboards)
+        if lower == "?" || (event.shift && lower == "/") {
+            return .toggleShortcutsHelp
         }
 
         // Shifted RSVP shortcut (keeps unshifted `M` for Month view)

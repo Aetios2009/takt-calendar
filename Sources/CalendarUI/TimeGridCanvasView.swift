@@ -450,9 +450,12 @@ public final class TimeGridCanvasView: NSView {
         dragPreviewLayer.cornerRadius = TaktMetrics.eventCornerRadius
         dragPreviewLayer.borderWidth = 1.5
 
-        dragLabelLayer.fontSize = 10.5
+        dragLabelLayer.font = TaktTypography.eventTimeNSFont
+        dragLabelLayer.fontSize = TaktTypography.eventTimeNSFont.pointSize
         dragLabelLayer.contentsScale = window?.backingScaleFactor ?? 2.0
         dragLabelLayer.alignmentMode = .left
+        dragLabelLayer.isWrapped = false
+        dragLabelLayer.truncationMode = .end
         dragPreviewLayer.addSublayer(dragLabelLayer)
 
         currentTimeLayer.backgroundColor = theme.nowLine.cgColor
@@ -842,6 +845,7 @@ public final class TimeGridCanvasView: NSView {
         }
 
         // 2. Hour & half-hour hairlines (DST-aware up to `totalHours`).
+        let halfHourPath = NSBezierPath()
         for hour in 0..<drawHours {
             let y = floor(CGFloat(hour) * hourHeight * scale) / scale
             if y >= dirtyRect.minY - 2 && y <= dirtyRect.maxY + 2 {
@@ -851,9 +855,15 @@ public final class TimeGridCanvasView: NSView {
 
             let halfY = floor((CGFloat(hour) + 0.5) * hourHeight * scale) / scale
             if halfY >= dirtyRect.minY - 2 && halfY <= dirtyRect.maxY + 2 {
-                theme.borderGridHalfHour.nsColor.setFill()
-                NSRect(x: dirtyRect.minX, y: halfY, width: dirtyRect.width, height: px).fill()
+                halfHourPath.move(to: NSPoint(x: dirtyRect.minX, y: halfY + px / 2))
+                halfHourPath.line(to: NSPoint(x: dirtyRect.maxX, y: halfY + px / 2))
             }
+        }
+        if !halfHourPath.isEmpty {
+            halfHourPath.lineWidth = px
+            halfHourPath.setLineDash([2, 3], count: 2, phase: max(0, dirtyRect.minX).truncatingRemainder(dividingBy: 5))
+            theme.borderGridHalfHour.nsColor.setStroke()
+            halfHourPath.stroke()
         }
 
         // 3. Vertical day column dividers aligned with panOffsetX.
@@ -1354,6 +1364,7 @@ public final class TimeGridCanvasView: NSView {
             let placed = hit.event
             callbacks.onSelectTaktEvent?(placed.event)
             callbacks.onSelectEvent?(placed.event.asTimeGridEvent)
+            if event.clickCount == 2 { return }
             guard !placed.event.isReadOnly else { return }
 
             switch hit.zone {
@@ -1419,6 +1430,17 @@ public final class TimeGridCanvasView: NSView {
                 createDragStartPoint = nil
                 didDragCreate = false
                 interaction = .selectingAvailability(dayIndex: dayIdx, anchorMinute: range.start, currentMinute: range.end)
+            } else if event.clickCount == 2 {
+                let doubleClickRange = Self.clampedCreateRange(
+                    anchorMinute: minute,
+                    currentMinute: minute + 30,
+                    snapMinutes: snap.rawValue,
+                    dayDurationMinutes: dayDuration
+                )
+                let startDate = geom.date(forDayIndex: dayIdx, minuteOffset: doubleClickRange.start)
+                let endDate = geom.date(forDayIndex: dayIdx, minuteOffset: doubleClickRange.end)
+                callbacks.onCreateEvent?(startDate, endDate)
+                return
             } else {
                 createDragStartPoint = point
                 didDragCreate = false
@@ -1839,9 +1861,11 @@ public final class TimeGridCanvasView: NSView {
                 if isFirst {
                     dragLabelLayer.removeFromSuperlayer()
                     sliceLayer.addSublayer(dragLabelLayer)
+                    dragLabelLayer.contentsScale = scale
                     dragLabelLayer.foregroundColor = tokens.textTitle.cgColor
                     dragLabelLayer.string = rangeText
-                    dragLabelLayer.frame = CGRect(x: 7, y: 4, width: max(0, sWidth - 14), height: 15)
+                    let labelY: CGFloat = sHeight < 24 ? max(1, (sHeight - 14) / 2) : 4
+                    dragLabelLayer.frame = CGRect(x: 7, y: labelY, width: max(0, sWidth - 14), height: 15)
                 }
             }
         } else {
@@ -1856,14 +1880,18 @@ public final class TimeGridCanvasView: NSView {
                 return
             }
 
+            let rawScale = window?.backingScaleFactor ?? 2.0
+            let scale = rawScale.isFinite && rawScale > 0 ? rawScale : 2.0
             dragPreviewLayer.isHidden = false
             dragPreviewLayer.opacity = 0.85
             dragPreviewLayer.frame = CGRect(x: x, y: y, width: width, height: height)
             dragPreviewLayer.backgroundColor = tokens.fillSelected.cgColor
             dragPreviewLayer.borderColor = tokens.borderSelected.cgColor
+            dragLabelLayer.contentsScale = scale
             dragLabelLayer.foregroundColor = tokens.textTitle.cgColor
             dragLabelLayer.string = rangeText
-            dragLabelLayer.frame = CGRect(x: 7, y: 4, width: max(0, width - 14), height: 15)
+            let labelY: CGFloat = height < 24 ? max(1, (height - 14) / 2) : 4
+            dragLabelLayer.frame = CGRect(x: 7, y: labelY, width: max(0, width - 14), height: 15)
         }
         CATransaction.commit()
     }

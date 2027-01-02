@@ -1193,6 +1193,7 @@ public struct TaktEventEditorView: View {
             .frame(height: 26)
             .background(theme.accent.color)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .keyboardShortcut(.return, modifiers: .command)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)

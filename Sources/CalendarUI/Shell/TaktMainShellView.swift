@@ -12,6 +12,7 @@ public struct TaktMainShellView<Canvas: View>: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isCommandMenuVisible = false
+    @State private var isShortcutsHelpVisible = false
     @State private var commandMenuInitialQuery = ""
     @State private var lastEKeyTimestamp: Date?
     @State private var copiedEventID: UUID?
@@ -47,6 +48,14 @@ public struct TaktMainShellView<Canvas: View>: View {
                 commandMenuOverlay
                     .transition(.opacity)
             }
+
+            if isShortcutsHelpVisible {
+                TaktShortcutsOverlayView(
+                    theme: theme,
+                    onDismiss: { isShortcutsHelpVisible = false }
+                )
+                .transition(.opacity)
+            }
         }
         .frame(minWidth: TaktMetrics.mainMinWidth, minHeight: TaktMetrics.mainMinHeight)
         .background(theme.bgCanvas.color)
@@ -60,6 +69,7 @@ public struct TaktMainShellView<Canvas: View>: View {
         .animation(paneAnimation, value: state.isInspectorVisible)
         .animation(popoverAnimation, value: state.editorPresentation)
         .animation(popoverAnimation, value: isCommandMenuVisible)
+        .animation(popoverAnimation, value: isShortcutsHelpVisible)
         .ignoresSafeArea(.container, edges: .top)
         .background(TaktWindowChromeConfigurator(theme: theme))
         .taktTheme(theme)
@@ -361,11 +371,17 @@ public struct TaktMainShellView<Canvas: View>: View {
 
         switch action {
         case .openCommandMenu:
+            isShortcutsHelpVisible = false
             if isCommandMenuVisible {
                 dismissCommandMenu()
             } else {
                 openCommandMenu()
             }
+        case .toggleShortcutsHelp:
+            if isCommandMenuVisible {
+                dismissCommandMenu()
+            }
+            isShortcutsHelpVisible.toggle()
         case .copySelectedEvent:
             guard let eventID = state.selectedEventID else { return false }
             copiedEventID = eventID
@@ -469,6 +485,10 @@ public struct TaktMainShellView<Canvas: View>: View {
         case .openSettings:
             actionDelegate.openSettings(tab: state.activeSettingsTab)
         case .escape:
+            if isShortcutsHelpVisible {
+                isShortcutsHelpVisible = false
+                return true
+            }
             if isCommandMenuVisible {
                 dismissCommandMenu()
                 return true

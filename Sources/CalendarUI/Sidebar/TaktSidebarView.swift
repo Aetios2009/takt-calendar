@@ -359,7 +359,13 @@ private struct SidebarCalendarRowView: View {
 
     var body: some View {
         ZStack {
-            Button(action: onToggleVisibility) {
+            Button {
+                if NSEvent.modifierFlags.contains(.option) {
+                    onIsolate()
+                } else {
+                    onToggleVisibility()
+                }
+            } label: {
                 HStack(spacing: 9) {
                     RoundedRectangle(cornerRadius: 3, style: .continuous)
                         .fill(isVisible ? swatchColor : Color.clear)
